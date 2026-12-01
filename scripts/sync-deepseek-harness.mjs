@@ -6,19 +6,21 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
 import { loadAgentManifest, repoRoot } from './agent-manifest.mjs'
 
-const scriptDir = dirname(fileURLToPath(import.meta.url))
 const codexSkillsRoot = join(
   repoRoot,
   'plugins',
   'personal-digital-team',
   'skills'
 )
-const harnessSkillsRoot = join(repoRoot, 'dsh', 'skills')
-const harnessScriptsRoot = join(repoRoot, 'dsh', 'scripts')
+const harnessRoot = join(repoRoot, 'dsh')
+const harnessSkillsRoot = join(harnessRoot, 'skills')
+const harnessScriptsRoot = join(harnessRoot, 'scripts')
+const harnessRulesPath = join(harnessRoot, 'RULES.md')
 const taskRuntimeSourcePath = join(repoRoot, 'scripts', 'task-runtime.mjs')
 const taskRuntimeTargetPath = join(harnessScriptsRoot, 'task-runtime.mjs')
 const runtimeTelemetrySourcePath = join(
@@ -33,6 +35,59 @@ const runtimeTelemetryTargetPath = join(
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function escapeTableCell(value) {
+  return String(value ?? '')
+    .replaceAll('|', '\\|')
+    .replace(/\r?\n/g, ' ')
+    .trim()
+}
+
+function stripTrailingPeriod(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/[。.]$/, '')
+}
+
+export function buildHarnessRules(manifest) {
+  const totalCount = manifest.agents.length
+  const rows = manifest.agents.map((agent) => {
+    const scope = stripTrailingPeriod(agent.scope)
+    const trigger = stripTrailingPeriod(agent.trigger)
+    const guidance =
+      trigger && trigger !== scope && !scope.includes(trigger)
+        ? `${scope}（触发：${trigger}）`
+        : scope || trigger
+    return `| ${escapeTableCell(agent.name)}（${escapeTableCell(agent.en)}） | \`${agent.slug}\` / \`/${agent.slug}\` | ${escapeTableCell(guidance)} |`
+  })
+
+  return [
+    '# 个人数字团队（DeepSeek Harness 入口规则）',
+    '',
+    '> 本文件由 `scripts/sync-deepseek-harness.mjs` 根据 `agents/manifest.json` 自动生成，并通过 `dsh/cordis.patch.yml` 注入系统提示词，请勿手工编辑。',
+    '',
+    '## 入口与路由规则',
+    '',
+    '- 收到实质性任务时，先对照下方岗位索引表判断当前主责岗位，并优先通过 `skill` 工具加载对应岗位的 `<slug>` Skill（或响应用户显式 `/<slug>` 命令）以遵循完整岗位规则与统一交付协议。',
+    '- 涉及职责重叠、多岗位协作或暂无法判断主责时，加载 `main-agent` Skill 按团队路由矩阵拆解并整合结果。',
+    '- 普通寒暄或极简通用问答可直接回复，不为形式分工强行套用专业岗位。',
+    '- 若当前工作区本身就是 `ai-digital-team` 源码仓库，优先读取仓库根目录 `AGENTS.md` 与 `agents/<slug>/AGENTS.md` 源文档，避免重复规则冲突。',
+    '- 每次实质性回复首行必须保留路由说明：`本次使用：<子 Agent 或未使用子 Agent>；Skill：<实际使用的 Skill 名称或未使用 Skill>；原因：<一句话>`。',
+    '',
+    '## 公共边界',
+    '',
+    '- 涉及文件新增/修改/删除、配置变更、外部发布、发送或付费操作前，先展示变更计划并等待用户明确确认。',
+    '- 本能力包不复制外部专项 Skill；引用本机全局 Skill（`~/.dsh/skills/` 或 `.agents/skills/`）前先核验存在性，缺失时说明并确认后再安装。',
+    '- 不编造未执行的测试、构建或外部系统写入结果；不将密钥、令牌或个人凭证写入规则或日志。',
+    '',
+    `## 岗位索引（共 ${totalCount} 个）`,
+    '',
+    '| 岗位 | Skill / 命令 | 负责范围与触发场景 |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n')
 }
 
 function listLinkedSkillNames(manifest) {
@@ -122,6 +177,11 @@ export function syncDeepSeekHarness({
       log,
       { dryRun }
     ) || changed
+
+  changed =
+    writeIfChanged(harnessRulesPath, buildHarnessRules(manifest), log, {
+      dryRun,
+    }) || changed
 
   for (const slug of slugs) {
     const sourcePath = join(codexSkillsRoot, slug, 'SKILL.md')

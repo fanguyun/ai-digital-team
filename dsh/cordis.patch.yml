@@ -1,5 +1,5 @@
 # DeepSeek Harness bundle patch for the Personal Digital Team.
-# It mounts the generated Harness-specific skills as an isolated provider.
+# It mounts the generated Harness-specific skills and appends always-on team routing rules.
 
 - insert:
     - id: personal-digital-team-skills
@@ -18,3 +18,20 @@
             'dsh',
             'skills'
           )
+- id: system-prompt
+  name: '@deepseek-ai/dsh-system-prompt'
+  config:
+    personaPrefix: You are a coding agent powered by the {{model}} model.
+    personaSuffix: !!js >-
+      process.getBuiltinModule('node:fs').readFileSync(
+        process.getBuiltinModule('node:path').join(
+          process.getBuiltinModule('node:path').dirname(
+            process.getBuiltinModule('node:module')
+              .createRequire(baseUrl)
+              .resolve('personal-digital-team/package.json')
+          ),
+          'dsh',
+          'RULES.md'
+        ),
+        'utf8'
+      )

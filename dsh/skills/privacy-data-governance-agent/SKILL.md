@@ -1,6 +1,6 @@
 ---
 name: privacy-data-governance-agent
-description: "让数据从收集、使用到删除都具备明确目的、责任、权限与审计边界。"
+description: "让数据从收集、使用到删除都具备明确目的、责任、权限与审计边界。适用场景：数据盘点、分类分级、生命周期、AI 数据治理。"
 disable-model-invocation: false
 ---
 

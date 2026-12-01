@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -6,9 +7,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
 import { loadAgentManifest } from './agent-manifest.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -19,6 +20,7 @@ const pluginRoot = join(repoRoot, 'plugins', 'personal-digital-team')
 const skillsRoot = join(pluginRoot, 'skills')
 const pluginScriptsRoot = join(pluginRoot, 'scripts')
 const pluginJsonPath = join(pluginRoot, '.codex-plugin', 'plugin.json')
+const globalAgentsSnippetPath = join(pluginRoot, 'GLOBAL_AGENTS_SNIPPET.md')
 const taskRuntimeSourcePath = join(repoRoot, 'scripts', 'task-runtime.mjs')
 const taskRuntimeTargetPath = join(pluginScriptsRoot, 'task-runtime.mjs')
 const runtimeTelemetrySourcePath = join(
@@ -97,8 +99,70 @@ function transformBody(body) {
     .replace(/__PLUGIN_SCRIPTS__\//g, '../../scripts/')
 }
 
-function listAgentSlugs() {
-  return loadAgentManifest().agents.map((agent) => agent.slug)
+function escapeTableCell(value) {
+  return String(value ?? '')
+    .replaceAll('|', '\\|')
+    .replace(/\r?\n/g, ' ')
+    .trim()
+}
+
+function stripTrailingPeriod(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/[。.]$/, '')
+}
+
+export function buildSkillDescription(agent, fallbackSummary, totalCount) {
+  const base = stripTrailingPeriod(fallbackSummary || agent?.role || '')
+  if (agent?.slug === 'main-agent') {
+    return `个人数字团队默认总入口与自动任务路由器：根据目标自动匹配 ${totalCount} 个数字员工岗位（代码、UI设计、产品、测试安全、AI应用、运维、研究、内容、销售、财务、投资、学习、健康、法务、日程等），协调跨岗位协作并按统一交付协议输出首行路由说明。未明确指定岗位时默认优先调用。`
+  }
+
+  const trigger = stripTrailingPeriod(agent?.trigger || agent?.scope || '')
+  if (!trigger) return `${base}。`
+  if (base.includes(trigger)) return `${base}。`
+  return `${base}。适用场景：${trigger}。`
+}
+
+export function buildCodexGlobalAgentsSnippet(manifest) {
+  const totalCount = manifest.agents.length
+  const specialistCount = Math.max(0, totalCount - 1)
+  const rows = manifest.agents.map((agent) => {
+    const scope = stripTrailingPeriod(agent.scope)
+    const trigger = stripTrailingPeriod(agent.trigger)
+    const guidance =
+      trigger && trigger !== scope && !scope.includes(trigger)
+        ? `${scope}（触发：${trigger}）`
+        : scope || trigger
+    return `| ${escapeTableCell(agent.name)}（${escapeTableCell(agent.en)}） | \`$${agent.slug}\` | ${escapeTableCell(guidance)} |`
+  })
+
+  return [
+    '## 个人数字团队默认入口（Codex 全局路由规则）',
+    '',
+    '> 本片段由 `scripts/sync-plugin.mjs` 根据 `agents/manifest.json` 自动生成，可直接复制到 `~/.codex/AGENTS.md`（替换旧版「个人数字团队默认入口」段落）。',
+    '',
+    '### 入口与路由规则',
+    '',
+    '- 后续工作线程默认以 `@个人数字团队`（`personal-digital-team` 插件）作为任务入口；简单寒暄或纯通用问答可直接回答，实质性任务按下方岗位索引表路由。',
+    `- 为保持 Skill 列表精简，其余 ${specialistCount} 个专业岗位未开启隐式调用；收到明确属于单个岗位的任务时，先对照下表识别主责岗位并直接调用对应 \`$<slug>\` Skill，避免漏路由。`,
+    '- 涉及职责重叠、多岗位协作或暂无法判断主责时，调用 `$main-agent` 按团队路由矩阵拆解并整合结果。',
+    '- 若当前工作区本身就是 `ai-digital-team` 源码仓库，优先读取仓库根目录 `AGENTS.md` 与 `agents/<slug>/AGENTS.md` 源文档，避免重复规则冲突。',
+    '- 每次实质性回复首行必须保留路由说明：`本次使用：<子 Agent 或未使用子 Agent>；Skill：<实际使用的 Skill 名称或未使用 Skill>；原因：<一句话>`。',
+    '',
+    '### 公共边界',
+    '',
+    '- 涉及文件新增/修改/删除、配置变更、外部发布、发送或付费操作前，先展示变更计划并等待用户明确确认。',
+    '- 工程类任务默认遵循 `base-guidelines`，冲突时以更具体的岗位或仓库规则为准。',
+    '- 目标项目缺少 `.agents/skills` 软链接或所需外部专项 Skill 时，先说明缺失项、拟执行的安装动作与影响范围，获得确认后再处理。',
+    '',
+    `### 岗位索引（共 ${totalCount} 个）`,
+    '',
+    '| 岗位 | 调用标识 | 负责范围与触发场景 |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n')
 }
 
 function writeIfChanged(path, content, log, { dryRun = false } = {}) {
@@ -180,7 +244,9 @@ export function syncPlugin({ log = console.log, dryRun = false } = {}) {
     mkdirSync(pluginScriptsRoot, { recursive: true })
   }
 
-  const slugs = listAgentSlugs()
+  const manifest = loadAgentManifest()
+  const agents = manifest.agents
+  const slugs = agents.map((agent) => agent.slug)
   const routingMatrix = readSharedDocument(routingMatrixPath, '路由矩阵')
   const deliveryProtocol = readSharedDocument(
     deliveryProtocolPath,
@@ -200,13 +266,23 @@ export function syncPlugin({ log = console.log, dryRun = false } = {}) {
       { dryRun }
     ) || changed
 
-  for (const slug of slugs) {
+  changed =
+    writeIfChanged(
+      globalAgentsSnippetPath,
+      buildCodexGlobalAgentsSnippet(manifest),
+      log,
+      { dryRun }
+    ) || changed
+
+  for (const agent of agents) {
+    const { slug } = agent
     const sourcePath = join(agentsRoot, slug, 'AGENTS.md')
     if (!existsSync(sourcePath)) continue
 
     const source = readFileSync(sourcePath, 'utf8')
     const title = extractTitle(source, slug)
     const summary = extractSummary(source, title)
+    const description = buildSkillDescription(agent, summary, agents.length)
     const body = transformBody(source.trim())
 
     const sharedSections = []
@@ -223,7 +299,7 @@ export function syncPlugin({ log = console.log, dryRun = false } = {}) {
     const skillContent = [
       '---',
       `name: ${slug}`,
-      `description: ${quote(summary)}`,
+      `description: ${quote(description)}`,
       'disable-model-invocation: false',
       '---',
       '',

@@ -1,6 +1,6 @@
 ---
 name: design-engineer-agent
-description: "将 Figma、设计源文件、截图或图片精准还原为可运行、可验证的前端页面。"
+description: "将 Figma、设计源文件、截图或图片精准还原为可运行、可验证的前端页面。适用场景：Figma、截图还原、素材映射。"
 disable-model-invocation: false
 ---
 

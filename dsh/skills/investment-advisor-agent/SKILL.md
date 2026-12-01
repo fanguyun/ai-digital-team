@@ -1,6 +1,6 @@
 ---
 name: investment-advisor-agent
-description: "以价值投资为核心，规划个人与家庭长期资产配置、持仓复盘和投资纪律。"
+description: "以价值投资为核心，规划个人与家庭长期资产配置、持仓复盘和投资纪律。适用场景：资产配置、价值投资研究、持仓复盘。"
 disable-model-invocation: false
 ---
 

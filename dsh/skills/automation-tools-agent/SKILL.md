@@ -1,6 +1,6 @@
 ---
 name: automation-tools-agent
-description: "将重复工作转化为可控、可审计、可回退的自动化工具。"
+description: "将重复工作转化为可控、可审计、可回退的自动化工具。适用场景：工作流、MCP、脚本、CLI、内部工具。"
 disable-model-invocation: false
 ---
 

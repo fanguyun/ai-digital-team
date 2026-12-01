@@ -1,6 +1,6 @@
 ---
 name: platform-operations-agent
-description: "负责把应用安全、可观测、可回滚地上线，并长期维护生产运行。"
+description: "负责把应用安全、可观测、可回滚地上线，并长期维护生产运行。适用场景：上线、监控、备份、容量和运维。"
 disable-model-invocation: false
 ---
 

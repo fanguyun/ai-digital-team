@@ -1,6 +1,6 @@
 ---
 name: project-manager-agent
-description: "让任务、依赖、里程碑和风险持续可见，并推动跨岗位交付闭环。"
+description: "让任务、依赖、里程碑和风险持续可见，并推动跨岗位交付闭环。适用场景：任务、里程碑、进度、依赖、风险。"
 disable-model-invocation: false
 ---
 

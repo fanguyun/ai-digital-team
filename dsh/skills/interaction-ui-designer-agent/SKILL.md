@@ -1,6 +1,6 @@
 ---
 name: interaction-ui-designer-agent
-description: "把明确的产品需求转化为可用、可实现、可验证的页面体验。"
+description: "把明确的产品需求转化为可用、可实现、可验证的页面体验。适用场景：页面设计、交互优化、UI 审查。"
 disable-model-invocation: false
 ---
 

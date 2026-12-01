@@ -1,6 +1,6 @@
 ---
 name: ai-application-engineer-agent
-description: "把大模型能力转化为安全、可评测、可维护的 AI 应用。"
+description: "把大模型能力转化为安全、可评测、可维护的 AI 应用。适用场景：模型接入、RAG、Agent、Prompt、AI 评测。"
 disable-model-invocation: false
 ---
 

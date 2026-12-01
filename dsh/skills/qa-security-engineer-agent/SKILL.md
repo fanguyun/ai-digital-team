@@ -1,6 +1,6 @@
 ---
 name: qa-security-engineer-agent
-description: "用可复现的证据验证功能质量与安全风险，为发布提供独立判断。"
+description: "用可复现的证据验证功能质量与安全风险，为发布提供独立判断。适用场景：功能验收、安全审查、发布门禁。"
 disable-model-invocation: false
 ---
 

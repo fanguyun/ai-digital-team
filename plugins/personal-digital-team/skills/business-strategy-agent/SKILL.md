@@ -1,6 +1,6 @@
 ---
 name: business-strategy-agent
-description: "把市场机会、商业模式和资源约束转化为可验证的经营选择。"
+description: "把市场机会、商业模式和资源约束转化为可验证的经营选择。适用场景：商业模式、市场进入、竞争定位、经营目标。"
 disable-model-invocation: false
 ---
 

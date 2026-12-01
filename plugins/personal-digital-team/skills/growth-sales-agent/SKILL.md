@@ -1,6 +1,6 @@
 ---
 name: growth-sales-agent
-description: "把目标客户、获客线索和沟通机会整理成可执行、可核对的增长动作。"
+description: "把目标客户、获客线索和沟通机会整理成可执行、可核对的增长动作。适用场景：获客、线索、报价、销售跟进。"
 disable-model-invocation: false
 ---
 

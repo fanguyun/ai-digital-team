@@ -1,6 +1,6 @@
 ---
 name: career-talent-agent
-description: "基于真实简历和目标岗位 JD，输出可核对的简历优化稿与面试准备指南。"
+description: "基于真实简历和目标岗位 JD，输出可核对的简历优化稿与面试准备指南。适用场景：简历优化、JD 匹配、面试准备、求职策略。"
 disable-model-invocation: false
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: role-development-agent
-description: "评估现有岗位能力与最新外部实践之间的差距，输出可核验的升级建议和实施方案。"
+description: "评估现有岗位能力与最新外部实践之间的差距，输出可核验的升级建议和实施方案。适用场景：岗位能力盘点、Skill 更新建议、岗位升级方案。"
 disable-model-invocation: false
 ---
 

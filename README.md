@@ -268,17 +268,18 @@ codex plugin add personal-digital-team@personal-digital-team
 
 安装后建议开启新线程，让 Codex 重新加载插件中的 skills 和 agent 元数据。
 
-### 调用
+### 调用与全局自动路由
 
 - 使用 `$main-agent` 进入默认入口，由 Main Agent 理解和路由任务。
 - 需要明确岗位时，直接调用对应 skill，例如 `$software-engineer-agent`、`$qa-security-engineer-agent`。
 - 在 Codex 应用中也可以从插件详情页使用预设的启动提示。
+- **跨工作区自动路由（推荐）**：Codex 插件本身不包含常驻 `rules/` 目录，`yarn sync-plugin` 会自动生成最新的 `plugins/personal-digital-team/GLOBAL_AGENTS_SNIPPET.md`（含 27 岗位索引表与首行 `本次使用：...` 要求）。将其内容同步到本机 `~/.codex/AGENTS.md`（替换旧的「个人数字团队默认入口」段落）后，在任意工作区均能稳定触发对应数字员工。
 
 原 `agents/` 目录仍是维护源；插件是导出的可安装副本。仓库内继续使用目录式规则时，插件不会改变现有行为。
 
 ## DeepSeek Harness 使用
 
-仓库根包同时声明了 DeepSeek Harness bundle。Harness 安装时会挂载 `dsh/skills/` 中自动生成的 27 个岗位 Skill，不影响现有 Codex 插件。
+仓库根包同时声明了 DeepSeek Harness bundle。Harness 安装时会挂载 `dsh/skills/` 中自动生成的 27 个岗位 Skill，并通过 `dsh/cordis.patch.yml` 将精简常驻路由规则 `dsh/RULES.md` 注入 `@deepseek-ai/dsh-system-prompt` 的 `personaSuffix`（保留默认 `personaPrefix`；若本机已有自定义 `system-prompt` patch，以用户层覆盖为准），不影响现有 Codex 插件。
 
 使用当前 Git 仓库安装到指定 profile，例如 Web：
 

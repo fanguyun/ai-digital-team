@@ -1,6 +1,6 @@
 ---
 name: learning-thinking-agent
-description: "用结构化学习和多元思维模型，把知识与经验转化为可复用的判断力。"
+description: "用结构化学习和多元思维模型，把知识与经验转化为可复用的判断力。适用场景：学习路径、读书报告、多元思维、决策复核。"
 disable-model-invocation: false
 ---
 

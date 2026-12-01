@@ -1,6 +1,6 @@
 ---
 name: user-research-agent
-description: "用真实用户证据验证问题、需求与体验，而不是用内部假设代替用户声音。"
+description: "用真实用户证据验证问题、需求与体验，而不是用内部假设代替用户声音。适用场景：用户访谈、问卷、可用性测试、需求证据。"
 disable-model-invocation: false
 ---
 

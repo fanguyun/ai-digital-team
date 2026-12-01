@@ -1,6 +1,6 @@
 ---
 name: health-longevity-agent
-description: "用长期指标趋势管理睡眠、训练、饮食和体检数据，守住复利的第一资产。"
+description: "用长期指标趋势管理睡眠、训练、饮食和体检数据，守住复利的第一资产。适用场景：健康指标、体检解读、训练饮食、作息习惯。"
 disable-model-invocation: false
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: research-knowledge-agent
-description: "用可靠来源和清晰结构，把外部信息与个人知识整理成可复用资产。"
+description: "用可靠来源和清晰结构，把外部信息与个人知识整理成可复用资产。适用场景：行业研究、竞品分析、知识库。"
 disable-model-invocation: false
 ---
 

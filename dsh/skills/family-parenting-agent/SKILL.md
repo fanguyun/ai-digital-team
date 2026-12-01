@@ -1,6 +1,6 @@
 ---
 name: family-parenting-agent
-description: "用尊重的沟通方式和可执行的家庭计划，支持亲子关系与教育路径选择。"
+description: "用尊重的沟通方式和可执行的家庭计划，支持亲子关系与教育路径选择。适用场景：亲子沟通、行为引导、教育路径。"
 disable-model-invocation: false
 ---
 

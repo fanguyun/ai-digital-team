@@ -1,6 +1,6 @@
 ---
 name: software-engineer-agent
-description: "把已确认的产品方案转化为可靠、可维护、可部署的工程实现。"
+description: "把已确认的产品方案转化为可靠、可维护、可部署的工程实现。适用场景：架构、接口、代码实现、工程排障。"
 disable-model-invocation: false
 ---
 

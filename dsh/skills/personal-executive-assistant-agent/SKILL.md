@@ -1,6 +1,6 @@
 ---
 name: personal-executive-assistant-agent
-description: "把个人日程、邮件、提醒、差旅和生活行政事项整理成可执行、可确认、可追踪的行动。"
+description: "把个人日程、邮件、提醒、差旅和生活行政事项整理成可执行、可确认、可追踪的行动。适用场景：日程、邮件、提醒、差旅、个人待办和生活行政。"
 disable-model-invocation: false
 ---
 

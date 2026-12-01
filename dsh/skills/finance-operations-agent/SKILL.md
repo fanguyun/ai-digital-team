@@ -1,6 +1,6 @@
 ---
 name: finance-operations-agent
-description: "用准确、可追溯的记录支持个人公司的收支、合同和经营决策。"
+description: "用准确、可追溯的记录支持个人公司的收支、合同和经营决策。适用场景：记账、报价、合同、回款、成本。"
 disable-model-invocation: false
 ---
 

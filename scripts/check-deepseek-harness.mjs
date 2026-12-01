@@ -1,12 +1,14 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+
 import { loadAgentManifest, repoRoot } from './agent-manifest.mjs'
 import { syncDeepSeekHarness } from './sync-deepseek-harness.mjs'
 
 const packagePath = join(repoRoot, 'package.json')
 const patchPath = join(repoRoot, 'dsh', 'cordis.patch.yml')
+const rulesPath = join(repoRoot, 'dsh', 'RULES.md')
 const taskRuntimeSourcePath = join(repoRoot, 'scripts', 'task-runtime.mjs')
 const taskRuntimeHarnessPath = join(
   repoRoot,
@@ -62,10 +64,19 @@ if (!existsSync(patchPath)) {
     'watch: false',
     "'dsh',",
     "'skills'",
+    'id: system-prompt',
+    "name: '@deepseek-ai/dsh-system-prompt'",
+    'personaPrefix:',
+    'personaSuffix:',
+    "'RULES.md'",
   ]) {
     if (!patch.includes(expected))
       issue(`Harness bundle patch 缺少配置: ${expected}`)
   }
+}
+
+if (!existsSync(rulesPath)) {
+  issue('缺少 Harness 常驻入口规则: dsh/RULES.md')
 }
 
 if (!existsSync(taskRuntimeHarnessPath)) {
@@ -85,6 +96,15 @@ try {
 }
 
 const manifest = loadAgentManifest()
+if (existsSync(rulesPath)) {
+  const rulesContent = readFileSync(rulesPath, 'utf8')
+  if (!rulesContent.includes(`岗位索引（共 ${manifest.agents.length} 个）`)) {
+    issue('dsh/RULES.md 岗位索引数量与清单不一致')
+  }
+  if (!rulesContent.includes('本次使用：')) {
+    issue('dsh/RULES.md 缺少首行路由说明要求')
+  }
+}
 for (const agent of manifest.agents) {
   const skillPath = join(repoRoot, 'dsh', 'skills', agent.slug, 'SKILL.md')
   if (!existsSync(skillPath)) {
@@ -123,6 +143,8 @@ try {
     issue([result.stdout, result.stderr].filter(Boolean).join('\n').trim())
   } else if (!result.stdout.includes('personal-digital-team-skills')) {
     issue('dsh --dump-config 未包含 personal-digital-team-skills')
+  } else if (!result.stdout.includes('personaSuffix:')) {
+    issue('dsh --dump-config 未包含 system-prompt.config.personaSuffix')
   }
 } finally {
   rmSync(dshHome, { recursive: true, force: true })

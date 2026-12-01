@@ -1,6 +1,6 @@
 ---
 name: legal-compliance-agent
-description: "用风险清单和待补条款，帮个人与公司守住合同、隐私和知识产权的边界。"
+description: "用风险清单和待补条款，帮个人与公司守住合同、隐私和知识产权的边界。适用场景：合同条款、隐私政策、许可与合规。"
 disable-model-invocation: false
 ---
 

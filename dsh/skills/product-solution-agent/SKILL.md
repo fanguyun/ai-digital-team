@@ -1,6 +1,6 @@
 ---
 name: product-solution-agent
-description: "把业务想法、用户需求和项目事实整理成可直接交给大模型实现的 Markdown PRD。"
+description: "把业务想法、用户需求和项目事实整理成可直接交给大模型实现的 Markdown PRD。适用场景：需求分析、产品方案、功能规划。"
 disable-model-invocation: false
 ---
 

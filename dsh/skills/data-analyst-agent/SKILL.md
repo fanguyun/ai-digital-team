@@ -1,6 +1,6 @@
 ---
 name: data-analyst-agent
-description: "用明确口径和可复核证据，把数据转化为经营判断。"
+description: "用明确口径和可复核证据，把数据转化为经营判断。适用场景：指标、报表、转化率、经营洞察。"
 disable-model-invocation: false
 ---
 

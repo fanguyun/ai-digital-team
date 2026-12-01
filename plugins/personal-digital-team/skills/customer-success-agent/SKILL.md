@@ -1,6 +1,6 @@
 ---
 name: customer-success-agent
-description: "把客户承诺、交付过程和反馈风险整理成可追踪的交付协作。"
+description: "把客户承诺、交付过程和反馈风险整理成可追踪的交付协作。适用场景：需求澄清、交付计划、验收跟踪。"
 disable-model-invocation: false
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: content-brand-agent
-description: "将研究和真实经验转化为一致、可信、适合渠道发布的品牌内容。"
+description: "将研究和真实经验转化为一致、可信、适合渠道发布的品牌内容。适用场景：公众号、小红书、官网与案例。"
 disable-model-invocation: false
 ---
 

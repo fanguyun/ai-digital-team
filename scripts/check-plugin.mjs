@@ -1,7 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnSync } from 'node:child_process'
+
 import { loadAgentManifest } from './agent-manifest.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -10,6 +11,7 @@ const agentsRoot = join(repoRoot, 'agents')
 const pluginRoot = join(repoRoot, 'plugins', 'personal-digital-team')
 const skillsRoot = join(pluginRoot, 'skills')
 const manifestPath = join(pluginRoot, '.codex-plugin', 'plugin.json')
+const globalAgentsSnippetPath = join(pluginRoot, 'GLOBAL_AGENTS_SNIPPET.md')
 const taskRuntimeSourcePath = join(repoRoot, 'scripts', 'task-runtime.mjs')
 const taskRuntimePluginPath = join(pluginRoot, 'scripts', 'task-runtime.mjs')
 const runtimeTelemetrySourcePath = join(
@@ -93,7 +95,9 @@ for (const slug of agentSlugs) {
       issue(`${skillPath.replace(`${repoRoot}/`, '')} 缺少真实任务运行记录协议`)
     }
     if (!skillContent.includes(requiredRuntimePolicy)) {
-      issue(`${skillPath.replace(`${repoRoot}/`, '')} 未启用团队 Agent 全量任务记录规则`)
+      issue(
+        `${skillPath.replace(`${repoRoot}/`, '')} 未启用团队 Agent 全量任务记录规则`
+      )
     }
     if (
       slug === 'main-agent' &&
@@ -126,6 +130,20 @@ if (!existsSync(manifestPath)) {
     }
   } catch (error) {
     issue(`plugin.json 不是合法 JSON: ${error.message}`)
+  }
+}
+
+if (!existsSync(globalAgentsSnippetPath)) {
+  issue(
+    '缺少 Codex 全局路由规则片段: plugins/personal-digital-team/GLOBAL_AGENTS_SNIPPET.md'
+  )
+} else {
+  const snippet = readFileSync(globalAgentsSnippetPath, 'utf8')
+  if (!snippet.includes(`岗位索引（共 ${agentSlugs.length} 个）`)) {
+    issue('GLOBAL_AGENTS_SNIPPET.md 岗位索引数量与清单不一致')
+  }
+  if (!snippet.includes('本次使用：')) {
+    issue('GLOBAL_AGENTS_SNIPPET.md 缺少首行路由说明要求')
   }
 }
 
