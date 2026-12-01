@@ -1772,76 +1772,100 @@ input:focus-visible,
 :root,
 [data-theme='light'] {
   /* 内容区左右内边距；main 与 topbar 共用同一个值，避免顶栏错位 */
-  --page-gutter: 42px;
+  --page-gutter: 40px;
   /* 右侧抽屉统一宽度：改这一处，所有 Drawer 一起生效 */
   --drawer-width: min(1040px, 94vw);
   /* 内容区最大宽度；none = 占满，可按视图覆盖 */
   --content-max: none;
-  --page: #fafaf8;
-  --surface: #fff;
-  --sidebar: #f2f2ef;
-  --sidebar-text: #454542;
-  --sidebar-hover: #e7e7e3;
-  --subtle: #f5f5f2;
-  --subtle-strong: #e9e9e5;
-  --chip: #f0f0ed;
-  --chip-strong: #e6e6e2;
-  --border: #deded9;
-  --border-strong: #c8c8c3;
-  --muted: #696966;
-  --muted-light: #92928e;
-  --text: #20201e;
-  --on-inverse: #fff;
-  --inverse: #252523;
-  --accent: #111110;
-  --accent-soft: #ececea;
-  --success: #32d74b;
-  --success-strong: #32d74b;
-  --success-soft: #f2f7f5;
-  --success-softer: #deeee8;
-  --success-line: #32d74b;
-  --warning: #9a6b00;
-  --warning-strong: #c8962e;
-  --warning-soft: #fffaf0;
-  --warning-line: #e3c27a;
-  --danger-soft: #fff7f6;
-  --danger-line: #e3b2ac;
-  --flow: #32d74b;
+  --page: #f8f8f5;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --sidebar: #f1f1ed;
+  --sidebar-text: #3a3a37;
+  --sidebar-hover: #e6e6e0;
+  --subtle: #f4f4f0;
+  --subtle-strong: #e8e8e2;
+  --chip: #efefea;
+  --chip-strong: #e4e4de;
+  --border: #e0e0da;
+  --border-strong: #c5c5bd;
+  --muted: #575753;
+  --muted-light: #6e6e68;
+  --text: #1c1c1a;
+  --on-inverse: #ffffff;
+  --inverse: #1c1c1a;
+  --accent: #157f59;
+  --accent-hover: #116949;
+  --accent-soft: #edf7f2;
+  --focus-ring: rgba(21, 127, 89, 0.32);
+  --success: #157f59;
+  --success-strong: #116949;
+  --success-dot: #22c55e;
+  --success-soft: #edf7f2;
+  --success-softer: #d9efe4;
+  --success-line: #86cbb0;
+  --warning: #8f5d00;
+  --warning-strong: #b77900;
+  --warning-soft: #fdf6e7;
+  --warning-line: #e2c074;
+  --danger: #b92d25;
+  --danger-soft: #fdf2f1;
+  --danger-line: #e5b0ab;
+  --flow: #157f59;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-xs: 0 1px 2px rgba(24, 24, 22, 0.04);
+  --shadow-sm: 0 2px 8px rgba(24, 24, 22, 0.06);
+  --shadow-md: 0 10px 30px rgba(24, 24, 22, 0.09);
+  --shadow-lg: 0 20px 50px rgba(24, 24, 22, 0.14);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
   color-scheme: light;
 }
 
 [data-theme='dark'] {
   color-scheme: dark;
   --page: #10100e;
-  --surface: #1a1a18;
+  --surface: #191917;
+  --surface-elevated: #21211e;
   --sidebar: #141412;
-  --sidebar-text: #e6e6e1;
-  --sidebar-hover: #262623;
-  --subtle: #1d1d1b;
-  --subtle-strong: #2c2c29;
-  --chip: #2a2a27;
-  --chip-strong: #3a3a36;
-  --border: #343431;
-  --border-strong: #3c3c38;
-  --muted: #b0b0aa;
-  --muted-light: #8f8f89;
-  --text: #f4f4f0;
-  --on-inverse: #fff;
-  --inverse: #2a2a27;
-  --accent: #32d74b;
-  --accent-soft: #17362e;
-  --success: #32d74b;
-  --success-strong: #32d74b;
-  --success-soft: #17362e;
-  --success-softer: #17362e;
-  --success-line: #32d74b;
-  --warning: #e3c27a;
-  --warning-strong: #e3c27a;
-  --warning-soft: #2c2618;
-  --warning-line: #8a6a2a;
+  --sidebar-text: #e6e6e0;
+  --sidebar-hover: #252522;
+  --subtle: #1f1f1c;
+  --subtle-strong: #2c2c28;
+  --chip: #272724;
+  --chip-strong: #363631;
+  --border: #2e2e2a;
+  --border-strong: #42423c;
+  --muted: #b2b2aa;
+  --muted-light: #94948c;
+  --text: #f3f3ee;
+  --on-inverse: #ffffff;
+  --inverse: #2a2a26;
+  --accent: #34c786;
+  --accent-hover: #47d898;
+  --accent-soft: #153327;
+  --focus-ring: rgba(52, 199, 134, 0.38);
+  --success: #34c786;
+  --success-strong: #47d898;
+  --success-dot: #34c786;
+  --success-soft: #153327;
+  --success-softer: #1b4232;
+  --success-line: #2d7c5b;
+  --warning: #e3bd6b;
+  --warning-strong: #eccb83;
+  --warning-soft: #2b2416;
+  --warning-line: #7e6126;
+  --danger: #e8776e;
   --danger-soft: #2c1917;
   --danger-line: #8a4d46;
-  --flow: #32d74b;
+  --flow: #34c786;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.56);
 }
 
 body {
@@ -4333,8 +4357,11 @@ body {
   width: 100%;
   height: 100%;
   border-radius: 14px;
-  outline: none;
   cursor: pointer;
+}
+.workflow-stage-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .workflow-stage-hit:focus-visible {
   outline: 2px solid var(--accent);

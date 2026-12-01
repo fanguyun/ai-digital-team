@@ -26,6 +26,17 @@ export type TaskPromptInput = {
   previousArtifacts?: string[]
   continuation?: string
   knowledge?: string
+  /** 团队规则仓库根路径，跨项目执行时用于给出岗位规则绝对路径 */
+  teamRoot?: string | null
+  /** 隔离工作树元信息 */
+  worktreeContext?: {
+    projectName: string
+    sourceRepoPath: string
+    worktreePath: string
+    branchName: string
+    baseBranch: string
+    linkedPaths?: string[]
+  } | null
 }
 
 /**
@@ -46,20 +57,42 @@ export const buildTaskPrompt = ({
   previousArtifacts = [],
   continuation,
   knowledge,
+  teamRoot,
+  worktreeContext,
 }: TaskPromptInput) => {
+  const rulePath = teamRoot
+    ? path.join(teamRoot, 'agents', agentSlug, 'AGENTS.md')
+    : `agents/${agentSlug}/AGENTS.md`
   const lines = [
     `My request: ${title}`,
     '你是个人数字团队的执行岗位，本次由团队系统派发的任务。',
     '',
     `执行岗位：${agentSlug}`,
-    `岗位规则：agents/${agentSlug}/AGENTS.md`,
+    `岗位规则：${rulePath}`,
+  ]
+
+  if (worktreeContext) {
+    lines.push(
+      '',
+      '## 隔离执行环境（Git Worktree）',
+      `- 目标项目：${worktreeContext.projectName}（主仓库：${worktreeContext.sourceRepoPath}）`,
+      `- 当前隔离目录：${worktreeContext.worktreePath}`,
+      `- 任务分支：${worktreeContext.branchName}（基于本地分支 ${worktreeContext.baseBranch}）`,
+      ...(worktreeContext.linkedPaths?.length
+        ? [`- 已软链本地目录/文件：${worktreeContext.linkedPaths.join('、')}`]
+        : []),
+      '- 请仅在当前隔离目录内改动文件，禁止执行 git push 或直接修改主仓库目录。'
+    )
+  }
+
+  lines.push(
     '',
     '## 任务需求',
     brief,
     '',
     '## 验收标准',
-    acceptance || '（未填写，按常规质量标准交付）',
-  ]
+    acceptance || '（未填写，按常规质量标准交付）'
+  )
 
   if (revisionNote) lines.push('', '## 本轮修改要求', revisionNote)
   if (
@@ -166,6 +199,7 @@ export const buildTaskCommand = ({
   tool,
   bin,
   projectRoot,
+  teamRoot,
   prompt,
   readOnly,
   images = [],
@@ -174,11 +208,13 @@ export const buildTaskCommand = ({
   tool: AgentToolId
   bin: string
   projectRoot: string
+  teamRoot?: string
   prompt: string
   readOnly: boolean
   images?: string[]
   outputSchema?: string
 }): { command: string; args: string[] } => {
+  const resolvedTeamRoot = teamRoot || projectRoot
   if (tool === 'codex') {
     const imageArgs = images.flatMap((file) => ['-i', file])
     return {
@@ -200,13 +236,42 @@ export const buildTaskCommand = ({
     }
   }
 
+  if (tool === 'antigravity') {
+    const model = process.env.AGY_MODEL?.trim()
+    const effort = process.env.AGY_EFFORT?.trim()
+    const extraDirArgs =
+      resolvedTeamRoot &&
+      path.resolve(resolvedTeamRoot) !== path.resolve(projectRoot)
+        ? ['--add-dir', resolvedTeamRoot]
+        : []
+    return {
+      command: bin,
+      args: [
+        '-p',
+        prompt,
+        '--mode',
+        readOnly ? 'plan' : 'accept-edits',
+        '--sandbox',
+        '--output-format',
+        'stream-json',
+        ...extraDirArgs,
+        ...(outputSchema ? ['--json-schema', outputSchema] : []),
+        ...(model ? ['--model', model] : []),
+        ...(effort ? ['--effort', effort] : []),
+      ],
+    }
+  }
+
   return {
     command: bin,
     args: [
       '--profile',
       'headless',
       ...(readOnly
-        ? ['--patch', path.join(projectRoot, 'dsh/task-readonly.patch.yml')]
+        ? [
+            '--patch',
+            path.join(resolvedTeamRoot, 'dsh/task-readonly.patch.yml'),
+          ]
         : []),
       '--json',
       prompt,
@@ -224,6 +289,7 @@ export type SpawnedAgent = {
 export const spawnTaskAgent = ({
   tool,
   projectRoot,
+  teamRoot,
   prompt,
   logAbsolute,
   readOnly,
@@ -232,17 +298,21 @@ export const spawnTaskAgent = ({
 }: {
   tool: AgentToolId
   projectRoot: string
+  teamRoot?: string
   prompt: string
   logAbsolute: string
   readOnly: boolean
   images?: string[]
   managedWorkflow?: boolean
 }): SpawnedAgent => {
+  const resolvedTeamRoot = teamRoot || projectRoot
   const probe = probeBinary(tool)
   if (!('bin' in probe)) throw new Error(probe.reason)
 
   if (tool === 'deepseek-harness' && readOnly) {
-    if (!existsSync(path.join(projectRoot, 'dsh/task-readonly.patch.yml'))) {
+    if (
+      !existsSync(path.join(resolvedTeamRoot, 'dsh/task-readonly.patch.yml'))
+    ) {
       throw new Error('Harness 只读配置不存在，已阻止派发')
     }
   }
@@ -251,13 +321,14 @@ export const spawnTaskAgent = ({
     tool,
     bin: probe.bin,
     projectRoot,
+    teamRoot: resolvedTeamRoot,
     prompt,
     readOnly,
     images,
     ...(managedWorkflow
       ? {
           outputSchema: path.join(
-            projectRoot,
+            resolvedTeamRoot,
             'api/src/lib/workflowOutput.schema.json'
           ),
         }

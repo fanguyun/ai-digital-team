@@ -195,7 +195,7 @@ const SkillMarket = ({ onOpenSidebar }) => {
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">SKILL MARKET</div>
+          <div className="section-kicker">能力扩展</div>
           <h1>插件市场</h1>
           <p>按功能分类筛选，也可搜索名称、简介和标签。</p>
         </div>

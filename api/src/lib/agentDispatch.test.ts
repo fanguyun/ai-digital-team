@@ -184,3 +184,49 @@ it('workflow workers cannot inherit runtime writing or database credentials', ()
   )
   expect(env).toEqual({ PATH: '/bin' })
 })
+
+describe('antigravity dispatch command', () => {
+  it('uses plan mode for read-only tasks and accept-edits + sandbox for writable tasks', () => {
+    const readOnlyCmd = buildTaskCommand({
+      tool: 'antigravity',
+      bin: '/usr/local/bin/agy',
+      projectRoot: '/work/wt',
+      teamRoot: '/work/team',
+      prompt: '检查方案',
+      readOnly: true,
+    })
+    expect(readOnlyCmd.command).toBe('/usr/local/bin/agy')
+    expect(readOnlyCmd.args).toEqual([
+      '-p',
+      '检查方案',
+      '--mode',
+      'plan',
+      '--sandbox',
+      '--output-format',
+      'stream-json',
+      '--add-dir',
+      '/work/team',
+    ])
+
+    const writeCmd = buildTaskCommand({
+      tool: 'antigravity',
+      bin: '/usr/local/bin/agy',
+      projectRoot: '/work/team',
+      teamRoot: '/work/team',
+      prompt: '执行改动',
+      readOnly: false,
+      outputSchema: '/work/team/schema.json',
+    })
+    expect(writeCmd.args).toEqual([
+      '-p',
+      '执行改动',
+      '--mode',
+      'accept-edits',
+      '--sandbox',
+      '--output-format',
+      'stream-json',
+      '--json-schema',
+      '/work/team/schema.json',
+    ])
+  })
+})

@@ -17,6 +17,7 @@ import FatalErrorPage from 'src/pages/FatalErrorPage'
 import { ThemeProvider } from 'src/theme'
 
 import './index.css'
+import './styles/workspace-polish.css'
 
 dayjs.locale('zh-cn')
 

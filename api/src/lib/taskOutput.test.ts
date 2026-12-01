@@ -201,6 +201,47 @@ describe('failure detection', () => {
     expect(output.error).toContain('rate limited')
   })
 
+  it('parses antigravity stream-json result, artifacts, usage, and errors', () => {
+    const okFile = writeLog([
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: '正在分析…' },
+      }),
+      JSON.stringify({
+        type: 'result',
+        result: '已完成重构。\nartifact: docs/report.md',
+        usage: {
+          input_tokens: 120,
+          output_tokens: 45,
+          cache_read_input_tokens: 30,
+        },
+      }),
+    ])
+    const ok = parseTaskRunOutput({ logPath: okFile, tool: 'antigravity' })
+    expect(ok.completed).toBe(true)
+    expect(ok.error).toBeUndefined()
+    expect(ok.finalText).toContain('已完成重构')
+    expect(ok.artifacts).toEqual([
+      expect.objectContaining({ path: 'docs/report.md', kind: 'report' }),
+    ])
+    expect(ok.usage).toEqual({
+      inputTokens: 120,
+      outputTokens: 45,
+      cachedTokens: 30,
+    })
+
+    const errFile = writeLog([
+      JSON.stringify({
+        type: 'result',
+        is_error: true,
+        error: 'auth required',
+      }),
+    ])
+    const failed = parseTaskRunOutput({ logPath: errFile, tool: 'antigravity' })
+    expect(failed.completed).toBe(false)
+    expect(failed.error).toContain('auth required')
+  })
+
   it('ignores error wording echoed inside prompts or model output', () => {
     const lines = [
       JSON.stringify({

@@ -55,6 +55,7 @@ const SEND_MESSAGE = gql`
 const TOOL_LABELS = {
   codex: 'Codex',
   'deepseek-harness': 'DeepSeek Harness',
+  antigravity: 'Antigravity',
 }
 
 const STATUS_META = {

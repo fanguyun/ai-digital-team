@@ -33,7 +33,9 @@ type CapabilityReport = {
   }
   agents: unknown[]
 }
-const readReport = async (platform: 'codex' | 'deepseek-harness') => {
+const readReport = async (
+  platform: 'codex' | 'deepseek-harness' | 'antigravity'
+) => {
   const { stdout } = await execFileAsync(
     process.execPath,
     [capabilityScript, '--platform', platform, '--format', 'json'],
@@ -65,6 +67,12 @@ const cliDefinitions = [
     name: 'DeepSeek Harness CLI',
     relativePath: 'dsh/scripts/task-runtime.mjs',
   },
+  {
+    id: 'antigravity-plugin',
+    name: 'Antigravity 插件 CLI',
+    relativePath:
+      'antigravity/plugins/personal-digital-team/scripts/task-runtime.mjs',
+  },
 ]
 
 const checkCli = async (definition: (typeof cliDefinitions)[number]) => {
@@ -91,7 +99,11 @@ const checkCli = async (definition: (typeof cliDefinitions)[number]) => {
 
 export const capabilityHealth = async () => {
   const [reports, cli] = await Promise.all([
-    Promise.all([readReport('codex'), readReport('deepseek-harness')]),
+    Promise.all([
+      readReport('codex'),
+      readReport('deepseek-harness'),
+      readReport('antigravity'),
+    ]),
     Promise.all(cliDefinitions.map(checkCli)),
   ])
 

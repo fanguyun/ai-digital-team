@@ -93,6 +93,33 @@ const lastAgentText = (raw: string, tool: AgentToolId) => {
       continue
     }
 
+    if (tool === 'antigravity') {
+      if (record.type === 'result') {
+        const resultText =
+          typeof record.result === 'string'
+            ? record.result.trim()
+            : textOf(record.result ?? record.text ?? record.content).trim()
+        if (resultText) last = resultText
+        continue
+      }
+      if (record.type === 'assistant' || record.type === 'assistant_message') {
+        const msg = (record.message || record) as LogRecord
+        const text = textOf(msg.content ?? msg.text).trim()
+        if (text) last = text
+        continue
+      }
+      if (record.role === 'assistant') {
+        const text = textOf(record.content ?? record.text).trim()
+        if (text) last = text
+        continue
+      }
+      if (record.type === 'final' && typeof record.text === 'string') {
+        const text = record.text.trim()
+        if (text) last = text
+      }
+      continue
+    }
+
     if (record.type === 'final') {
       const text = typeof record.text === 'string' ? record.text.trim() : ''
       if (text) last = text
@@ -160,6 +187,16 @@ const findError = (raw: string): string | undefined => {
       if (record.type === 'error' || record.type === 'turn.failed') {
         error = typeof record.message === 'string' ? record.message : '执行失败'
       }
+      if (record.is_error === true || record.subtype === 'error') {
+        error =
+          typeof record.error === 'string'
+            ? record.error
+            : typeof record.message === 'string'
+              ? record.message
+              : typeof record.result === 'string'
+                ? record.result.slice(0, 300)
+                : '执行返回错误状态'
+      }
       continue
     }
 
@@ -182,9 +219,13 @@ const readUsage = (raw: string): TaskUsage | undefined => {
     if (!record) continue
     const usage = record.usage as Record<string, unknown> | undefined
     if (!usage) continue
-    const inputTokens = number(usage.input_tokens)
-    const outputTokens = number(usage.output_tokens)
-    const cachedTokens = number(usage.cached_input_tokens)
+    const inputTokens = number(usage.input_tokens ?? usage.inputTokens)
+    const outputTokens = number(usage.output_tokens ?? usage.outputTokens)
+    const cachedTokens = number(
+      usage.cached_input_tokens ??
+        usage.cache_read_input_tokens ??
+        usage.cachedTokens
+    )
     if (inputTokens === undefined && outputTokens === undefined) continue
     latest = { inputTokens, outputTokens, cachedTokens }
   }
@@ -257,9 +298,17 @@ export const parseTaskRunOutput = ({
     ...(environmentBlock ? { environmentBlock } : {}),
     completed: raw.split('\n').some((line) => {
       const record = parseLine(line)
-      return tool === 'codex'
-        ? record?.type === 'turn.completed'
-        : record?.type === 'final'
+      if (!record) return false
+      if (tool === 'codex') return record.type === 'turn.completed'
+      if (tool === 'antigravity') {
+        return (
+          (record.type === 'result' && record.is_error !== true) ||
+          record.type === 'turn.completed' ||
+          record.type === 'final' ||
+          record.done === true
+        )
+      }
+      return record.type === 'final'
     }),
     ...(finalText ? { finalText } : {}),
     artifacts: artifacts.slice(0, 20),

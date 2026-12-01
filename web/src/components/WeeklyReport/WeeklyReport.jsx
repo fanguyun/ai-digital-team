@@ -293,7 +293,7 @@ const WeeklyReport = ({ onOpenSidebar }) => {
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">TEAM VALUE REPORT</div>
+          <div className="section-kicker">周期复盘</div>
           <h1>团队与价值总结</h1>
           <p>基于个人数字团队的真实单次任务与 Token 记录自动生成。</p>
         </div>

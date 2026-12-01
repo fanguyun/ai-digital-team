@@ -1,28 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   Activity,
+  ArrowRight,
   BarChart3,
-  Bell,
   Building2,
-  ChevronDown,
+  Check,
   ChevronRight,
   Command,
+  Copy,
   FileText,
-  FolderGit2,
-  GitBranch,
   Globe,
   Inbox,
   LayoutGrid,
   List,
   ListChecks,
-  Store,
-  Sun,
-  Menu,
   Moon,
-  Plus,
   Search,
   Settings,
+  Sparkles,
+  Store,
+  Sun,
   X,
 } from 'lucide-react'
 
@@ -39,6 +37,7 @@ import AgentOfficeView, {
   formatTaskStage,
 } from 'src/components/AgentOfficeView/AgentOfficeView'
 import CapabilityHealthCenter from 'src/components/CapabilityHealthCenter/CapabilityHealthCenter'
+import CommandPalette from 'src/components/CommandPalette/CommandPalette'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 import OfficeStatGrid from 'src/components/OfficeStatGrid/OfficeStatGrid'
 import {
@@ -52,6 +51,9 @@ import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
 import TaskRuntimeCell from 'src/components/TaskRuntimeDashboard/TaskRuntimeDashboard'
 import WeeklyReport from 'src/components/WeeklyReport/WeeklyReport'
+import WorkspaceTopbar, {
+  WORKSPACE_VIEW_META,
+} from 'src/components/WorkspaceTopbar/WorkspaceTopbar'
 import { RAFIKI_CREDIT, sceneForAgent } from 'src/illustrations/rafikiScenes'
 import { useThemedSceneSrc } from 'src/illustrations/useThemedSceneSrc'
 import { copyText } from 'src/lib/clipboard'
@@ -309,9 +311,76 @@ function App() {
   const [taskDraft, setTaskDraft] = useState(null)
   const [taskOpenRequest, setTaskOpenRequest] = useState(null)
   const [copyNotice, setCopyNotice] = useState('')
+  const [copiedCommand, setCopiedCommand] = useState(false)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [pendingEvaluation, setPendingEvaluation] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showSkills, setShowSkills] = useState(false)
+  const detailPanelRef = useRef(null)
+  const documentModalRef = useRef(null)
+  const evaluationModalRef = useRef(null)
+  const lastFocusRef = useRef(null)
+
+  const rememberFocus = useCallback(() => {
+    if (
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      lastFocusRef.current = document.activeElement
+    }
+  }, [])
+
+  const restoreFocus = useCallback(() => {
+    const el = lastFocusRef.current
+    lastFocusRef.current = null
+    if (el && el.isConnected) {
+      window.requestAnimationFrame(() => el.focus())
+    }
+  }, [])
+
+  const navigateView = useCallback((nextView, options = {}) => {
+    const target = WORKSPACE_VIEWS.has(nextView) ? nextView : 'overview'
+    setWorkspaceView(target)
+    setSidebarOpen(false)
+    if (!options.keepDetail) {
+      setDetailOpen(false)
+    }
+    if (typeof window !== 'undefined' && !options.skipHistory) {
+      try {
+        const url = new URL(window.location.href)
+        if (target === 'overview') {
+          url.searchParams.delete('view')
+        } else {
+          url.searchParams.set('view', target)
+        }
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+        if (nextUrl !== currentUrl) {
+          window.history.pushState({ view: target }, '', nextUrl)
+        }
+      } catch {
+        // Ignore history errors in restricted contexts.
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const meta =
+      WORKSPACE_VIEW_META[workspaceView] || WORKSPACE_VIEW_META.overview
+    document.title = `${meta.label} · 个人数字团队`
+  }, [workspaceView])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const handlePopState = () => {
+      setWorkspaceView(initialWorkspaceView())
+      setSidebarOpen(false)
+      setDetailOpen(false)
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
   const [documentState, setDocumentState] = useState({
     open: false,
     loading: false,
@@ -608,9 +677,26 @@ function App() {
     { total: agents.length, working: 0, waiting: 0, idle: 0 }
   )
 
+  const closeDetail = useCallback(() => {
+    setDetailOpen(false)
+    restoreFocus()
+  }, [restoreFocus])
+
+  const closeAgentDocument = useCallback(() => {
+    setDocumentState((state) => ({ ...state, open: false }))
+    if (detailOpen) {
+      window.requestAnimationFrame(() => detailPanelRef.current?.focus())
+    } else {
+      restoreFocus()
+    }
+  }, [detailOpen, restoreFocus])
+
   const selectAgent = (agent) => {
+    rememberFocus()
     setSelectedId(agent.id)
     setDetailOpen(true)
+    setCopiedCommand(false)
+    setCopyNotice('')
     setEvaluation((state) => ({
       ...state,
       open: false,
@@ -643,6 +729,74 @@ function App() {
       })
     }
   }
+
+  useEffect(() => {
+    if (detailPanelRef.current) {
+      detailPanelRef.current.inert = !detailOpen
+    }
+    if (detailOpen) {
+      window.requestAnimationFrame(() => detailPanelRef.current?.focus())
+    }
+  }, [detailOpen])
+
+  useEffect(() => {
+    if (documentState.open) {
+      window.requestAnimationFrame(() => documentModalRef.current?.focus())
+    }
+  }, [documentState.open])
+
+  useEffect(() => {
+    if (evaluation.open) {
+      window.requestAnimationFrame(() => evaluationModalRef.current?.focus())
+    }
+  }, [evaluation.open])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const handleGlobalKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandPaletteOpen((open) => {
+          if (!open) rememberFocus()
+          return !open
+        })
+        return
+      }
+      if (event.key !== 'Escape') return
+      if (commandPaletteOpen) {
+        event.preventDefault()
+        setCommandPaletteOpen(false)
+        restoreFocus()
+      } else if (evaluation.open) {
+        event.preventDefault()
+        closeEvaluation()
+        if (detailOpen) {
+          window.requestAnimationFrame(() => detailPanelRef.current?.focus())
+        }
+      } else if (documentState.open) {
+        event.preventDefault()
+        closeAgentDocument()
+      } else if (detailOpen) {
+        event.preventDefault()
+        closeDetail()
+      } else if (sidebarOpen) {
+        event.preventDefault()
+        setSidebarOpen(false)
+      }
+    }
+    window.addEventListener('keydown', handleGlobalKeyDown)
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown)
+  }, [
+    closeAgentDocument,
+    closeDetail,
+    commandPaletteOpen,
+    detailOpen,
+    documentState.open,
+    evaluation.open,
+    rememberFocus,
+    restoreFocus,
+    sidebarOpen,
+  ])
 
   // 派发后短轮询评估状态：启动失败直接给出原因，完成则提示可验收
   useEffect(() => {
@@ -688,85 +842,89 @@ function App() {
 
   const startTaskForRole = () => {
     setTaskDraft({ agentSlug: selected.slug, token: Date.now() })
-    setWorkspaceView('tasks')
-    setDetailOpen(false)
+    navigateView('tasks')
+  }
+
+  const startQuickTask = () => {
+    setTaskDraft({ agentSlug: 'main-agent', token: Date.now() })
+    navigateView('tasks')
   }
 
   const copyInvokeCommand = async () => {
     const command = `$${selected.slug}`
     const copied = await copyText(command)
+    setCopiedCommand(copied)
     setCopyNotice(
       copied ? `已复制调用指令 ${command}` : `复制失败，请手动输入 ${command}`
     )
-    window.setTimeout(() => setCopyNotice(''), 3200)
+    window.setTimeout(() => {
+      setCopyNotice('')
+      setCopiedCommand(false)
+    }, 3200)
   }
 
   return (
     <div className={`app-shell view-${workspaceView}`}>
       <button
+        type="button"
         className={`sidebar-backdrop ${sidebarOpen ? 'visible' : ''}`}
         aria-label="关闭导航"
+        tabIndex={sidebarOpen ? 0 : -1}
+        aria-hidden={!sidebarOpen}
         onClick={() => setSidebarOpen(false)}
       />
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand-lockup">
-          <div className="brand-mark">
+          <div className="brand-mark" aria-hidden="true">
             <Command size={17} strokeWidth={2.1} />
           </div>
           <div>
             <strong>个人数字团队</strong>
-            <small>PERSONAL DIGITAL TEAM</small>
+            <small>数字办公室</small>
           </div>
           <button
+            type="button"
             className="sidebar-close"
             onClick={() => setSidebarOpen(false)}
             aria-label="关闭导航"
           >
-            <X size={17} />
+            <X size={17} aria-hidden="true" />
           </button>
         </div>
         <nav className="side-nav" aria-label="团队导航">
           <div className="nav-caption">工作区</div>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'overview' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('overview')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'overview' ? 'page' : undefined}
+            onClick={() => navigateView('overview')}
           >
-            <LayoutGrid size={16} /> 团队总览{' '}
+            <LayoutGrid size={16} aria-hidden="true" /> 团队总览{' '}
             <span className="nav-count">{agents.length}</span>
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('tasks')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'tasks' ? 'page' : undefined}
+            onClick={() => navigateView('tasks')}
           >
-            <ListChecks size={16} /> 任务
+            <ListChecks size={16} aria-hidden="true" /> 任务
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'runs' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('runs')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'runs' ? 'page' : undefined}
+            onClick={() => navigateView('runs')}
           >
-            <Activity size={16} /> 运行记录
+            <Activity size={16} aria-hidden="true" /> 运行记录
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'actions' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('actions')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'actions' ? 'page' : undefined}
+            onClick={() => navigateView('actions')}
           >
-            <Inbox size={16} /> 待处理
+            <Inbox size={16} aria-hidden="true" /> 待处理
             {actionCenterModel.counts.total > 0 && (
               <span className="nav-count action-count">
                 {actionCenterModel.counts.total}
@@ -774,48 +932,37 @@ function App() {
             )}
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'report' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('report')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'report' ? 'page' : undefined}
+            onClick={() => navigateView('report')}
           >
-            <BarChart3 size={16} /> 工作总结
+            <BarChart3 size={16} aria-hidden="true" /> 工作总结
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'market' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('market')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'market' ? 'page' : undefined}
+            onClick={() => navigateView('market')}
           >
-            <Store size={16} /> 插件市场
+            <Store size={16} aria-hidden="true" /> 插件市场
           </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'apps' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('apps')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'apps' ? 'page' : undefined}
+            onClick={() => navigateView('apps')}
           >
-            <Globe size={16} /> 应用中心
+            <Globe size={16} aria-hidden="true" /> 应用中心
           </button>
           <div className="nav-caption separated">管理</div>
-          <button className="nav-item" disabled title="开发中">
-            <Plus size={16} /> 新增 Agent
-          </button>
           <button
+            type="button"
             className={`nav-item ${workspaceView === 'health' ? 'active' : ''}`}
-            onClick={() => {
-              setWorkspaceView('health')
-              setSidebarOpen(false)
-              setDetailOpen(false)
-            }}
+            aria-current={workspaceView === 'health' ? 'page' : undefined}
+            onClick={() => navigateView('health')}
           >
-            <Settings size={16} /> 团队设置
+            <Settings size={16} aria-hidden="true" /> 能力健康
           </button>
         </nav>
         <div className="sidebar-footer">
@@ -825,14 +972,18 @@ function App() {
             aria-pressed={theme === 'dark'}
             onClick={toggleTheme}
           >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            {theme === 'dark' ? (
+              <Sun size={15} aria-hidden="true" />
+            ) : (
+              <Moon size={15} aria-hidden="true" />
+            )}
             {theme === 'dark' ? '浅色模式' : '深色模式'}
           </button>
-          <div className={`sync-status ${systemState.tone}`}>
-            <span className="pulse" /> {systemState.label}
+          <div className={`sync-status ${systemState.tone}`} role="status">
+            <span className="pulse" aria-hidden="true" /> {systemState.label}
           </div>
           <div className="profile">
-            <div className="avatar">
+            <div className="avatar" aria-hidden="true">
               {(user?.username || 'F').slice(0, 1).toUpperCase()}
             </div>
             <div>
@@ -847,54 +998,26 @@ function App() {
       </aside>
 
       <main className="main-content">
+        <WorkspaceTopbar
+          workspaceView={workspaceView}
+          systemState={systemState}
+          actionCount={actionCenterModel.counts.total}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenSidebar={() => setSidebarOpen(true)}
+          onOpenCommandPalette={() => {
+            rememberFocus()
+            setCommandPaletteOpen(true)
+          }}
+          onNavigate={navigateView}
+        />
+
         {workspaceView === 'overview' ? (
           <>
-            <header className="topbar">
-              <button
-                className="mobile-menu"
-                onClick={() => setSidebarOpen(true)}
-                aria-label="打开导航"
-              >
-                <Menu size={20} />
-              </button>
-              <div className="breadcrumbs">
-                <FolderGit2 size={15} />
-                <strong>个人数字团队</strong>
-                <span>/</span>
-                <span>团队总览</span>
-              </div>
-              <div className="top-actions">
-                <button className="branch-chip" disabled title="开发中">
-                  <GitBranch size={13} /> main
-                  <ChevronDown size={13} />
-                </button>
-                <div className="status-chip">
-                  <span className="pulse" /> 本地
-                </div>
-                <button
-                  className="round-action"
-                  aria-label="通知（开发中）"
-                  disabled
-                  title="开发中"
-                >
-                  <Bell size={17} />
-                  <i />
-                </button>
-                <button
-                  className="round-action"
-                  aria-label="设置（开发中）"
-                  disabled
-                  title="开发中"
-                >
-                  <Settings size={17} />
-                </button>
-              </div>
-            </header>
-
             <section className="directory-section">
               <div className="office-overview">
                 <div className="office-overview-copy">
-                  <div className="office-emblem">
+                  <div className="office-emblem" aria-hidden="true">
                     <Building2 size={20} />
                   </div>
                   <div>
@@ -908,6 +1031,8 @@ function App() {
                     className={officeHero.pending ? 'is-pending' : undefined}
                     src={officeHero.src}
                     alt="团队协作"
+                    width={168}
+                    height={120}
                   />
                   <figcaption>
                     <a
@@ -929,7 +1054,7 @@ function App() {
                   }
                 />
               </div>
-              <TaskPulse onOpenTasks={() => setWorkspaceView('tasks')} />
+              <TaskPulse onOpenTasks={() => navigateView('tasks')} />
               <div className="section-heading">
                 <div>
                   <div className="section-kicker">数字员工</div>
@@ -939,42 +1064,62 @@ function App() {
                 </div>
                 <div className="directory-tools">
                   <label className="search-box">
-                    <Search size={16} />
+                    <Search size={16} aria-hidden="true" />
                     <input
                       value={query}
+                      aria-label="搜索角色或 Skill"
                       onChange={(event) => setQuery(event.target.value)}
                       placeholder="搜索角色或 Skill"
                     />
+                    {query && (
+                      <button
+                        type="button"
+                        className="search-clear"
+                        aria-label="清空搜索"
+                        onClick={() => setQuery('')}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    )}
                   </label>
-                  <div className="directory-view-switch" aria-label="员工视图">
+                  <div
+                    className="directory-view-switch"
+                    role="group"
+                    aria-label="员工视图"
+                  >
                     <button
                       type="button"
+                      aria-pressed={directoryMode === 'office'}
                       className={directoryMode === 'office' ? 'active' : ''}
                       onClick={() => setDirectoryMode('office')}
                     >
-                      <Building2 size={14} /> 办公室
+                      <Building2 size={14} aria-hidden="true" /> 办公室
                     </button>
                     <button
                       type="button"
+                      aria-pressed={directoryMode === 'list'}
                       className={directoryMode === 'list' ? 'active' : ''}
                       onClick={() => setDirectoryMode('list')}
                     >
-                      <List size={14} /> 列表
+                      <List size={14} aria-hidden="true" /> 列表
                     </button>
                     <button
                       type="button"
+                      aria-pressed={directoryMode === 'metrics'}
                       className={directoryMode === 'metrics' ? 'active' : ''}
                       onClick={() => setDirectoryMode('metrics')}
                     >
-                      <BarChart3 size={14} /> 数据总览
+                      <BarChart3 size={14} aria-hidden="true" /> 数据总览
                     </button>
                   </div>
                   {directoryMode === 'list' && (
                     <button
+                      type="button"
+                      aria-pressed={showSkills}
                       className={`view-toggle ${showSkills ? 'selected' : ''}`}
                       onClick={() => setShowSkills(!showSkills)}
                     >
-                      <FileText size={15} />{' '}
+                      <FileText size={15} aria-hidden="true" />{' '}
                       {showSkills ? '收起 Skill' : '显示 Skill'}
                     </button>
                   )}
@@ -991,10 +1136,12 @@ function App() {
                   </button>
                 </div>
               )}
-              <div className="filter-row">
+              <div className="filter-row" role="group" aria-label="按部门筛选">
                 {groups.map((group) => (
                   <button
+                    type="button"
                     key={group}
+                    aria-pressed={activeGroup === group}
                     className={
                       activeGroup === group ? 'filter active' : 'filter'
                     }
@@ -1019,18 +1166,23 @@ function App() {
                   {filtered.map((agent) => {
                     const runtimeState = runtimeStateFor(agent)
                     return (
-                      <article
+                      <div
                         className={`agent-card ${selectedId === agent.id ? 'selected' : ''}`}
                         key={agent.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${agent.name}，${agent.group}，${runtimeState.label}`}
                         onClick={() => selectAgent(agent)}
-                        tabIndex="0"
-                        onKeyDown={(event) =>
-                          event.key === 'Enter' && selectAgent(agent)
-                        }
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
+                          selectAgent(agent)
+                        }}
                       >
                         <div className="card-top">
                           <div
                             className="agent-icon"
+                            aria-hidden="true"
                             style={{
                               background: `${agent.color}14`,
                               color: agent.color,
@@ -1038,7 +1190,7 @@ function App() {
                           >
                             {agent.icon}
                           </div>
-                          <span className="agent-open">
+                          <span className="agent-open" aria-hidden="true">
                             <ChevronRight size={15} />
                           </span>
                         </div>
@@ -1064,11 +1216,12 @@ function App() {
                               runtimeState.task?.title || runtimeState.label
                             }
                           >
-                            <i className="mini-pulse" /> {runtimeState.label}
+                            <i className="mini-pulse" aria-hidden="true" />{' '}
+                            {runtimeState.label}
                           </span>
                           <span>{formatJoinedAt(agent.joinedAt)}</span>
                         </div>
-                      </article>
+                      </div>
                     )
                   })}
                 </div>
@@ -1093,11 +1246,12 @@ function App() {
                 />
               )}
               {filtered.length === 0 && (
-                <div className="empty-state">
-                  <span>⌕</span>
+                <div className="empty-state" role="status">
+                  <Search size={24} aria-hidden="true" />
                   <h3>没有匹配的角色</h3>
-                  <p>换个关键词，或清除当前筛选。</p>
+                  <p>换个关键词，或清除当前筛选条件。</p>
                   <button
+                    type="button"
                     onClick={() => {
                       setQuery('')
                       setActiveGroup('全部岗位')
@@ -1116,7 +1270,7 @@ function App() {
             loading={actionCenterLoading}
             onNavigate={(view, request) => {
               setTaskOpenRequest(request || null)
-              setWorkspaceView(view)
+              navigateView(view)
             }}
             onRefresh={() => refetchActionCenter()}
             onOpenSidebar={() => setSidebarOpen(true)}
@@ -1148,14 +1302,26 @@ function App() {
         )}
       </main>
 
-      <aside className={`detail-panel ${detailOpen ? 'open' : ''}`}>
+      {detailOpen && (
+        <div
+          className="detail-backdrop"
+          role="presentation"
+          onClick={closeDetail}
+        />
+      )}
+      <aside
+        ref={detailPanelRef}
+        className={`detail-panel ${detailOpen ? 'open' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${selected.name}岗位详情`}
+        aria-hidden={!detailOpen}
+        tabIndex={-1}
+      >
         <div className="detail-head">
-          <span>ROLE PROFILE</span>
-          <button
-            onClick={() => setDetailOpen(false)}
-            aria-label="关闭岗位详情"
-          >
-            <X size={17} />
+          <span>岗位档案</span>
+          <button type="button" onClick={closeDetail} aria-label="关闭岗位详情">
+            <X size={17} aria-hidden="true" />
           </button>
         </div>
         <div className="detail-hero">
@@ -1164,6 +1330,8 @@ function App() {
               className={detailScene.pending ? 'is-pending' : undefined}
               src={detailScene.src}
               alt={selectedScene.title}
+              width={320}
+              height={160}
             />
             <figcaption>
               <a
@@ -1177,6 +1345,7 @@ function App() {
           </figure>
           <div
             className="detail-icon"
+            aria-hidden="true"
             style={{ background: `${selected.color}14`, color: selected.color }}
           >
             {selected.icon}
@@ -1186,11 +1355,66 @@ function App() {
             title={selectedRuntimeState.task?.title || undefined}
             aria-live="polite"
           >
-            <i /> {selectedRuntimeState.label}
+            <i aria-hidden="true" /> {selectedRuntimeState.label}
           </span>
         </div>
         <h2>{selected.name}</h2>
         <p className="detail-en">{selected.en}</p>
+        <div className="detail-actions-panel">
+          <button
+            type="button"
+            className="open-agent primary-cta"
+            onClick={startTaskForRole}
+          >
+            <span>用该角色发起任务</span>
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>
+          <div className="detail-secondary-actions">
+            <button
+              type="button"
+              className="detail-action-chip"
+              onClick={openAgentDocument}
+            >
+              <FileText size={14} aria-hidden="true" />
+              <span>查看规则</span>
+            </button>
+            <button
+              type="button"
+              className="detail-action-chip"
+              onClick={openEvaluation}
+              disabled={evaluation.submitting}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>{evaluation.submitting ? '派发中…' : '评估更新'}</span>
+            </button>
+            <button
+              type="button"
+              className={`detail-action-chip ${copiedCommand ? 'is-copied' : ''}`}
+              onClick={copyInvokeCommand}
+            >
+              {copiedCommand ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              <span>{copiedCommand ? '已复制' : '复制指令'}</span>
+            </button>
+          </div>
+        </div>
+        {copyNotice && (
+          <p className="detail-dispatch" role="status" aria-live="polite">
+            {copyNotice}
+          </p>
+        )}
+        {evaluation.notice && (
+          <p
+            className={`detail-dispatch ${evaluation.notice.tone || ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {evaluation.notice.text}
+          </p>
+        )}
         <div className="detail-rule" />
         <div className="detail-block">
           <span className="detail-label">入职时间</span>
@@ -1223,37 +1447,15 @@ function App() {
           <div className="detail-skills">
             {selected.skills.map((skill) => (
               <span key={skill}>
-                <b>•</b>
+                <b aria-hidden="true">•</b>
                 {skill}
               </span>
             ))}
           </div>
         </div>
-        <button className="open-agent" onClick={openAgentDocument}>
-          查看岗位规则 <span>↗</span>
-        </button>
-        <button
-          className="open-agent secondary"
-          onClick={openEvaluation}
-          disabled={evaluation.submitting}
-        >
-          {evaluation.submitting ? '正在派发…' : '岗位评估更新'} <span>⌁</span>
-        </button>
-        <button className="open-agent secondary" onClick={startTaskForRole}>
-          用该角色发起任务 <span>→</span>
-        </button>
-        <button className="open-agent secondary" onClick={copyInvokeCommand}>
-          复制调用指令 <span>⧉</span>
-        </button>
-        {copyNotice && <p className="detail-dispatch">{copyNotice}</p>}
-        {evaluation.notice && (
-          <p className={`detail-dispatch ${evaluation.notice.tone || ''}`}>
-            {evaluation.notice.text}
-          </p>
-        )}
         <RoleEvaluationHistory agentSlug={selected.slug} />
         <div className="detail-note">
-          <span>i</span> 所有岗位遵循团队公共边界与确认机制。
+          <span aria-hidden="true">i</span> 所有岗位遵循团队公共边界与确认机制。
         </div>
       </aside>
       {documentState.open && (
@@ -1261,39 +1463,42 @@ function App() {
           className="modal-backdrop"
           role="presentation"
           onMouseDown={(event) =>
-            event.target === event.currentTarget &&
-            setDocumentState((state) => ({ ...state, open: false }))
+            event.target === event.currentTarget && closeAgentDocument()
           }
         >
           <section
+            ref={documentModalRef}
             className="agent-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="agent-document-title"
+            tabIndex={-1}
           >
             <header className="modal-header">
               <div>
-                <span className="modal-kicker">AGENT RULEBOOK</span>
+                <span className="modal-kicker">岗位规则</span>
                 <h2 id="agent-document-title">{selected.name}</h2>
                 <p>{selected.en}</p>
               </div>
               <button
+                type="button"
                 className="modal-close"
-                onClick={() =>
-                  setDocumentState((state) => ({ ...state, open: false }))
-                }
-                aria-label="关闭"
+                onClick={closeAgentDocument}
+                aria-label="关闭岗位规则"
               >
-                ×
+                <X size={17} aria-hidden="true" />
               </button>
             </header>
             <div className="modal-body">
               {documentState.loading ? (
-                <div className="modal-loading">
-                  <span className="pulse" /> 正在读取岗位规则…
+                <div className="modal-loading" role="status" aria-busy="true">
+                  <span className="pulse" aria-hidden="true" />{' '}
+                  正在读取岗位规则…
                 </div>
               ) : documentState.error ? (
-                <div className="modal-error">{documentState.error}</div>
+                <div className="modal-error" role="alert">
+                  {documentState.error}
+                </div>
               ) : (
                 <MarkdownDocument content={documentState.content} />
               )}
@@ -1310,25 +1515,28 @@ function App() {
           }
         >
           <section
+            ref={evaluationModalRef}
             className="dispatch-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="role-evaluation-title"
+            tabIndex={-1}
           >
             <header className="modal-header">
               <div>
-                <span className="modal-kicker">ROLE EVALUATION</span>
+                <span className="modal-kicker">能力评估</span>
                 <h2 id="role-evaluation-title">岗位评估更新</h2>
                 <p>
                   {selected.name} · {selected.en}
                 </p>
               </div>
               <button
+                type="button"
                 className="modal-close"
                 onClick={closeEvaluation}
-                aria-label="关闭"
+                aria-label="关闭评估弹窗"
               >
-                ×
+                <X size={17} aria-hidden="true" />
               </button>
             </header>
             <div className="modal-body dispatch-body">
@@ -1340,23 +1548,31 @@ function App() {
               <div className="dispatch-tools">
                 <span className="detail-label">执行工具</span>
                 {evaluationToolsLoading ? (
-                  <div className="dispatch-loading">
-                    <span className="pulse" /> 正在探测本机工具…
+                  <div
+                    className="dispatch-loading"
+                    role="status"
+                    aria-busy="true"
+                  >
+                    <span className="pulse" aria-hidden="true" />{' '}
+                    正在探测本机工具…
                   </div>
                 ) : evaluationToolsError ? (
-                  <div className="dispatch-error">
+                  <div className="dispatch-error" role="alert">
                     无法探测执行工具（{evaluationToolsError.message}）
                   </div>
                 ) : (
                   evaluationTools.map((tool) => (
                     <label
                       key={tool.id}
+                      htmlFor={`role-eval-tool-${tool.id}`}
                       className={`dispatch-tool ${tool.available ? '' : 'unavailable'}`}
                     >
                       <input
+                        id={`role-eval-tool-${tool.id}`}
                         type="radio"
                         name="role-evaluation-tool"
                         value={tool.id}
+                        aria-label={tool.name}
                         checked={evaluationToolId === tool.id}
                         disabled={!tool.available}
                         onChange={() => selectEvaluationTool(tool.id)}
@@ -1379,18 +1595,32 @@ function App() {
                   <code>.env</code> 里存在 API Key。
                 </p>
               )}
+              {evaluationToolId === 'antigravity' && (
+                <p className="dispatch-hint">
+                  Antigravity 使用本机 <code>agy</code> CLI
+                  沙箱模式运行，需先在本机完成 Antigravity 登录认证。
+                </p>
+              )}
               {evaluation.error && (
-                <div className="dispatch-error">{evaluation.error}</div>
+                <div className="dispatch-error" role="alert">
+                  {evaluation.error}
+                </div>
               )}
             </div>
             <footer className="dispatch-actions">
-              <button className="dispatch-cancel" onClick={closeEvaluation}>
+              <button
+                type="button"
+                className="dispatch-cancel"
+                onClick={closeEvaluation}
+              >
                 取消
               </button>
               <button
+                type="button"
                 className="dispatch-submit"
                 onClick={submitEvaluation}
                 disabled={!canDispatchEvaluation || evaluation.submitting}
+                aria-busy={evaluation.submitting}
               >
                 {evaluation.submitting ? '正在派发…' : '开始评估'}
               </button>
@@ -1398,6 +1628,23 @@ function App() {
           </section>
         </div>
       )}
+      <CommandPalette
+        open={commandPaletteOpen}
+        agents={agents}
+        workspaceView={workspaceView}
+        theme={theme}
+        onClose={() => {
+          setCommandPaletteOpen(false)
+          restoreFocus()
+        }}
+        onNavigate={(view) => navigateView(view)}
+        onSelectAgent={(agent) => {
+          navigateView('overview', { keepDetail: true })
+          selectAgent(agent)
+        }}
+        onToggleTheme={toggleTheme}
+        onCreateTask={startQuickTask}
+      />
     </div>
   )
 }

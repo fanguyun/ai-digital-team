@@ -25,6 +25,7 @@ import {
 import { useMutation, useQuery } from '@cedarjs/web'
 
 import KnowledgeSettings from 'src/components/KnowledgeSettings/KnowledgeSettings'
+import WorkspaceProjects from 'src/components/WorkspaceProjects/WorkspaceProjects'
 
 const CAPABILITY_FIX_PLAN = gql`
   mutation CapabilityFixPlan($agentSlug: String!) {
@@ -120,6 +121,7 @@ const CAPABILITY_HEALTH_QUERY = gql`
 const platformLabel = {
   codex: 'Codex',
   'deepseek-harness': 'DeepSeek Harness',
+  antigravity: 'Antigravity',
 }
 const SystemCheck = ({ icon: Icon, name, status, message, detail }) => (
   <Card
@@ -232,7 +234,7 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">CAPABILITY HEALTH</div>
+          <div className="section-kicker">系统巡检</div>
           <h1>能力健康中心</h1>
           <p>集中检查岗位 Skill、软链接、CLI、运行时连接与插件更新。</p>
         </div>
@@ -303,6 +305,8 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
           detail={updateCount > 0 ? '可前往插件市场逐项确认更新' : ''}
         />
       </div>
+
+      <WorkspaceProjects />
 
       <KnowledgeSettings />
 

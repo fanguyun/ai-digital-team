@@ -40,6 +40,31 @@ export const schema = gql`
     prompt: String!
   }
 
+  type TaskWorktreeDiffFile {
+    path: String!
+    status: String!
+    added: Int!
+    removed: Int!
+    isBinary: Boolean!
+    truncated: Boolean!
+    patch: String!
+  }
+
+  type TaskWorktreeDiff {
+    taskId: ID!
+    projectName: String!
+    repoPath: String!
+    baseBranch: String!
+    baseCommit: String!
+    branchName: String!
+    worktreePath: String!
+    worktreeStatus: String
+    totalFiles: Int!
+    totalAdded: Int!
+    totalRemoved: Int!
+    files: [TaskWorktreeDiffFile!]!
+  }
+
   type Task {
     workflow: TaskWorkflow
     id: ID!
@@ -53,6 +78,16 @@ export const schema = gql`
     "派发时是否检索外部知识库"
     useKnowledge: Boolean!
     mode: String!
+    projectId: ID
+    projectName: String
+    isolationMode: String!
+    baseBranch: String
+    baseCommit: String
+    branchName: String
+    worktreePath: String
+    worktreeStatus: String
+    mergedCommit: String
+    mergedAt: DateTime
     planPath: String
     planNote: String
     dueAt: DateTime
@@ -77,6 +112,9 @@ export const schema = gql`
     readOnly: Boolean
     useKnowledge: Boolean
     mode: String
+    projectId: ID
+    baseBranch: String
+    isolationMode: String
   }
 
   input UpdateTaskInput {
@@ -89,6 +127,9 @@ export const schema = gql`
     readOnly: Boolean
     useKnowledge: Boolean
     mode: String
+    projectId: ID
+    baseBranch: String
+    isolationMode: String
   }
 
   input AddTaskArtifactInput {
@@ -168,6 +209,7 @@ export const schema = gql`
     taskPulse: TaskPulse! @requireAuth
     task(id: ID!): Task @requireAuth
     taskArtifactContent(id: ID!): String! @requireAuth
+    taskWorktreeDiff(taskId: ID!): TaskWorktreeDiff @requireAuth
     taskTemplates: [TaskTemplate!]! @requireAuth
   }
 
@@ -191,7 +233,13 @@ export const schema = gql`
       @requireAuth
     deleteTaskTemplate(id: ID!): TaskTemplate! @requireAuth
     cancelTask(id: ID!, version: Int): Task! @requireAuth
-    reviewTask(id: ID!, decision: String!, note: String): Task! @requireAuth
+    reviewTask(
+      id: ID!
+      decision: String!
+      note: String
+      mergeStrategy: String
+    ): Task! @requireAuth
+    cleanupTaskWorktree(id: ID!, force: Boolean): Task! @requireAuth
     """
     手动刷新任务状态：进程已退出/日志不动时按日志收尾并推进任务
     """

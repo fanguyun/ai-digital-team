@@ -235,7 +235,7 @@ function ActionCenter({
           <Menu size={20} />
         </button>
         <div className="page-intro">
-          <span className="section-kicker">ACTION CENTER</span>
+          <span className="section-kicker">事项收件箱</span>
           <h1>待处理中心</h1>
           <p>集中查看需要确认、排障或补充维护的事项。</p>
         </div>

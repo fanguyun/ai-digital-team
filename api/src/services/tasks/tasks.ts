@@ -11,9 +11,21 @@ import {
   taskLogPath,
   type AgentToolId,
   type TaskMode,
+  type TaskPromptInput,
 } from 'src/lib/agentDispatch'
 import { db } from 'src/lib/db'
 import { findSessionSnapshot } from 'src/lib/deepseekSessionSync'
+import {
+  buildTaskBranchName,
+  buildTaskWorktreePath,
+  collectWorktreeDiff,
+  ensureTaskWorktree,
+  ISOLATION_MODE,
+  MERGE_STRATEGY,
+  mergeTaskBranchLocal,
+  removeTaskWorktree,
+  WORKTREE_STATUS,
+} from 'src/lib/gitWorktree'
 import {
   knowledgeContext,
   knowledgeEvidence,
@@ -65,6 +77,13 @@ import {
 } from 'src/lib/workflowRuntime'
 import { reconcileRunningEvaluations } from 'src/services/roleEvaluations/roleEvaluations'
 import { resolveTaskImages } from 'src/services/taskImages/taskImages'
+import { resolveTaskProject } from 'src/services/workspaceProjects/workspaceProjects'
+
+const maxConcurrentWorktreeRuns = () => {
+  const raw = Number(process.env.MAX_CONCURRENT_WORKTREE_RUNS)
+  if (!Number.isFinite(raw) || raw < 1) return 3
+  return Math.min(6, Math.floor(raw))
+}
 
 const STATUS = {
   DRAFT: 'DRAFT',
@@ -137,6 +156,8 @@ const reconcileTask = async (
     status: string
     updatedAt: Date
     planPath?: string | null
+    worktreePath?: string | null
+    project?: { repoPath: string } | null
     runs: Array<{
       id: string
       pid: number | null
@@ -145,6 +166,7 @@ const reconcileTask = async (
       mode: string
       summary: string | null
       logPath: string | null
+      worktreePath?: string | null
       baselineFiles: unknown
       baselineDiff?: unknown
       diffStat?: unknown
@@ -174,6 +196,14 @@ const reconcileTask = async (
 
   // 进程结束后解析日志：交付摘要 + artifact: 约定行
   const repoRoot = resolveRepoRoot()
+  const executionRoot =
+    (run.worktreePath && existsSync(run.worktreePath)
+      ? run.worktreePath
+      : task.worktreePath && existsSync(task.worktreePath)
+        ? task.worktreePath
+        : task.project?.repoPath && existsSync(task.project.repoPath)
+          ? task.project.repoPath
+          : null) || repoRoot
   const logAbsolute = run.logPath
     ? path.join(repoRoot, run.logPath)
     : path.join(repoRoot, 'docs/tasks/logs')
@@ -220,7 +250,7 @@ const reconcileTask = async (
 
   // 产物兜底：比较工作区快照，把这次真正改动过的文件登记为产物
   if (run.baselineFiles && !isPlanRun) {
-    const after = await snapshotWorkspace(repoRoot)
+    const after = await snapshotWorkspace(executionRoot)
     const touched = changedFiles(run.baselineFiles as never, after)
     for (const file of touched.slice(0, 30)) {
       if (output.artifacts.some((item) => item.path === file)) continue
@@ -239,7 +269,7 @@ const reconcileTask = async (
     // 不按文件列表收窄：脏工作区里"改动已脏文件"不会改变 git 状态，
     // 只看状态差集会漏掉这部分，因此用整树 numstat 再减基线归因。
     const diffStat = await computeRunDiffStat({
-      repoRoot,
+      repoRoot: executionRoot,
       baseline: run.baselineDiff as never,
     })
     if (diffStat) {
@@ -259,7 +289,7 @@ const reconcileTask = async (
             brief: (task as { brief?: string }).brief,
             acceptance: (task as { acceptance?: string }).acceptance,
           },
-          repoRoot
+          executionRoot
         )
   const nextStatus = failed
     ? STATUS.FAILED
@@ -415,6 +445,7 @@ const reconcileTask = async (
 
 const withRelations = {
   workflow: true,
+  project: true,
   runs: { orderBy: { startedAt: 'desc' as const }, take: 5 },
   artifacts: {
     orderBy: { createdAt: 'asc' as const },
@@ -515,6 +546,9 @@ export type CreateTaskInput = {
   readOnly?: boolean | null
   useKnowledge?: boolean | null
   mode?: string | null
+  projectId?: string | null
+  baseBranch?: string | null
+  isolationMode?: string | null
 }
 
 export const createTask = async ({ input }: { input: CreateTaskInput }) => {
@@ -533,6 +567,22 @@ export const createTask = async ({ input }: { input: CreateTaskInput }) => {
     throw new UserInputError('优先级只能是 P0 / P1 / P2')
   }
 
+  const readOnly = Boolean(input?.readOnly)
+  const isolationMode = readOnly
+    ? ISOLATION_MODE.SHARED
+    : input?.isolationMode === ISOLATION_MODE.SHARED
+      ? ISOLATION_MODE.SHARED
+      : ISOLATION_MODE.WORKTREE
+
+  const projectId = text(input?.projectId, 64, '目标项目') || null
+  let resolvedProjectId: string | null = null
+  let resolvedBaseBranch = text(input?.baseBranch, 120, '基线分支') || null
+  if (projectId) {
+    const project = await resolveTaskProject(projectId)
+    resolvedProjectId = project.id
+    if (!resolvedBaseBranch) resolvedBaseBranch = project.defaultBranch
+  }
+
   return db.task.create({
     data: {
       title,
@@ -541,10 +591,13 @@ export const createTask = async ({ input }: { input: CreateTaskInput }) => {
       agentSlug,
       priority,
       status: STATUS.DRAFT,
-      readOnly: Boolean(input?.readOnly),
+      readOnly,
       // 默认使用知识库；显式关掉时本条任务不检索
       useKnowledge: input?.useKnowledge === false ? false : true,
       mode: input?.mode === 'plan' ? 'plan' : 'auto',
+      projectId: resolvedProjectId,
+      baseBranch: resolvedBaseBranch,
+      isolationMode,
       dueAt: input?.dueAt ? new Date(input.dueAt) : null,
     },
     include: withRelations,
@@ -593,7 +646,49 @@ export const updateTask = async ({
     data.agentSlug = input.agentSlug
   }
   if (input?.priority !== undefined) data.priority = input.priority
-  if (input?.readOnly !== undefined) data.readOnly = Boolean(input.readOnly)
+  if (input?.readOnly !== undefined) {
+    data.readOnly = Boolean(input.readOnly)
+    if (data.readOnly) data.isolationMode = ISOLATION_MODE.SHARED
+  }
+  if (input?.isolationMode !== undefined && !data.readOnly) {
+    const nextIsolation =
+      input.isolationMode === ISOLATION_MODE.SHARED
+        ? ISOLATION_MODE.SHARED
+        : ISOLATION_MODE.WORKTREE
+    if (
+      row.worktreePath &&
+      row.worktreeStatus === WORKTREE_STATUS.ACTIVE &&
+      nextIsolation !== row.isolationMode
+    ) {
+      throw new UserInputError(
+        '任务已存在活跃的 Worktree，请先清理后再切换隔离模式'
+      )
+    }
+    data.isolationMode = nextIsolation
+  }
+  if (input?.projectId !== undefined) {
+    const nextProjectId = text(input.projectId, 64, '目标项目') || null
+    if (
+      row.worktreePath &&
+      row.worktreeStatus === WORKTREE_STATUS.ACTIVE &&
+      nextProjectId !== row.projectId
+    ) {
+      throw new UserInputError(
+        '任务已存在活跃的 Worktree，请先清理后再更换目标项目'
+      )
+    }
+    if (nextProjectId) {
+      const project = await resolveTaskProject(nextProjectId)
+      data.projectId = project.id
+      if (input.baseBranch === undefined)
+        data.baseBranch = project.defaultBranch
+    } else {
+      data.projectId = null
+    }
+  }
+  if (input?.baseBranch !== undefined) {
+    data.baseBranch = text(input.baseBranch, 120, '基线分支') || null
+  }
   if (input?.useKnowledge !== undefined) {
     data.useKnowledge = Boolean(input.useKnowledge)
   }
@@ -863,7 +958,7 @@ export const dispatchTask = async ({
     throw new UserInputError('待确认事项已变化，请刷新后重新确认')
   }
   tool = tool || row.runs[0]?.platform || 'codex'
-  if (!['codex', 'deepseek-harness'].includes(tool)) {
+  if (!['codex', 'deepseek-harness', 'antigravity'].includes(tool)) {
     throw new UserInputError('不支持的执行平台')
   }
   if (!DISPATCHABLE.has(row.status as never)) {
@@ -931,7 +1026,7 @@ export const dispatchTask = async ({
   const startedAt = new Date()
   const logRelative = taskLogPath(row.id, startedAt)
   const logAbsolute = path.join(repoRoot, logRelative)
-  let promptInput = {
+  let promptInput: TaskPromptInput = {
     title: row.title,
     brief: row.brief,
     acceptance: row.acceptance,
@@ -945,14 +1040,42 @@ export const dispatchTask = async ({
 
   // 需求/验收标准里引用的图片 → codex --image 附件
   const images = await resolveTaskImages(`${row.brief}\n${row.acceptance}`)
+  const project = await resolveTaskProject(row.projectId).catch(() => ({
+    id: row.projectId || null,
+    key: 'digital-team',
+    name: '个人数字团队',
+    repoPath: repoRoot,
+    defaultBranch: 'main',
+    symlinkPaths: [] as string[],
+  }))
+  const targetRepoRoot = project.repoPath || repoRoot
+  const hasGitDir = existsSync(path.join(targetRepoRoot, '.git'))
+  const usesWorktree =
+    !row.readOnly &&
+    runMode !== 'plan' &&
+    row.isolationMode === ISOLATION_MODE.WORKTREE &&
+    hasGitDir
+  const targetBaseBranch = row.baseBranch || project.defaultBranch || 'main'
   const environment = await checkTaskEnvironment(
     { ...row, mode: runMode },
     repoRoot
   )
   let spawned
   let knowledge: KnowledgeResult | undefined
+  let executionRoot = targetRepoRoot
+  let worktreeContext: {
+    projectName: string
+    sourceRepoPath: string
+    worktreePath: string
+    branchName: string
+    baseBranch: string
+    linkedPaths?: string[]
+  } | null = null
   const run = await db.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`task-agent:${row.agentSlug}`}))::text`
+    const lockKey = usesWorktree
+      ? 'task-worktree-dispatch'
+      : `task-agent:${row.agentSlug}`
+    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))::text`
     const recordConfirmation = async () => {
       if (!confirmationRunId || saved) return
       await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${confirmationRunId}::uuid FOR UPDATE`
@@ -1025,11 +1148,18 @@ export const dispatchTask = async ({
       })
     }
     const active = await transaction.taskRun.findMany({
-      where: {
-        primaryAgent: row.agentSlug,
-        mode: { not: 'workflow' },
-        status: { in: ['QUEUED', 'RUNNING'] },
-      },
+      where: usesWorktree
+        ? {
+            mode: { not: 'workflow' },
+            worktreePath: { not: null },
+            status: { in: ['QUEUED', 'RUNNING'] },
+          }
+        : {
+            primaryAgent: row.agentSlug,
+            mode: { not: 'workflow' },
+            worktreePath: null,
+            status: { in: ['QUEUED', 'RUNNING'] },
+          },
     })
     if (!environment.ready) {
       const stopped = await transaction.task.updateMany({
@@ -1050,22 +1180,24 @@ export const dispatchTask = async ({
       await closeLegacyEnvironmentWait()
       return null
     }
-    const workflowBusy = transaction.workflowAttempt
-      ? await transaction.workflowAttempt.count({
-          where: {
-            status: { in: ['QUEUED', 'RUNNING'] },
-            step: { agentSlug: row.agentSlug },
-          },
-        })
-      : 0
-    if (
-      workflowBusy ||
-      active.some(
-        (candidate) =>
-          alive(candidate.pid) ||
-          (candidate.status === 'QUEUED' && !candidate.pid)
-      )
-    ) {
+    const workflowBusy =
+      !usesWorktree && transaction.workflowAttempt
+        ? await transaction.workflowAttempt.count({
+            where: {
+              status: { in: ['QUEUED', 'RUNNING'] },
+              step: { agentSlug: row.agentSlug },
+            },
+          })
+        : 0
+    const aliveActive = active.filter(
+      (candidate) =>
+        alive(candidate.pid) ||
+        (candidate.status === 'QUEUED' && !candidate.pid)
+    )
+    const shouldQueue = usesWorktree
+      ? aliveActive.length >= maxConcurrentWorktreeRuns()
+      : Boolean(workflowBusy || aliveActive.length > 0)
+    if (shouldQueue) {
       if (row.status === STATUS.QUEUED) return null
       const queued = await transaction.task.updateMany({
         where: { id: row.id, status: row.status, updatedAt: row.updatedAt },
@@ -1089,6 +1221,7 @@ export const dispatchTask = async ({
         status: STATUS.DISPATCHED,
         ...(runMode === 'plan' ? { planPath: null } : {}),
         ...(revisionNote ? { planNote: revisionNote } : {}),
+        ...(project.id && !row.projectId ? { projectId: project.id } : {}),
         completedAt: null,
         reviewedAt: null,
         reviewNote: null,
@@ -1109,8 +1242,14 @@ export const dispatchTask = async ({
         logPath: logRelative,
         mode: runMode,
         dispatchContext: requestJson,
-        projectKey: 'digital-team',
-        projectName: '个人数字团队',
+        projectKey: project.key,
+        projectName: project.name,
+        worktreePath: usesWorktree
+          ? row.worktreePath || buildTaskWorktreePath(project.key, row.id)
+          : null,
+        branchName: usesWorktree
+          ? row.branchName || buildTaskBranchName(row.id)
+          : null,
         externalReference: `task:${row.id}`,
         startedAt,
       },
@@ -1123,6 +1262,42 @@ export const dispatchTask = async ({
   if (!run)
     return db.task.findUnique({ where: { id: row.id }, include: withRelations })
   try {
+    if (usesWorktree) {
+      const wt = await ensureTaskWorktree({
+        repoPath: targetRepoRoot,
+        worktreePath:
+          row.worktreePath || buildTaskWorktreePath(project.key, row.id),
+        branchName: row.branchName || buildTaskBranchName(row.id),
+        baseBranch: targetBaseBranch,
+        existingBaseCommit: row.baseCommit,
+        symlinkPaths: project.symlinkPaths || [],
+      })
+      executionRoot = wt.worktreePath
+      worktreeContext = {
+        projectName: project.name,
+        sourceRepoPath: targetRepoRoot,
+        worktreePath: wt.worktreePath,
+        branchName: wt.branchName,
+        baseBranch: wt.baseBranch,
+        linkedPaths: wt.linkedPaths,
+      }
+      await db.task.update({
+        where: { id: row.id },
+        data: {
+          baseBranch: wt.baseBranch,
+          baseCommit: wt.baseCommit,
+          branchName: wt.branchName,
+          worktreePath: wt.worktreePath,
+          worktreeStatus: WORKTREE_STATUS.ACTIVE,
+        },
+      })
+      const refreshedTask = await db.task.findUniqueOrThrow({
+        where: { id: row.id },
+        select: { updatedAt: true },
+      })
+      run.taskVersion = refreshedTask.updatedAt
+    }
+
     const continuation = await buildTaskContinuation({
       taskId: id,
       runs: sourceRuns,
@@ -1130,9 +1305,14 @@ export const dispatchTask = async ({
       artifacts: row.artifacts,
       note: reworkNote,
       reviewNote: request.previousReviewNote,
-      repoRoot,
+      repoRoot: executionRoot,
     })
-    promptInput = { ...promptInput, continuation: continuation.text }
+    promptInput = {
+      ...promptInput,
+      continuation: continuation.text,
+      teamRoot: repoRoot,
+      worktreeContext,
+    }
     await db.taskRun.update({
       where: { id: run.id },
       data: {
@@ -1183,8 +1363,8 @@ export const dispatchTask = async ({
         ? prompt
         : `${prompt}\n\n## 参考图片（本地路径）\n${images.map((file) => `- ${file}`).join('\n')}`
     // 实际启动前采集，排队期间和检索等待期间的改动不归本轮。
-    const baseline = await snapshotWorkspace(repoRoot)
-    const baselineDiff = await snapshotDiffStat(repoRoot)
+    const baseline = await snapshotWorkspace(executionRoot)
+    const baselineDiff = await snapshotDiffStat(executionRoot)
     await db.taskRun.update({
       where: { id: run.id },
       data: {
@@ -1195,7 +1375,8 @@ export const dispatchTask = async ({
     })
     spawned = spawnTaskAgent({
       tool: tool as AgentToolId,
-      projectRoot: repoRoot,
+      projectRoot: executionRoot,
+      teamRoot: repoRoot,
       prompt: promptWithImages,
       logAbsolute,
       readOnly: runMode === 'plan' ? true : row.readOnly,
@@ -1292,7 +1473,7 @@ export const dispatchTask = async ({
     void captureSession(
       run.id,
       tool as AgentToolId,
-      repoRoot,
+      executionRoot,
       startedAt,
       logAbsolute
     )
@@ -1348,22 +1529,40 @@ const captureSession = async (
   }
 }
 
-/** 同岗位串行：把最早排队的任务拉起来（防重入） */
+/** 岗位或并发槽位腾出时，拉起最早排队的任务（防重入） */
 const promoting = new Set<string>()
 
 const promoteQueuedFor = async (agentSlug: string) => {
-  if (!agentSlug || promoting.has(agentSlug)) return
-  promoting.add(agentSlug)
+  const key = agentSlug || '__worktree__'
+  if (promoting.has(key)) return
+  promoting.add(key)
   try {
-    const next = await db.task.findFirst({
-      where: { agentSlug, status: STATUS.QUEUED, workflow: { is: null } },
+    const nextForAgent = agentSlug
+      ? await db.task.findFirst({
+          where: { agentSlug, status: STATUS.QUEUED, workflow: { is: null } },
+          orderBy: { createdAt: 'asc' },
+        })
+      : null
+    if (nextForAgent) {
+      await dispatchTask({ id: nextForAgent.id, resumeQueued: true })
+      return
+    }
+    const nextWorktree = await db.task.findFirst({
+      where: {
+        status: STATUS.QUEUED,
+        isolationMode: ISOLATION_MODE.WORKTREE,
+        readOnly: false,
+        workflow: { is: null },
+      },
       orderBy: { createdAt: 'asc' },
     })
-    if (next) await dispatchTask({ id: next.id, resumeQueued: true })
+    if (nextWorktree) {
+      await dispatchTask({ id: nextWorktree.id, resumeQueued: true })
+    }
   } catch (error) {
     logger.warn({ error, agentSlug }, 'promote queued task failed')
   } finally {
-    promoting.delete(agentSlug)
+    promoting.delete(key)
   }
 }
 
@@ -1592,7 +1791,17 @@ export const cancelTask = async ({
   await db.$transaction(async (transaction) => {
     const cancelled = await transaction.task.updateMany({
       where: { id, status: row.status, updatedAt: row.updatedAt },
-      data: { status: STATUS.CANCELLED, pendingDispatch: Prisma.DbNull },
+      data: {
+        status: STATUS.CANCELLED,
+        pendingDispatch: Prisma.DbNull,
+        ...(row.worktreePath &&
+        row.worktreeStatus &&
+        [WORKTREE_STATUS.ACTIVE, WORKTREE_STATUS.MERGE_CONFLICT].includes(
+          row.worktreeStatus as never
+        )
+          ? { worktreeStatus: WORKTREE_STATUS.ORPHANED }
+          : {}),
+      },
     })
     if (!cancelled.count)
       throw new UserInputError('任务状态已变化，请刷新后重试')
@@ -1613,6 +1822,7 @@ export const cancelTask = async ({
       logger.warn({ error, id }, 'task cancel kill failed')
     }
   }
+  await promoteQueuedFor(row.agentSlug)
   return db.task.findUnique({
     where: { id },
     include: withRelations,
@@ -1623,10 +1833,12 @@ export const reviewTask = async ({
   id,
   decision,
   note,
+  mergeStrategy,
 }: {
   id: string
   decision: string
   note?: string | null
+  mergeStrategy?: string | null
 }) => {
   const row = await db.task.findUnique({
     where: { id },
@@ -1654,6 +1866,9 @@ export const reviewTask = async ({
     reviewedAt: Date
     reviewNote: string
     completedAt: Date | null
+    worktreeStatus?: string | null
+    mergedCommit?: string | null
+    mergedAt?: Date | null
   }) => {
     const changed = await db.task.updateMany({
       where: { id, status: row.status, updatedAt: row.updatedAt },
@@ -1664,6 +1879,49 @@ export const reviewTask = async ({
   }
 
   if (decision === 'APPROVE') {
+    const hasWorktree = Boolean(
+      row.worktreePath && row.branchName && row.baseBranch
+    )
+    const strategy =
+      mergeStrategy === MERGE_STRATEGY.MERGE_LOCAL
+        ? MERGE_STRATEGY.MERGE_LOCAL
+        : MERGE_STRATEGY.KEEP_BRANCH
+
+    if (hasWorktree && strategy === MERGE_STRATEGY.MERGE_LOCAL) {
+      const project = await resolveTaskProject(row.projectId)
+      const merged = await mergeTaskBranchLocal({
+        repoPath: project.repoPath,
+        worktreePath: row.worktreePath!,
+        branchName: row.branchName!,
+        baseBranch: row.baseBranch!,
+        taskId: row.id,
+        taskTitle: row.title,
+        symlinkPaths: project.symlinkPaths || [],
+      })
+      if (!merged.ok) {
+        if (merged.code === 'MERGE_CONFLICT') {
+          await db.task.update({
+            where: { id: row.id },
+            data: { worktreeStatus: WORKTREE_STATUS.MERGE_CONFLICT },
+          })
+        }
+        throw new UserInputError(merged.message)
+      }
+      return saveReview({
+        status: STATUS.DONE,
+        completedAt: reviewedAt,
+        reviewedAt,
+        reviewNote: reviewNote
+          ? `${reviewNote}\n${merged.message}`
+          : merged.message,
+        worktreeStatus: merged.cleaned
+          ? WORKTREE_STATUS.MERGED_CLEANED
+          : WORKTREE_STATUS.KEPT_BRANCH,
+        mergedCommit: merged.mergedCommit,
+        mergedAt: reviewedAt,
+      })
+    }
+
     // 验收通过不能悄悄放过"零产物"：要么把产物补上，要么在结论里说明交付物在哪
     const artifactCount = row.runs[0]
       ? await db.taskArtifact.count({
@@ -1681,21 +1939,132 @@ export const reviewTask = async ({
       completedAt: reviewedAt,
       reviewedAt,
       reviewNote,
+      ...(hasWorktree ? { worktreeStatus: WORKTREE_STATUS.KEPT_BRANCH } : {}),
     })
   }
 
   if (decision === 'REJECT') {
     if (!reviewNote) throw new UserInputError('打回需要填写原因')
-    // 打回=退回重做：清掉完成时间，避免"待派发"的卡还带着旧的完成时间
+    // 打回=退回重做：保留 worktree 现场供续做，仅清掉完成时间
     return saveReview({
       status: STATUS.DRAFT,
       reviewedAt,
       reviewNote,
       completedAt: null,
+      ...(row.worktreePath &&
+      row.worktreeStatus === WORKTREE_STATUS.MERGE_CONFLICT
+        ? { worktreeStatus: WORKTREE_STATUS.ACTIVE }
+        : {}),
     })
   }
 
   throw new UserInputError('decision 只能是 APPROVE 或 REJECT')
+}
+
+export const taskWorktreeDiff = async ({ taskId }: { taskId: string }) => {
+  const row = await db.task.findUnique({
+    where: { id: taskId },
+    include: withRelations,
+  })
+  if (!row) throw new UserInputError('任务不存在')
+  if (
+    !row.worktreePath ||
+    !row.baseCommit ||
+    !row.branchName ||
+    !row.baseBranch
+  ) {
+    return null
+  }
+  const project = await resolveTaskProject(row.projectId).catch(() => ({
+    name: row.project?.name || '个人数字团队',
+    repoPath: row.project?.repoPath || resolveRepoRoot(),
+    symlinkPaths: row.project?.symlinkPaths || [],
+  }))
+
+  if (!existsSync(row.worktreePath)) {
+    return {
+      taskId: row.id,
+      projectName: project.name,
+      repoPath: project.repoPath,
+      baseBranch: row.baseBranch,
+      baseCommit: row.baseCommit,
+      branchName: row.branchName,
+      worktreePath: row.worktreePath,
+      worktreeStatus: row.worktreeStatus,
+      totalFiles: 0,
+      totalAdded: 0,
+      totalRemoved: 0,
+      files: [],
+    }
+  }
+
+  const diff = await collectWorktreeDiff({
+    worktreePath: row.worktreePath,
+    baseBranch: row.baseBranch,
+    baseCommit: row.baseCommit,
+    branchName: row.branchName,
+    symlinkPaths: project.symlinkPaths || [],
+  })
+
+  return {
+    taskId: row.id,
+    projectName: project.name,
+    repoPath: project.repoPath,
+    worktreeStatus: row.worktreeStatus,
+    ...diff,
+  }
+}
+
+export const cleanupTaskWorktree = async ({
+  id,
+  force = false,
+}: {
+  id: string
+  force?: boolean | null
+}) => {
+  const row = await db.task.findUnique({
+    where: { id },
+    include: withRelations,
+  })
+  if (!row) throw new UserInputError('任务不存在')
+  if (ACTIVE_STATUSES.has(row.status as never)) {
+    throw new UserInputError('任务仍在执行中，不能清理 Worktree')
+  }
+  if (!row.worktreePath) {
+    return row
+  }
+
+  const keepBranch =
+    row.worktreeStatus === WORKTREE_STATUS.KEPT_BRANCH ||
+    row.status === STATUS.DONE
+  if (
+    !keepBranch &&
+    row.worktreeStatus !== WORKTREE_STATUS.MERGED_CLEANED &&
+    !force
+  ) {
+    throw new UserInputError(
+      '该 Worktree 可能包含未合并的代码改动，请二次确认强制清理（force: true）'
+    )
+  }
+
+  const project = await resolveTaskProject(row.projectId)
+  await removeTaskWorktree({
+    repoPath: project.repoPath,
+    worktreePath: row.worktreePath,
+    branchName: row.branchName,
+    deleteBranch: !keepBranch,
+    force: Boolean(force || keepBranch),
+  })
+
+  return db.task.update({
+    where: { id: row.id },
+    data: {
+      worktreeStatus: keepBranch
+        ? WORKTREE_STATUS.KEPT_BRANCH
+        : WORKTREE_STATUS.CLEANED,
+    },
+    include: withRelations,
+  })
 }
 
 export const addTaskArtifact = async ({
@@ -2046,6 +2415,8 @@ if (
 
 export const Task = {
   workflow: (_args, { root }) => getWorkflow(root.id),
+  projectName: (_args, { root }) =>
+    root.project?.name || root.runs?.[0]?.projectName || '个人数字团队',
   blocker: async (_args, { root }) => {
     const row = root.runs
       ? root

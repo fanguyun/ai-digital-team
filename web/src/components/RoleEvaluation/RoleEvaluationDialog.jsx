@@ -14,7 +14,8 @@ const RoleEvaluationDialog = ({
   if (!open) return null
 
   const selected = tools.find((tool) => tool.id === selectedTool)
-  const canSubmit = !loading && !toolsError && Boolean(selected?.available) && !submitting
+  const canSubmit =
+    !loading && !toolsError && Boolean(selected?.available) && !submitting
 
   return (
     <div
@@ -43,8 +44,9 @@ const RoleEvaluationDialog = ({
         </header>
         <div className="modal-body dispatch-body">
           <p className="dispatch-lead">
-            将调用「岗位发展与能力评估」对「{agent?.name}」做一次只读评估，报告写入{' '}
-            <code>docs/role-evaluations/</code>。不会修改岗位规则、不安装 Skill、不提交代码。
+            将调用「岗位发展与能力评估」对「{agent?.name}
+            」做一次只读评估，报告写入 <code>docs/role-evaluations/</code>
+            。不会修改岗位规则、不安装 Skill、不提交代码。
           </p>
           <div className="dispatch-tools">
             <span className="detail-label">执行工具</span>
@@ -60,12 +62,15 @@ const RoleEvaluationDialog = ({
               tools.map((tool) => (
                 <label
                   key={tool.id}
+                  htmlFor={`role-dialog-tool-${tool.id}`}
                   className={`dispatch-tool ${tool.available ? '' : 'unavailable'}`}
                 >
                   <input
+                    id={`role-dialog-tool-${tool.id}`}
                     type="radio"
                     name="role-evaluation-tool"
                     value={tool.id}
+                    aria-label={tool.name}
                     checked={selectedTool === tool.id}
                     disabled={!tool.available}
                     onChange={() => onSelectTool?.(tool.id)}
@@ -82,8 +87,14 @@ const RoleEvaluationDialog = ({
           </div>
           {selectedTool === 'deepseek-harness' && (
             <p className="dispatch-hint">
-              DeepSeek Harness 走 headless 配置，需要启动环境或 <code>.env</code>{' '}
-              里存在 API Key。
+              DeepSeek Harness 走 headless 配置，需要启动环境或{' '}
+              <code>.env</code> 里存在 API Key。
+            </p>
+          )}
+          {selectedTool === 'antigravity' && (
+            <p className="dispatch-hint">
+              Antigravity 使用本机 <code>agy</code> CLI
+              沙箱模式运行，需先在本机完成 Antigravity 登录认证。
             </p>
           )}
           {error && <div className="dispatch-error">{error}</div>}

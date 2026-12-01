@@ -40,11 +40,11 @@ export const taskRunKnowledge = async (
         sessionId =
           sessionIdFromLog(
             real,
-            run.platform as 'codex' | 'deepseek-harness'
+            run.platform as 'codex' | 'deepseek-harness' | 'antigravity'
           ) || sessionId
         const output = parseTaskRunOutput({
           logPath: real,
-          tool: run.platform as 'codex' | 'deepseek-harness',
+          tool: run.platform as 'codex' | 'deepseek-harness' | 'antigravity',
         })
         if (output.completed && !output.error) answer = output.finalText
       }

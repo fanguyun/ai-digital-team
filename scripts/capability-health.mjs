@@ -78,6 +78,25 @@ function platformConfig(platform) {
       ],
     }
   }
+  if (platform === 'antigravity') {
+    return {
+      agentBundleRoot: join(
+        repoRoot,
+        'antigravity',
+        'plugins',
+        'personal-digital-team',
+        'skills',
+        'main-agent',
+        'references'
+      ),
+      agentFileMode: 'reference-md',
+      sharedSkillRoots: [
+        join(home, '.gemini', 'config', 'skills'),
+        join(home, '.agents', 'skills'),
+        join(repoRoot, '.agents', 'skills'),
+      ],
+    }
+  }
   throw new Error(`不支持的平台: ${platform}`)
 }
 
@@ -98,7 +117,20 @@ export function buildCapabilityReport(manifest, platform) {
       bound: existsSync(join(localSkillRoot, name, 'SKILL.md')),
     }))
     const requiredTools = requirements.requiredTools.map((name) => ({ name, ...findCommand(name) }))
-    const agentPath = join(config.agentBundleRoot, agent.slug, 'SKILL.md')
+    const agentPath =
+      config.agentFileMode === 'reference-md'
+        ? agent.slug === 'main-agent'
+          ? join(
+              repoRoot,
+              'antigravity',
+              'plugins',
+              'personal-digital-team',
+              'skills',
+              'main-agent',
+              'SKILL.md'
+            )
+          : join(config.agentBundleRoot, `${agent.slug}.md`)
+        : join(config.agentBundleRoot, agent.slug, 'SKILL.md')
     const summary = buildAgentCapabilityStatus({
       agentInstalled: existsSync(agentPath),
       requiredSkills,
@@ -184,7 +216,7 @@ if (isMain) {
   const format = readArg('--format', 'text')
   const strict = args.includes('--strict')
   if (!supportedPlatforms.includes(platform) || !['text', 'json'].includes(format)) {
-    console.error('用法: node scripts/capability-health.mjs --platform <codex|deepseek-harness> [--format <text|json>] [--strict]')
+    console.error('用法: node scripts/capability-health.mjs --platform <codex|deepseek-harness|antigravity> [--format <text|json>] [--strict]')
     process.exitCode = 2
   } else {
     const { loadAgentManifest } = await import('./agent-manifest.mjs')

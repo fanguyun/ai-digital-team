@@ -186,7 +186,7 @@ const RemoteApps = ({ onOpenSidebar }) => {
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">APP CENTER</div>
+          <div className="section-kicker">服务入口</div>
           <h1>应用中心</h1>
           <p>管理异地组网里的服务入口，点击卡片在新窗口打开。</p>
         </div>

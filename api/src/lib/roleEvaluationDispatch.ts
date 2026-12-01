@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-export type RoleEvaluationToolId = 'codex' | 'deepseek-harness'
+export type RoleEvaluationToolId = 'codex' | 'deepseek-harness' | 'antigravity'
 
 export type TeamAgent = {
   id: string
@@ -34,6 +34,7 @@ export const ROLE_EVAL_TOOLS: ReadonlyArray<{
 }> = [
   { id: 'codex', name: 'Codex' },
   { id: 'deepseek-harness', name: 'DeepSeek Harness' },
+  { id: 'antigravity', name: 'Antigravity' },
 ]
 
 export const isRoleEvaluationTool = (
@@ -215,6 +216,24 @@ export const buildDispatchCommand = ({
       ],
     }
   }
+  if (tool === 'antigravity') {
+    const model = process.env.AGY_MODEL?.trim()
+    const effort = process.env.AGY_EFFORT?.trim()
+    return {
+      command: bin,
+      args: [
+        '-p',
+        prompt,
+        '--mode',
+        'accept-edits',
+        '--sandbox',
+        '--output-format',
+        'stream-json',
+        ...(model ? ['--model', model] : []),
+        ...(effort ? ['--effort', effort] : []),
+      ],
+    }
+  }
   return {
     command: bin,
     args: ['--profile', dshProfile(profile), '--json', prompt],
@@ -243,9 +262,14 @@ export const binaryCandidates = (
     versions = fnmVersions(home),
   }: { env?: NodeJS.ProcessEnv; home?: string; versions?: string[] } = {}
 ) => {
-  const name = tool === 'codex' ? 'codex' : 'dsh'
+  const name =
+    tool === 'codex' ? 'codex' : tool === 'antigravity' ? 'agy' : 'dsh'
   const override =
-    tool === 'codex' ? env.ROLE_EVAL_CODEX_BIN : env.ROLE_EVAL_DSH_BIN
+    tool === 'codex'
+      ? env.ROLE_EVAL_CODEX_BIN
+      : tool === 'antigravity'
+        ? env.ROLE_EVAL_AGY_BIN
+        : env.ROLE_EVAL_DSH_BIN
   const candidates: string[] = []
   if (override && override.trim()) candidates.push(override.trim())
   candidates.push(name)
@@ -273,13 +297,20 @@ export const binaryCandidates = (
 }
 
 const missingReason = (tool: RoleEvaluationToolId) => {
-  const name = tool === 'codex' ? 'codex' : 'dsh'
+  const name =
+    tool === 'codex' ? 'codex' : tool === 'antigravity' ? 'agy' : 'dsh'
   const install =
     tool === 'codex'
       ? 'npm install -g @openai/codex'
-      : 'npm install -g @deepseek-ai/dsh'
+      : tool === 'antigravity'
+        ? '安装 Google Antigravity CLI（agy）并完成登录'
+        : 'npm install -g @deepseek-ai/dsh'
   const override =
-    tool === 'codex' ? 'ROLE_EVAL_CODEX_BIN' : 'ROLE_EVAL_DSH_BIN'
+    tool === 'codex'
+      ? 'ROLE_EVAL_CODEX_BIN'
+      : tool === 'antigravity'
+        ? 'ROLE_EVAL_AGY_BIN'
+        : 'ROLE_EVAL_DSH_BIN'
   return `未找到可用的 ${name}（${toolName(tool)}）。请先安装（${install}），或用环境变量 ${override} 指向可执行文件。`
 }
 

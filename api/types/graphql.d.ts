@@ -1,6 +1,6 @@
 import { Prisma } from "src/lib/db"
 import { MergePrismaWithSdlTypes, MakeRelationsOptional } from '@cedarjs/api'
-import { TaskRun as PrismaTaskRun, RagKnowledgeConfig as PrismaRagKnowledgeConfig, User as PrismaUser, AuthSession as PrismaAuthSession, TaskEvent as PrismaTaskEvent, RemoteApp as PrismaRemoteApp, RoleEvaluation as PrismaRoleEvaluation, Task as PrismaTask, TaskArtifact as PrismaTaskArtifact, TaskImage as PrismaTaskImage, KnowledgePublication as PrismaKnowledgePublication, TaskTemplate as PrismaTaskTemplate, TaskWorkflow as PrismaTaskWorkflow, WorkflowStep as PrismaWorkflowStep, WorkflowAttempt as PrismaWorkflowAttempt } from 'src/lib/db'
+import { TaskRun as PrismaTaskRun, RagKnowledgeConfig as PrismaRagKnowledgeConfig, User as PrismaUser, AuthSession as PrismaAuthSession, TaskEvent as PrismaTaskEvent, RemoteApp as PrismaRemoteApp, RoleEvaluation as PrismaRoleEvaluation, WorkspaceProject as PrismaWorkspaceProject, Task as PrismaTask, TaskArtifact as PrismaTaskArtifact, TaskImage as PrismaTaskImage, KnowledgePublication as PrismaKnowledgePublication, TaskTemplate as PrismaTaskTemplate, TaskWorkflow as PrismaTaskWorkflow, WorkflowStep as PrismaWorkflowStep, WorkflowAttempt as PrismaWorkflowAttempt } from 'src/lib/db'
 import { GraphQLResolveInfo, GraphQLScalarType, GraphQLScalarTypeConfig } from 'graphql';
 import { CedarGraphQLContext } from '@cedarjs/graphql-server/dist/types';
 export type Maybe<T> = T | null;
@@ -234,10 +234,13 @@ export type CreateRemoteAppInput = {
 export type CreateTaskInput = {
   acceptance?: InputMaybe<Scalars['String']['input']>;
   agentSlug: Scalars['String']['input'];
+  baseBranch?: InputMaybe<Scalars['String']['input']>;
   brief: Scalars['String']['input'];
   dueAt?: InputMaybe<Scalars['DateTime']['input']>;
+  isolationMode?: InputMaybe<Scalars['String']['input']>;
   mode?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
+  projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title: Scalars['String']['input'];
   useKnowledge?: InputMaybe<Scalars['Boolean']['input']>;
@@ -279,6 +282,13 @@ export type CreateWorkflowTaskInput = {
   title: Scalars['String']['input'];
 };
 
+export type CreateWorkspaceProjectInput = {
+  defaultBranch?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  repoPath: Scalars['String']['input'];
+  symlinkPaths?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
 export type DeliveryDirectoryStat = {
   __typename?: 'DeliveryDirectoryStat';
   added: Scalars['Int']['output'];
@@ -310,6 +320,18 @@ export type DeliveryStat = {
 export type DispatchRoleEvaluationInput = {
   agentSlug: Scalars['String']['input'];
   tool: Scalars['String']['input'];
+};
+
+export type GitRepoProbe = {
+  __typename?: 'GitRepoProbe';
+  branches: Array<Scalars['String']['output']>;
+  changedCount: Scalars['Int']['output'];
+  currentBranch: Scalars['String']['output'];
+  defaultBranch: Scalars['String']['output'];
+  dirty: Scalars['Boolean']['output'];
+  error?: Maybe<Scalars['String']['output']>;
+  resolvedPath: Scalars['String']['output'];
+  valid: Scalars['Boolean']['output'];
 };
 
 export type InstalledSkill = {
@@ -361,6 +383,7 @@ export type Mutation = {
   cancelTask: Task;
   capabilityApplyFixes: CapabilityApplyResult;
   capabilityFixPlan: CapabilityFixPlan;
+  cleanupTaskWorktree: Task;
   clearRagKnowledgeSource: RagKnowledgeSource;
   confirmTaskContinuation: Task;
   createRemoteApp: RemoteApp;
@@ -368,8 +391,10 @@ export type Mutation = {
   createTaskRun: TaskRun;
   createTaskTemplate: TaskTemplate;
   createWorkflowTask: Task;
+  createWorkspaceProject: WorkspaceProject;
   deleteRemoteApp: RemoteApp;
   deleteTaskTemplate: TaskTemplate;
+  deleteWorkspaceProject: WorkspaceProject;
   dispatchRoleEvaluation: RoleEvaluationDispatch;
   /** note：本轮修改要求，独立保存并随排队续接 */
   dispatchTask: Task;
@@ -395,6 +420,7 @@ export type Mutation = {
   updateRemoteApp: RemoteApp;
   updateTask: Task;
   updateTaskTemplate: TaskTemplate;
+  updateWorkspaceProject: WorkspaceProject;
   uploadTaskImage: TaskImage;
 };
 
@@ -424,6 +450,12 @@ export type MutationcapabilityApplyFixesArgs = {
 
 export type MutationcapabilityFixPlanArgs = {
   agentSlug: Scalars['String']['input'];
+};
+
+
+export type MutationcleanupTaskWorktreeArgs = {
+  force?: InputMaybe<Scalars['Boolean']['input']>;
+  id: Scalars['ID']['input'];
 };
 
 
@@ -459,12 +491,22 @@ export type MutationcreateWorkflowTaskArgs = {
 };
 
 
+export type MutationcreateWorkspaceProjectArgs = {
+  input: CreateWorkspaceProjectInput;
+};
+
+
 export type MutationdeleteRemoteAppArgs = {
   id: Scalars['ID']['input'];
 };
 
 
 export type MutationdeleteTaskTemplateArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationdeleteWorkspaceProjectArgs = {
   id: Scalars['ID']['input'];
 };
 
@@ -537,6 +579,7 @@ export type MutationretryWorkflowStepArgs = {
 export type MutationreviewTaskArgs = {
   decision: Scalars['String']['input'];
   id: Scalars['ID']['input'];
+  mergeStrategy?: InputMaybe<Scalars['String']['input']>;
   note?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -594,6 +637,12 @@ export type MutationupdateTaskTemplateArgs = {
 };
 
 
+export type MutationupdateWorkspaceProjectArgs = {
+  id: Scalars['ID']['input'];
+  input: UpdateWorkspaceProjectInput;
+};
+
+
 export type MutationuploadTaskImageArgs = {
   input: UploadTaskImageInput;
 };
@@ -616,6 +665,7 @@ export type Query = {
   installedSkills: Array<InstalledSkill>;
   knowledgePublicationTargets: KnowledgePublicationTargets;
   knowledgePublications: Array<KnowledgePublication>;
+  probeGitRepository: GitRepoProbe;
   ragKnowledgeSource: RagKnowledgeSource;
   /**
    * Fetches the Cedar root schema.
@@ -643,11 +693,13 @@ export type Query = {
   taskRunTrace: TaskRunTrace;
   taskRuns: TaskRunConnection;
   taskTemplates: Array<TaskTemplate>;
+  taskWorktreeDiff?: Maybe<TaskWorktreeDiff>;
   /** 按创建时间筛选：from/to 为 ISO 时间 */
   tasks: Array<Task>;
   teamRuntimeOverview: TeamRuntimeOverview;
   teamWeeklyReport: TeamWeeklyReport;
   workflowTemplates: Array<WorkflowTemplate>;
+  workspaceProjects: Array<WorkspaceProject>;
   workspaceStatus: WorkspaceStatus;
 };
 
@@ -661,6 +713,12 @@ export type QueryknowledgePublicationTargetsArgs = {
 /** About the Cedar queries. */
 export type QueryknowledgePublicationsArgs = {
   taskId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+/** About the Cedar queries. */
+export type QueryprobeGitRepositoryArgs = {
+  repoPath: Scalars['String']['input'];
 };
 
 
@@ -756,6 +814,12 @@ export type QuerytaskRunsArgs = {
   filter?: InputMaybe<TaskRunFilter>;
   first?: InputMaybe<Scalars['Int']['input']>;
   skip?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+/** About the Cedar queries. */
+export type QuerytaskWorktreeDiffArgs = {
+  taskId: Scalars['ID']['input'];
 };
 
 
@@ -971,17 +1035,25 @@ export type Task = {
   acceptance: Scalars['String']['output'];
   agentSlug: Scalars['String']['output'];
   artifacts: Array<TaskArtifact>;
+  baseBranch?: Maybe<Scalars['String']['output']>;
+  baseCommit?: Maybe<Scalars['String']['output']>;
   blocker?: Maybe<TaskEnvironmentBlock>;
+  branchName?: Maybe<Scalars['String']['output']>;
   brief: Scalars['String']['output'];
   completedAt?: Maybe<Scalars['DateTime']['output']>;
   confirmation?: Maybe<TaskConfirmation>;
   createdAt: Scalars['DateTime']['output'];
   dueAt?: Maybe<Scalars['DateTime']['output']>;
   id: Scalars['ID']['output'];
+  isolationMode: Scalars['String']['output'];
+  mergedAt?: Maybe<Scalars['DateTime']['output']>;
+  mergedCommit?: Maybe<Scalars['String']['output']>;
   mode: Scalars['String']['output'];
   planNote?: Maybe<Scalars['String']['output']>;
   planPath?: Maybe<Scalars['String']['output']>;
   priority: Scalars['String']['output'];
+  projectId?: Maybe<Scalars['ID']['output']>;
+  projectName?: Maybe<Scalars['String']['output']>;
   readOnly: Scalars['Boolean']['output'];
   reviewNote?: Maybe<Scalars['String']['output']>;
   reviewedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -992,6 +1064,8 @@ export type Task = {
   /** 派发时是否检索外部知识库 */
   useKnowledge: Scalars['Boolean']['output'];
   workflow?: Maybe<TaskWorkflow>;
+  worktreePath?: Maybe<Scalars['String']['output']>;
+  worktreeStatus?: Maybe<Scalars['String']['output']>;
 };
 
 export type TaskArtifact = {
@@ -1240,6 +1314,33 @@ export type TaskWorkflow = {
   version: Scalars['Int']['output'];
 };
 
+export type TaskWorktreeDiff = {
+  __typename?: 'TaskWorktreeDiff';
+  baseBranch: Scalars['String']['output'];
+  baseCommit: Scalars['String']['output'];
+  branchName: Scalars['String']['output'];
+  files: Array<TaskWorktreeDiffFile>;
+  projectName: Scalars['String']['output'];
+  repoPath: Scalars['String']['output'];
+  taskId: Scalars['ID']['output'];
+  totalAdded: Scalars['Int']['output'];
+  totalFiles: Scalars['Int']['output'];
+  totalRemoved: Scalars['Int']['output'];
+  worktreePath: Scalars['String']['output'];
+  worktreeStatus?: Maybe<Scalars['String']['output']>;
+};
+
+export type TaskWorktreeDiffFile = {
+  __typename?: 'TaskWorktreeDiffFile';
+  added: Scalars['Int']['output'];
+  isBinary: Scalars['Boolean']['output'];
+  patch: Scalars['String']['output'];
+  path: Scalars['String']['output'];
+  removed: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  truncated: Scalars['Boolean']['output'];
+};
+
 export type TeamDeliveryStat = {
   __typename?: 'TeamDeliveryStat';
   added: Scalars['Int']['output'];
@@ -1311,10 +1412,13 @@ export type UpdateRemoteAppInput = {
 export type UpdateTaskInput = {
   acceptance?: InputMaybe<Scalars['String']['input']>;
   agentSlug?: InputMaybe<Scalars['String']['input']>;
+  baseBranch?: InputMaybe<Scalars['String']['input']>;
   brief?: InputMaybe<Scalars['String']['input']>;
   dueAt?: InputMaybe<Scalars['DateTime']['input']>;
+  isolationMode?: InputMaybe<Scalars['String']['input']>;
   mode?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
+  projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title?: InputMaybe<Scalars['String']['input']>;
   useKnowledge?: InputMaybe<Scalars['Boolean']['input']>;
@@ -1328,6 +1432,12 @@ export type UpdateTaskTemplateInput = {
   priority?: InputMaybe<Scalars['String']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type UpdateWorkspaceProjectInput = {
+  defaultBranch?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  symlinkPaths?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type UploadTaskImageInput = {
@@ -1402,6 +1512,26 @@ export type WorkflowTemplateStep = {
   name: Scalars['String']['output'];
 };
 
+export type WorkspaceProject = {
+  __typename?: 'WorkspaceProject';
+  activeWorktreeCount: Scalars['Int']['output'];
+  branches: Array<Scalars['String']['output']>;
+  changedCount: Scalars['Int']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  currentBranch: Scalars['String']['output'];
+  defaultBranch: Scalars['String']['output'];
+  dirty: Scalars['Boolean']['output'];
+  gitError?: Maybe<Scalars['String']['output']>;
+  gitValid: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  isBuiltin: Scalars['Boolean']['output'];
+  key: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  repoPath: Scalars['String']['output'];
+  symlinkPaths: Array<Scalars['String']['output']>;
+  updatedAt: Scalars['DateTime']['output'];
+};
+
 export type WorkspaceStatus = {
   __typename?: 'WorkspaceStatus';
   changedCount: Scalars['Int']['output'];
@@ -1409,7 +1539,7 @@ export type WorkspaceStatus = {
 };
 
 type MaybeOrArrayOfMaybe<T> = T | Maybe<T> | Maybe<T>[];
-type AllMappedModels = MaybeOrArrayOfMaybe<KnowledgePublication | RemoteApp | RoleEvaluation | Task | TaskArtifact | TaskEvent | TaskImage | TaskRun | TaskTemplate | TaskWorkflow | WorkflowAttempt | WorkflowStep>
+type AllMappedModels = MaybeOrArrayOfMaybe<KnowledgePublication | RemoteApp | RoleEvaluation | Task | TaskArtifact | TaskEvent | TaskImage | TaskRun | TaskTemplate | TaskWorkflow | WorkflowAttempt | WorkflowStep | WorkspaceProject>
 
 
 export type ResolverTypeWrapper<T> = Promise<T> | T;
@@ -1498,6 +1628,7 @@ export type ResolversTypes = {
   CreateTaskRunInput: CreateTaskRunInput;
   CreateTaskTemplateInput: CreateTaskTemplateInput;
   CreateWorkflowTaskInput: CreateWorkflowTaskInput;
+  CreateWorkspaceProjectInput: CreateWorkspaceProjectInput;
   Date: ResolverTypeWrapper<Scalars['Date']['output']>;
   DateTime: ResolverTypeWrapper<Scalars['DateTime']['output']>;
   DeliveryDirectoryStat: ResolverTypeWrapper<DeliveryDirectoryStat>;
@@ -1506,6 +1637,7 @@ export type ResolversTypes = {
   DispatchRoleEvaluationInput: DispatchRoleEvaluationInput;
   File: ResolverTypeWrapper<Scalars['File']['output']>;
   Float: ResolverTypeWrapper<Scalars['Float']['output']>;
+  GitRepoProbe: ResolverTypeWrapper<GitRepoProbe>;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   InstalledSkill: ResolverTypeWrapper<InstalledSkill>;
   Int: ResolverTypeWrapper<Scalars['Int']['output']>;
@@ -1560,6 +1692,8 @@ export type ResolversTypes = {
   TaskRunTrace: ResolverTypeWrapper<TaskRunTrace>;
   TaskTemplate: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaTaskTemplate, MakeRelationsOptional<TaskTemplate, AllMappedModels>, AllMappedModels>>;
   TaskWorkflow: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaTaskWorkflow, MakeRelationsOptional<TaskWorkflow, AllMappedModels>, AllMappedModels>>;
+  TaskWorktreeDiff: ResolverTypeWrapper<TaskWorktreeDiff>;
+  TaskWorktreeDiffFile: ResolverTypeWrapper<TaskWorktreeDiffFile>;
   TeamDeliveryStat: ResolverTypeWrapper<TeamDeliveryStat>;
   TeamRuntimeOverview: ResolverTypeWrapper<TeamRuntimeOverview>;
   TeamWeeklyReport: ResolverTypeWrapper<TeamWeeklyReport>;
@@ -1568,6 +1702,7 @@ export type ResolversTypes = {
   UpdateRemoteAppInput: UpdateRemoteAppInput;
   UpdateTaskInput: UpdateTaskInput;
   UpdateTaskTemplateInput: UpdateTaskTemplateInput;
+  UpdateWorkspaceProjectInput: UpdateWorkspaceProjectInput;
   UploadTaskImageInput: UploadTaskImageInput;
   WeeklyAgentContribution: ResolverTypeWrapper<WeeklyAgentContribution>;
   WeeklyTaskItem: ResolverTypeWrapper<WeeklyTaskItem>;
@@ -1575,6 +1710,7 @@ export type ResolversTypes = {
   WorkflowStep: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaWorkflowStep, MakeRelationsOptional<WorkflowStep, AllMappedModels>, AllMappedModels>>;
   WorkflowTemplate: ResolverTypeWrapper<WorkflowTemplate>;
   WorkflowTemplateStep: ResolverTypeWrapper<WorkflowTemplateStep>;
+  WorkspaceProject: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaWorkspaceProject, MakeRelationsOptional<WorkspaceProject, AllMappedModels>, AllMappedModels>>;
   WorkspaceStatus: ResolverTypeWrapper<WorkspaceStatus>;
 };
 
@@ -1606,6 +1742,7 @@ export type ResolversParentTypes = {
   CreateTaskRunInput: CreateTaskRunInput;
   CreateTaskTemplateInput: CreateTaskTemplateInput;
   CreateWorkflowTaskInput: CreateWorkflowTaskInput;
+  CreateWorkspaceProjectInput: CreateWorkspaceProjectInput;
   Date: Scalars['Date']['output'];
   DateTime: Scalars['DateTime']['output'];
   DeliveryDirectoryStat: DeliveryDirectoryStat;
@@ -1614,6 +1751,7 @@ export type ResolversParentTypes = {
   DispatchRoleEvaluationInput: DispatchRoleEvaluationInput;
   File: Scalars['File']['output'];
   Float: Scalars['Float']['output'];
+  GitRepoProbe: GitRepoProbe;
   ID: Scalars['ID']['output'];
   InstalledSkill: InstalledSkill;
   Int: Scalars['Int']['output'];
@@ -1665,6 +1803,8 @@ export type ResolversParentTypes = {
   TaskRunTrace: TaskRunTrace;
   TaskTemplate: MergePrismaWithSdlTypes<PrismaTaskTemplate, MakeRelationsOptional<TaskTemplate, AllMappedModels>, AllMappedModels>;
   TaskWorkflow: MergePrismaWithSdlTypes<PrismaTaskWorkflow, MakeRelationsOptional<TaskWorkflow, AllMappedModels>, AllMappedModels>;
+  TaskWorktreeDiff: TaskWorktreeDiff;
+  TaskWorktreeDiffFile: TaskWorktreeDiffFile;
   TeamDeliveryStat: TeamDeliveryStat;
   TeamRuntimeOverview: TeamRuntimeOverview;
   TeamWeeklyReport: TeamWeeklyReport;
@@ -1673,6 +1813,7 @@ export type ResolversParentTypes = {
   UpdateRemoteAppInput: UpdateRemoteAppInput;
   UpdateTaskInput: UpdateTaskInput;
   UpdateTaskTemplateInput: UpdateTaskTemplateInput;
+  UpdateWorkspaceProjectInput: UpdateWorkspaceProjectInput;
   UploadTaskImageInput: UploadTaskImageInput;
   WeeklyAgentContribution: WeeklyAgentContribution;
   WeeklyTaskItem: WeeklyTaskItem;
@@ -1680,6 +1821,7 @@ export type ResolversParentTypes = {
   WorkflowStep: MergePrismaWithSdlTypes<PrismaWorkflowStep, MakeRelationsOptional<WorkflowStep, AllMappedModels>, AllMappedModels>;
   WorkflowTemplate: WorkflowTemplate;
   WorkflowTemplateStep: WorkflowTemplateStep;
+  WorkspaceProject: MergePrismaWithSdlTypes<PrismaWorkspaceProject, MakeRelationsOptional<WorkspaceProject, AllMappedModels>, AllMappedModels>;
   WorkspaceStatus: WorkspaceStatus;
 };
 
@@ -2051,6 +2193,28 @@ export interface FileScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes
   name: 'File';
 }
 
+export type GitRepoProbeResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['GitRepoProbe'] = ResolversParentTypes['GitRepoProbe']> = {
+  branches: OptArgsResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  changedCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  currentBranch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  defaultBranch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  dirty: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  error: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  resolvedPath: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  valid: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
+export type GitRepoProbeRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['GitRepoProbe'] = ResolversParentTypes['GitRepoProbe']> = {
+  branches?: RequiredResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  changedCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  currentBranch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  defaultBranch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  dirty?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  error?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  resolvedPath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  valid?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
 export type InstalledSkillResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledSkill'] = ResolversParentTypes['InstalledSkill']> = {
   body: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   codexEnabled: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
@@ -2143,6 +2307,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   cancelTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcancelTaskArgs, 'id'>>;
   capabilityApplyFixes?: Resolver<ResolversTypes['CapabilityApplyResult'], ParentType, ContextType, RequireFields<MutationcapabilityApplyFixesArgs, 'agentSlug'>>;
   capabilityFixPlan?: Resolver<ResolversTypes['CapabilityFixPlan'], ParentType, ContextType, RequireFields<MutationcapabilityFixPlanArgs, 'agentSlug'>>;
+  cleanupTaskWorktree?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcleanupTaskWorktreeArgs, 'id'>>;
   clearRagKnowledgeSource?: OptArgsResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   confirmTaskContinuation?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationconfirmTaskContinuationArgs, 'id' | 'runId'>>;
   createRemoteApp?: Resolver<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationcreateRemoteAppArgs, 'input'>>;
@@ -2150,8 +2315,10 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   createTaskRun?: Resolver<ResolversTypes['TaskRun'], ParentType, ContextType, RequireFields<MutationcreateTaskRunArgs, 'input'>>;
   createTaskTemplate?: Resolver<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationcreateTaskTemplateArgs, 'input'>>;
   createWorkflowTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcreateWorkflowTaskArgs, 'input'>>;
+  createWorkspaceProject?: Resolver<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationcreateWorkspaceProjectArgs, 'input'>>;
   deleteRemoteApp?: Resolver<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationdeleteRemoteAppArgs, 'id'>>;
   deleteTaskTemplate?: Resolver<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationdeleteTaskTemplateArgs, 'id'>>;
+  deleteWorkspaceProject?: Resolver<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationdeleteWorkspaceProjectArgs, 'id'>>;
   dispatchRoleEvaluation?: Resolver<ResolversTypes['RoleEvaluationDispatch'], ParentType, ContextType, RequireFields<MutationdispatchRoleEvaluationArgs, 'input'>>;
   dispatchTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationdispatchTaskArgs, 'id'>>;
   dispatchTasks?: Resolver<Array<ResolversTypes['Task']>, ParentType, ContextType, RequireFields<MutationdispatchTasksArgs, 'ids'>>;
@@ -2173,6 +2340,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   updateRemoteApp?: Resolver<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationupdateRemoteAppArgs, 'id' | 'input'>>;
   updateTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationupdateTaskArgs, 'id' | 'input'>>;
   updateTaskTemplate?: Resolver<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationupdateTaskTemplateArgs, 'id' | 'input'>>;
+  updateWorkspaceProject?: Resolver<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationupdateWorkspaceProjectArgs, 'id' | 'input'>>;
   uploadTaskImage?: Resolver<ResolversTypes['TaskImage'], ParentType, ContextType, RequireFields<MutationuploadTaskImageArgs, 'input'>>;
 };
 
@@ -2182,6 +2350,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   cancelTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcancelTaskArgs, 'id'>>;
   capabilityApplyFixes?: RequiredResolverFn<ResolversTypes['CapabilityApplyResult'], ParentType, ContextType, RequireFields<MutationcapabilityApplyFixesArgs, 'agentSlug'>>;
   capabilityFixPlan?: RequiredResolverFn<ResolversTypes['CapabilityFixPlan'], ParentType, ContextType, RequireFields<MutationcapabilityFixPlanArgs, 'agentSlug'>>;
+  cleanupTaskWorktree?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcleanupTaskWorktreeArgs, 'id'>>;
   clearRagKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   confirmTaskContinuation?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationconfirmTaskContinuationArgs, 'id' | 'runId'>>;
   createRemoteApp?: RequiredResolverFn<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationcreateRemoteAppArgs, 'input'>>;
@@ -2189,8 +2358,10 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   createTaskRun?: RequiredResolverFn<ResolversTypes['TaskRun'], ParentType, ContextType, RequireFields<MutationcreateTaskRunArgs, 'input'>>;
   createTaskTemplate?: RequiredResolverFn<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationcreateTaskTemplateArgs, 'input'>>;
   createWorkflowTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcreateWorkflowTaskArgs, 'input'>>;
+  createWorkspaceProject?: RequiredResolverFn<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationcreateWorkspaceProjectArgs, 'input'>>;
   deleteRemoteApp?: RequiredResolverFn<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationdeleteRemoteAppArgs, 'id'>>;
   deleteTaskTemplate?: RequiredResolverFn<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationdeleteTaskTemplateArgs, 'id'>>;
+  deleteWorkspaceProject?: RequiredResolverFn<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationdeleteWorkspaceProjectArgs, 'id'>>;
   dispatchRoleEvaluation?: RequiredResolverFn<ResolversTypes['RoleEvaluationDispatch'], ParentType, ContextType, RequireFields<MutationdispatchRoleEvaluationArgs, 'input'>>;
   dispatchTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationdispatchTaskArgs, 'id'>>;
   dispatchTasks?: RequiredResolverFn<Array<ResolversTypes['Task']>, ParentType, ContextType, RequireFields<MutationdispatchTasksArgs, 'ids'>>;
@@ -2212,6 +2383,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   updateRemoteApp?: RequiredResolverFn<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationupdateRemoteAppArgs, 'id' | 'input'>>;
   updateTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationupdateTaskArgs, 'id' | 'input'>>;
   updateTaskTemplate?: RequiredResolverFn<ResolversTypes['TaskTemplate'], ParentType, ContextType, RequireFields<MutationupdateTaskTemplateArgs, 'id' | 'input'>>;
+  updateWorkspaceProject?: RequiredResolverFn<ResolversTypes['WorkspaceProject'], ParentType, ContextType, RequireFields<MutationupdateWorkspaceProjectArgs, 'id' | 'input'>>;
   uploadTaskImage?: RequiredResolverFn<ResolversTypes['TaskImage'], ParentType, ContextType, RequireFields<MutationuploadTaskImageArgs, 'input'>>;
 };
 
@@ -2221,6 +2393,7 @@ export type QueryResolvers<ContextType = CedarGraphQLContext, ParentType extends
   installedSkills?: OptArgsResolverFn<Array<ResolversTypes['InstalledSkill']>, ParentType, ContextType>;
   knowledgePublicationTargets?: Resolver<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
   knowledgePublications?: Resolver<Array<ResolversTypes['KnowledgePublication']>, ParentType, ContextType, Partial<QueryknowledgePublicationsArgs>>;
+  probeGitRepository?: Resolver<ResolversTypes['GitRepoProbe'], ParentType, ContextType, RequireFields<QueryprobeGitRepositoryArgs, 'repoPath'>>;
   ragKnowledgeSource?: OptArgsResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   redwood?: OptArgsResolverFn<Maybe<ResolversTypes['Redwood']>, ParentType, ContextType>;
   remoteApp?: Resolver<Maybe<ResolversTypes['RemoteApp']>, ParentType, ContextType, RequireFields<QueryremoteAppArgs, 'id'>>;
@@ -2244,10 +2417,12 @@ export type QueryResolvers<ContextType = CedarGraphQLContext, ParentType extends
   taskRunTrace?: Resolver<ResolversTypes['TaskRunTrace'], ParentType, ContextType, RequireFields<QuerytaskRunTraceArgs, 'runId'>>;
   taskRuns?: Resolver<ResolversTypes['TaskRunConnection'], ParentType, ContextType, RequireFields<QuerytaskRunsArgs, 'first' | 'skip'>>;
   taskTemplates?: OptArgsResolverFn<Array<ResolversTypes['TaskTemplate']>, ParentType, ContextType>;
+  taskWorktreeDiff?: Resolver<Maybe<ResolversTypes['TaskWorktreeDiff']>, ParentType, ContextType, RequireFields<QuerytaskWorktreeDiffArgs, 'taskId'>>;
   tasks?: Resolver<Array<ResolversTypes['Task']>, ParentType, ContextType, Partial<QuerytasksArgs>>;
   teamRuntimeOverview?: Resolver<ResolversTypes['TeamRuntimeOverview'], ParentType, ContextType, Partial<QueryteamRuntimeOverviewArgs>>;
   teamWeeklyReport?: Resolver<ResolversTypes['TeamWeeklyReport'], ParentType, ContextType, RequireFields<QueryteamWeeklyReportArgs, 'range'>>;
   workflowTemplates?: OptArgsResolverFn<Array<ResolversTypes['WorkflowTemplate']>, ParentType, ContextType>;
+  workspaceProjects?: OptArgsResolverFn<Array<ResolversTypes['WorkspaceProject']>, ParentType, ContextType>;
   workspaceStatus?: OptArgsResolverFn<ResolversTypes['WorkspaceStatus'], ParentType, ContextType>;
 };
 
@@ -2257,6 +2432,7 @@ export type QueryRelationResolvers<ContextType = CedarGraphQLContext, ParentType
   installedSkills?: RequiredResolverFn<Array<ResolversTypes['InstalledSkill']>, ParentType, ContextType>;
   knowledgePublicationTargets?: RequiredResolverFn<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
   knowledgePublications?: RequiredResolverFn<Array<ResolversTypes['KnowledgePublication']>, ParentType, ContextType, Partial<QueryknowledgePublicationsArgs>>;
+  probeGitRepository?: RequiredResolverFn<ResolversTypes['GitRepoProbe'], ParentType, ContextType, RequireFields<QueryprobeGitRepositoryArgs, 'repoPath'>>;
   ragKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   redwood?: RequiredResolverFn<Maybe<ResolversTypes['Redwood']>, ParentType, ContextType>;
   remoteApp?: RequiredResolverFn<Maybe<ResolversTypes['RemoteApp']>, ParentType, ContextType, RequireFields<QueryremoteAppArgs, 'id'>>;
@@ -2280,10 +2456,12 @@ export type QueryRelationResolvers<ContextType = CedarGraphQLContext, ParentType
   taskRunTrace?: RequiredResolverFn<ResolversTypes['TaskRunTrace'], ParentType, ContextType, RequireFields<QuerytaskRunTraceArgs, 'runId'>>;
   taskRuns?: RequiredResolverFn<ResolversTypes['TaskRunConnection'], ParentType, ContextType, RequireFields<QuerytaskRunsArgs, 'first' | 'skip'>>;
   taskTemplates?: RequiredResolverFn<Array<ResolversTypes['TaskTemplate']>, ParentType, ContextType>;
+  taskWorktreeDiff?: RequiredResolverFn<Maybe<ResolversTypes['TaskWorktreeDiff']>, ParentType, ContextType, RequireFields<QuerytaskWorktreeDiffArgs, 'taskId'>>;
   tasks?: RequiredResolverFn<Array<ResolversTypes['Task']>, ParentType, ContextType, Partial<QuerytasksArgs>>;
   teamRuntimeOverview?: RequiredResolverFn<ResolversTypes['TeamRuntimeOverview'], ParentType, ContextType, Partial<QueryteamRuntimeOverviewArgs>>;
   teamWeeklyReport?: RequiredResolverFn<ResolversTypes['TeamWeeklyReport'], ParentType, ContextType, RequireFields<QueryteamWeeklyReportArgs, 'range'>>;
   workflowTemplates?: RequiredResolverFn<Array<ResolversTypes['WorkflowTemplate']>, ParentType, ContextType>;
+  workspaceProjects?: RequiredResolverFn<Array<ResolversTypes['WorkspaceProject']>, ParentType, ContextType>;
   workspaceStatus?: RequiredResolverFn<ResolversTypes['WorkspaceStatus'], ParentType, ContextType>;
 };
 
@@ -2545,17 +2723,25 @@ export type TaskResolvers<ContextType = CedarGraphQLContext, ParentType extends 
   acceptance: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   agentSlug: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   artifacts: OptArgsResolverFn<Array<ResolversTypes['TaskArtifact']>, ParentType, ContextType>;
+  baseBranch: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  baseCommit: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   blocker: OptArgsResolverFn<Maybe<ResolversTypes['TaskEnvironmentBlock']>, ParentType, ContextType>;
+  branchName: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   brief: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   completedAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   confirmation: OptArgsResolverFn<Maybe<ResolversTypes['TaskConfirmation']>, ParentType, ContextType>;
   createdAt: OptArgsResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
   dueAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   id: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  isolationMode: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  mergedAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  mergedCommit: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   mode: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   planNote: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   planPath: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   priority: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  projectId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  projectName: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   readOnly: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   reviewNote: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   reviewedAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
@@ -2565,23 +2751,33 @@ export type TaskResolvers<ContextType = CedarGraphQLContext, ParentType extends 
   updatedAt: OptArgsResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
   useKnowledge: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   workflow: OptArgsResolverFn<Maybe<ResolversTypes['TaskWorkflow']>, ParentType, ContextType>;
+  worktreePath: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  worktreeStatus: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 };
 
 export type TaskRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['Task'] = ResolversParentTypes['Task']> = {
   acceptance?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   agentSlug?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   artifacts?: RequiredResolverFn<Array<ResolversTypes['TaskArtifact']>, ParentType, ContextType>;
+  baseBranch?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  baseCommit?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   blocker?: RequiredResolverFn<Maybe<ResolversTypes['TaskEnvironmentBlock']>, ParentType, ContextType>;
+  branchName?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   brief?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   completedAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   confirmation?: RequiredResolverFn<Maybe<ResolversTypes['TaskConfirmation']>, ParentType, ContextType>;
   createdAt?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
   dueAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   id?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  isolationMode?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  mergedAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  mergedCommit?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   mode?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   planNote?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   planPath?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   priority?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  projectId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  projectName?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   readOnly?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   reviewNote?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   reviewedAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
@@ -2591,6 +2787,8 @@ export type TaskRelationResolvers<ContextType = CedarGraphQLContext, ParentType 
   updatedAt?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
   useKnowledge?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   workflow?: RequiredResolverFn<Maybe<ResolversTypes['TaskWorkflow']>, ParentType, ContextType>;
+  worktreePath?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  worktreeStatus?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 };
 
 export type TaskArtifactResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskArtifact'] = ResolversParentTypes['TaskArtifact']> = {
@@ -2999,6 +3197,56 @@ export type TaskWorkflowRelationResolvers<ContextType = CedarGraphQLContext, Par
   version?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
 };
 
+export type TaskWorktreeDiffResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskWorktreeDiff'] = ResolversParentTypes['TaskWorktreeDiff']> = {
+  baseBranch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  baseCommit: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  branchName: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  files: OptArgsResolverFn<Array<ResolversTypes['TaskWorktreeDiffFile']>, ParentType, ContextType>;
+  projectName: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  repoPath: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  taskId: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  totalAdded: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  totalFiles: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  totalRemoved: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  worktreePath: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  worktreeStatus: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+};
+
+export type TaskWorktreeDiffRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskWorktreeDiff'] = ResolversParentTypes['TaskWorktreeDiff']> = {
+  baseBranch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  baseCommit?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  branchName?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  files?: RequiredResolverFn<Array<ResolversTypes['TaskWorktreeDiffFile']>, ParentType, ContextType>;
+  projectName?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  repoPath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  taskId?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  totalAdded?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  totalFiles?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  totalRemoved?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  worktreePath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  worktreeStatus?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+};
+
+export type TaskWorktreeDiffFileResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskWorktreeDiffFile'] = ResolversParentTypes['TaskWorktreeDiffFile']> = {
+  added: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  isBinary: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  patch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  path: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  removed: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  status: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  truncated: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
+export type TaskWorktreeDiffFileRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskWorktreeDiffFile'] = ResolversParentTypes['TaskWorktreeDiffFile']> = {
+  added?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  isBinary?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  patch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  path?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  removed?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  status?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  truncated?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
 export type TeamDeliveryStatResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TeamDeliveryStat'] = ResolversParentTypes['TeamDeliveryStat']> = {
   added: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   byDirectory: OptArgsResolverFn<Array<ResolversTypes['DeliveryDirectoryStat']>, ParentType, ContextType>;
@@ -3239,6 +3487,44 @@ export type WorkflowTemplateStepRelationResolvers<ContextType = CedarGraphQLCont
   name?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
 };
 
+export type WorkspaceProjectResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['WorkspaceProject'] = ResolversParentTypes['WorkspaceProject']> = {
+  activeWorktreeCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  branches: OptArgsResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  changedCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  createdAt: OptArgsResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+  currentBranch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  defaultBranch: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  dirty: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  gitError: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  gitValid: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  id: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  isBuiltin: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  key: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  name: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  repoPath: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  symlinkPaths: OptArgsResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  updatedAt: OptArgsResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+};
+
+export type WorkspaceProjectRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['WorkspaceProject'] = ResolversParentTypes['WorkspaceProject']> = {
+  activeWorktreeCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  branches?: RequiredResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  changedCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  createdAt?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+  currentBranch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  defaultBranch?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  dirty?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  gitError?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  gitValid?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  id?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  isBuiltin?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  key?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  name?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  repoPath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  symlinkPaths?: RequiredResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  updatedAt?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+};
+
 export type WorkspaceStatusResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['WorkspaceStatus'] = ResolversParentTypes['WorkspaceStatus']> = {
   changedCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   dirty: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
@@ -3274,6 +3560,7 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   DeliveryProjectStat: DeliveryProjectStatResolvers<ContextType>;
   DeliveryStat: DeliveryStatResolvers<ContextType>;
   File: GraphQLScalarType;
+  GitRepoProbe: GitRepoProbeResolvers<ContextType>;
   InstalledSkill: InstalledSkillResolvers<ContextType>;
   JSON: GraphQLScalarType;
   JSONObject: GraphQLScalarType;
@@ -3318,6 +3605,8 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   TaskRunTrace: TaskRunTraceResolvers<ContextType>;
   TaskTemplate: TaskTemplateResolvers<ContextType>;
   TaskWorkflow: TaskWorkflowResolvers<ContextType>;
+  TaskWorktreeDiff: TaskWorktreeDiffResolvers<ContextType>;
+  TaskWorktreeDiffFile: TaskWorktreeDiffFileResolvers<ContextType>;
   TeamDeliveryStat: TeamDeliveryStatResolvers<ContextType>;
   TeamRuntimeOverview: TeamRuntimeOverviewResolvers<ContextType>;
   TeamWeeklyReport: TeamWeeklyReportResolvers<ContextType>;
@@ -3329,6 +3618,7 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   WorkflowStep: WorkflowStepResolvers<ContextType>;
   WorkflowTemplate: WorkflowTemplateResolvers<ContextType>;
   WorkflowTemplateStep: WorkflowTemplateStepResolvers<ContextType>;
+  WorkspaceProject: WorkspaceProjectResolvers<ContextType>;
   WorkspaceStatus: WorkspaceStatusResolvers<ContextType>;
 };
 

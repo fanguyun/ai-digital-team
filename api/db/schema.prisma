@@ -66,6 +66,8 @@ model TaskRun {
   dispatchContext   Json?
   projectKey        String?       @db.VarChar(60)
   projectName       String?       @db.VarChar(120)
+  worktreePath      String?       @db.VarChar(500)
+  branchName        String?       @db.VarChar(160)
   deliveredArtifacts TaskArtifact[] @relation("ArtifactLastRun")
   task              Task?         @relation(fields: [taskId], references: [id], onDelete: SetNull)
   workflow          TaskWorkflow?
@@ -178,6 +180,21 @@ model RoleEvaluation {
 }
 
 
+model WorkspaceProject {
+  id            String   @id @default(uuid()) @db.Uuid
+  key           String   @unique @db.VarChar(60)
+  name          String   @db.VarChar(80)
+  repoPath      String   @unique @db.VarChar(500)
+  defaultBranch String   @db.VarChar(120)
+  symlinkPaths  String[] @default([])
+  isBuiltin     Boolean  @default(false)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  tasks         Task[]
+
+  @@index([createdAt])
+}
+
 model Task {
   id          String         @id @default(uuid()) @db.Uuid
   title       String         @db.VarChar(120)
@@ -190,6 +207,15 @@ model Task {
   /// 是否在派发时检索外部知识库；关闭则本条任务不带知识片段
   useKnowledge Boolean       @default(true)
   mode        String         @default("auto") @db.VarChar(12)
+  projectId   String?        @db.Uuid
+  isolationMode String       @default("worktree") @db.VarChar(16)
+  baseBranch  String?        @db.VarChar(120)
+  baseCommit  String?        @db.VarChar(64)
+  branchName  String?        @db.VarChar(160)
+  worktreePath String?       @db.VarChar(500)
+  worktreeStatus String?     @db.VarChar(24)
+  mergedCommit String?       @db.VarChar(64)
+  mergedAt    DateTime?      @db.Timestamptz(3)
   planPath    String?        @db.VarChar(300)
   planNote    String?        @db.VarChar(2000)
   dueAt       DateTime?      @db.Timestamptz(3)
@@ -198,6 +224,7 @@ model Task {
   completedAt DateTime?      @db.Timestamptz(3)
   reviewNote  String?        @db.VarChar(2000)
   reviewedAt  DateTime?      @db.Timestamptz(3)
+  project     WorkspaceProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   runs        TaskRun[]
   artifacts   TaskArtifact[]
   pendingDispatch Json?
@@ -205,6 +232,7 @@ model Task {
 
   @@index([status, updatedAt(sort: Desc)])
   @@index([agentSlug, updatedAt(sort: Desc)])
+  @@index([projectId, status])
 }
 
 model TaskArtifact {

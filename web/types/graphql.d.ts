@@ -215,10 +215,13 @@ export type CreateRemoteAppInput = {
 export type CreateTaskInput = {
   acceptance?: InputMaybe<Scalars['String']['input']>;
   agentSlug: Scalars['String']['input'];
+  baseBranch?: InputMaybe<Scalars['String']['input']>;
   brief: Scalars['String']['input'];
   dueAt?: InputMaybe<Scalars['DateTime']['input']>;
+  isolationMode?: InputMaybe<Scalars['String']['input']>;
   mode?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
+  projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title: Scalars['String']['input'];
   useKnowledge?: InputMaybe<Scalars['Boolean']['input']>;
@@ -249,6 +252,22 @@ export type CreateTaskTemplateInput = {
   priority?: InputMaybe<Scalars['String']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title: Scalars['String']['input'];
+};
+
+export type CreateWorkflowTaskInput = {
+  audience?: InputMaybe<Scalars['String']['input']>;
+  materials?: InputMaybe<Scalars['String']['input']>;
+  questions: Scalars['String']['input'];
+  scope: Scalars['String']['input'];
+  templateKey: Scalars['String']['input'];
+  title: Scalars['String']['input'];
+};
+
+export type CreateWorkspaceProjectInput = {
+  defaultBranch?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  repoPath: Scalars['String']['input'];
+  symlinkPaths?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type DeliveryDirectoryStat = {
@@ -282,6 +301,18 @@ export type DeliveryStat = {
 export type DispatchRoleEvaluationInput = {
   agentSlug: Scalars['String']['input'];
   tool: Scalars['String']['input'];
+};
+
+export type GitRepoProbe = {
+  __typename?: 'GitRepoProbe';
+  branches: Array<Scalars['String']['output']>;
+  changedCount: Scalars['Int']['output'];
+  currentBranch: Scalars['String']['output'];
+  defaultBranch: Scalars['String']['output'];
+  dirty: Scalars['Boolean']['output'];
+  error?: Maybe<Scalars['String']['output']>;
+  resolvedPath: Scalars['String']['output'];
+  valid: Scalars['Boolean']['output'];
 };
 
 export type InstalledSkill = {
@@ -333,14 +364,18 @@ export type Mutation = {
   cancelTask: Task;
   capabilityApplyFixes: CapabilityApplyResult;
   capabilityFixPlan: CapabilityFixPlan;
+  cleanupTaskWorktree: Task;
   clearRagKnowledgeSource: RagKnowledgeSource;
   confirmTaskContinuation: Task;
   createRemoteApp: RemoteApp;
   createTask: Task;
   createTaskRun: TaskRun;
   createTaskTemplate: TaskTemplate;
+  createWorkflowTask: Task;
+  createWorkspaceProject: WorkspaceProject;
   deleteRemoteApp: RemoteApp;
   deleteTaskTemplate: TaskTemplate;
+  deleteWorkspaceProject: WorkspaceProject;
   dispatchRoleEvaluation: RoleEvaluationDispatch;
   /** note：本轮修改要求，独立保存并随排队续接 */
   dispatchTask: Task;
@@ -354,16 +389,19 @@ export type Mutation = {
   refreshTask: Task;
   removeTaskArtifact: Task;
   retryTaskEnvironment: Task;
+  retryWorkflowStep: Task;
   reviewTask: Task;
   reviseTaskPlan: Task;
   saveRagKnowledgeSource: RagKnowledgeSource;
   sendRoleEvaluationMessage: RoleEvaluation;
+  startWorkflow: Task;
   /** ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置 */
   testRagKnowledgeSource: RagKnowledgeTest;
   updateInstalledSkill: UpdateInstalledSkillResult;
   updateRemoteApp: RemoteApp;
   updateTask: Task;
   updateTaskTemplate: TaskTemplate;
+  updateWorkspaceProject: WorkspaceProject;
   uploadTaskImage: TaskImage;
 };
 
@@ -382,6 +420,7 @@ export type MutationappendTaskEventArgs = {
 
 export type MutationcancelTaskArgs = {
   id: Scalars['ID']['input'];
+  version?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -392,6 +431,12 @@ export type MutationcapabilityApplyFixesArgs = {
 
 export type MutationcapabilityFixPlanArgs = {
   agentSlug: Scalars['String']['input'];
+};
+
+
+export type MutationcleanupTaskWorktreeArgs = {
+  force?: InputMaybe<Scalars['Boolean']['input']>;
+  id: Scalars['ID']['input'];
 };
 
 
@@ -422,12 +467,27 @@ export type MutationcreateTaskTemplateArgs = {
 };
 
 
+export type MutationcreateWorkflowTaskArgs = {
+  input: CreateWorkflowTaskInput;
+};
+
+
+export type MutationcreateWorkspaceProjectArgs = {
+  input: CreateWorkspaceProjectInput;
+};
+
+
 export type MutationdeleteRemoteAppArgs = {
   id: Scalars['ID']['input'];
 };
 
 
 export type MutationdeleteTaskTemplateArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationdeleteWorkspaceProjectArgs = {
   id: Scalars['ID']['input'];
 };
 
@@ -488,9 +548,19 @@ export type MutationretryTaskEnvironmentArgs = {
 };
 
 
+export type MutationretryWorkflowStepArgs = {
+  note?: InputMaybe<Scalars['String']['input']>;
+  sourceMode?: InputMaybe<Scalars['String']['input']>;
+  target?: InputMaybe<Scalars['String']['input']>;
+  taskId: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+};
+
+
 export type MutationreviewTaskArgs = {
   decision: Scalars['String']['input'];
   id: Scalars['ID']['input'];
+  mergeStrategy?: InputMaybe<Scalars['String']['input']>;
   note?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -510,6 +580,13 @@ export type MutationsaveRagKnowledgeSourceArgs = {
 export type MutationsendRoleEvaluationMessageArgs = {
   id: Scalars['ID']['input'];
   message: Scalars['String']['input'];
+};
+
+
+export type MutationstartWorkflowArgs = {
+  taskId: Scalars['ID']['input'];
+  tool?: InputMaybe<Scalars['String']['input']>;
+  version: Scalars['Int']['input'];
 };
 
 
@@ -541,6 +618,12 @@ export type MutationupdateTaskTemplateArgs = {
 };
 
 
+export type MutationupdateWorkspaceProjectArgs = {
+  id: Scalars['ID']['input'];
+  input: UpdateWorkspaceProjectInput;
+};
+
+
 export type MutationuploadTaskImageArgs = {
   input: UploadTaskImageInput;
 };
@@ -563,6 +646,7 @@ export type Query = {
   installedSkills: Array<InstalledSkill>;
   knowledgePublicationTargets: KnowledgePublicationTargets;
   knowledgePublications: Array<KnowledgePublication>;
+  probeGitRepository: GitRepoProbe;
   ragKnowledgeSource: RagKnowledgeSource;
   /**
    * Fetches the Cedar root schema.
@@ -584,15 +668,19 @@ export type Query = {
   taskPrecheck: TaskPrecheck;
   taskPulse: TaskPulse;
   taskRun?: Maybe<TaskRun>;
+  taskRunKnowledge: TaskKnowledge;
   taskRunLog: Scalars['String']['output'];
   taskRunMessages: Array<TaskRunMessage>;
   taskRunTrace: TaskRunTrace;
   taskRuns: TaskRunConnection;
   taskTemplates: Array<TaskTemplate>;
+  taskWorktreeDiff?: Maybe<TaskWorktreeDiff>;
   /** 按创建时间筛选：from/to 为 ISO 时间 */
   tasks: Array<Task>;
   teamRuntimeOverview: TeamRuntimeOverview;
   teamWeeklyReport: TeamWeeklyReport;
+  workflowTemplates: Array<WorkflowTemplate>;
+  workspaceProjects: Array<WorkspaceProject>;
   workspaceStatus: WorkspaceStatus;
 };
 
@@ -606,6 +694,12 @@ export type QueryknowledgePublicationTargetsArgs = {
 /** About the Cedar queries. */
 export type QueryknowledgePublicationsArgs = {
   taskId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+/** About the Cedar queries. */
+export type QueryprobeGitRepositoryArgs = {
+  repoPath: Scalars['String']['input'];
 };
 
 
@@ -671,6 +765,13 @@ export type QuerytaskRunArgs = {
 
 
 /** About the Cedar queries. */
+export type QuerytaskRunKnowledgeArgs = {
+  runId: Scalars['ID']['input'];
+  taskId: Scalars['ID']['input'];
+};
+
+
+/** About the Cedar queries. */
 export type QuerytaskRunLogArgs = {
   runId: Scalars['ID']['input'];
 };
@@ -694,6 +795,12 @@ export type QuerytaskRunsArgs = {
   filter?: InputMaybe<TaskRunFilter>;
   first?: InputMaybe<Scalars['Int']['input']>;
   skip?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+/** About the Cedar queries. */
+export type QuerytaskWorktreeDiffArgs = {
+  taskId: Scalars['ID']['input'];
 };
 
 
@@ -909,17 +1016,25 @@ export type Task = {
   acceptance: Scalars['String']['output'];
   agentSlug: Scalars['String']['output'];
   artifacts: Array<TaskArtifact>;
+  baseBranch?: Maybe<Scalars['String']['output']>;
+  baseCommit?: Maybe<Scalars['String']['output']>;
   blocker?: Maybe<TaskEnvironmentBlock>;
+  branchName?: Maybe<Scalars['String']['output']>;
   brief: Scalars['String']['output'];
   completedAt?: Maybe<Scalars['DateTime']['output']>;
   confirmation?: Maybe<TaskConfirmation>;
   createdAt: Scalars['DateTime']['output'];
   dueAt?: Maybe<Scalars['DateTime']['output']>;
   id: Scalars['ID']['output'];
+  isolationMode: Scalars['String']['output'];
+  mergedAt?: Maybe<Scalars['DateTime']['output']>;
+  mergedCommit?: Maybe<Scalars['String']['output']>;
   mode: Scalars['String']['output'];
   planNote?: Maybe<Scalars['String']['output']>;
   planPath?: Maybe<Scalars['String']['output']>;
   priority: Scalars['String']['output'];
+  projectId?: Maybe<Scalars['ID']['output']>;
+  projectName?: Maybe<Scalars['String']['output']>;
   readOnly: Scalars['Boolean']['output'];
   reviewNote?: Maybe<Scalars['String']['output']>;
   reviewedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -929,6 +1044,9 @@ export type Task = {
   updatedAt: Scalars['DateTime']['output'];
   /** 派发时是否检索外部知识库 */
   useKnowledge: Scalars['Boolean']['output'];
+  workflow?: Maybe<TaskWorkflow>;
+  worktreePath?: Maybe<Scalars['String']['output']>;
+  worktreeStatus?: Maybe<Scalars['String']['output']>;
 };
 
 export type TaskArtifact = {
@@ -1000,6 +1118,31 @@ export type TaskImage = {
   mime: Scalars['String']['output'];
   path: Scalars['String']['output'];
   url: Scalars['String']['output'];
+};
+
+export type TaskKnowledge = {
+  __typename?: 'TaskKnowledge';
+  answerAvailable: Scalars['Boolean']['output'];
+  elapsedMs?: Maybe<Scalars['Int']['output']>;
+  filteredOut: Scalars['Int']['output'];
+  mode?: Maybe<Scalars['String']['output']>;
+  sources: Array<TaskKnowledgeSource>;
+  status: Scalars['String']['output'];
+  unknownCitations: Array<Scalars['String']['output']>;
+};
+
+export type TaskKnowledgeSource = {
+  __typename?: 'TaskKnowledgeSource';
+  blockId: Scalars['String']['output'];
+  citation: Scalars['String']['output'];
+  citationStatus: Scalars['String']['output'];
+  content?: Maybe<Scalars['String']['output']>;
+  contentHash: Scalars['String']['output'];
+  documentId: Scalars['String']['output'];
+  documentPath?: Maybe<Scalars['String']['output']>;
+  retrievedAt?: Maybe<Scalars['String']['output']>;
+  sourceUri: Scalars['String']['output'];
+  title?: Maybe<Scalars['String']['output']>;
 };
 
 export type TaskPrecheck = {
@@ -1135,6 +1278,50 @@ export type TaskTemplate = {
   title: Scalars['String']['output'];
 };
 
+export type TaskWorkflow = {
+  __typename?: 'TaskWorkflow';
+  currentStep: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['JSON']['output'];
+  note?: Maybe<Scalars['String']['output']>;
+  publicationId?: Maybe<Scalars['ID']['output']>;
+  reworkCount: Scalars['Int']['output'];
+  runId?: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  steps: Array<WorkflowStep>;
+  taskId: Scalars['ID']['output'];
+  templateKey: Scalars['String']['output'];
+  templateVersion: Scalars['Int']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type TaskWorktreeDiff = {
+  __typename?: 'TaskWorktreeDiff';
+  baseBranch: Scalars['String']['output'];
+  baseCommit: Scalars['String']['output'];
+  branchName: Scalars['String']['output'];
+  files: Array<TaskWorktreeDiffFile>;
+  projectName: Scalars['String']['output'];
+  repoPath: Scalars['String']['output'];
+  taskId: Scalars['ID']['output'];
+  totalAdded: Scalars['Int']['output'];
+  totalFiles: Scalars['Int']['output'];
+  totalRemoved: Scalars['Int']['output'];
+  worktreePath: Scalars['String']['output'];
+  worktreeStatus?: Maybe<Scalars['String']['output']>;
+};
+
+export type TaskWorktreeDiffFile = {
+  __typename?: 'TaskWorktreeDiffFile';
+  added: Scalars['Int']['output'];
+  isBinary: Scalars['Boolean']['output'];
+  patch: Scalars['String']['output'];
+  path: Scalars['String']['output'];
+  removed: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  truncated: Scalars['Boolean']['output'];
+};
+
 export type TeamDeliveryStat = {
   __typename?: 'TeamDeliveryStat';
   added: Scalars['Int']['output'];
@@ -1206,10 +1393,13 @@ export type UpdateRemoteAppInput = {
 export type UpdateTaskInput = {
   acceptance?: InputMaybe<Scalars['String']['input']>;
   agentSlug?: InputMaybe<Scalars['String']['input']>;
+  baseBranch?: InputMaybe<Scalars['String']['input']>;
   brief?: InputMaybe<Scalars['String']['input']>;
   dueAt?: InputMaybe<Scalars['DateTime']['input']>;
+  isolationMode?: InputMaybe<Scalars['String']['input']>;
   mode?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
+  projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title?: InputMaybe<Scalars['String']['input']>;
   useKnowledge?: InputMaybe<Scalars['Boolean']['input']>;
@@ -1223,6 +1413,12 @@ export type UpdateTaskTemplateInput = {
   priority?: InputMaybe<Scalars['String']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   title?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type UpdateWorkspaceProjectInput = {
+  defaultBranch?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  symlinkPaths?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type UploadTaskImageInput = {
@@ -1247,6 +1443,73 @@ export type WeeklyTaskItem = {
   status: TaskRunStatus;
   summary?: Maybe<Scalars['String']['output']>;
   title: Scalars['String']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+};
+
+export type WorkflowAttempt = {
+  __typename?: 'WorkflowAttempt';
+  artifactId?: Maybe<Scalars['ID']['output']>;
+  cachedTokens?: Maybe<Scalars['Int']['output']>;
+  contentHash?: Maybe<Scalars['String']['output']>;
+  error?: Maybe<Scalars['String']['output']>;
+  finishedAt?: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ID']['output'];
+  inputTokens?: Maybe<Scalars['Int']['output']>;
+  logPath?: Maybe<Scalars['String']['output']>;
+  number: Scalars['Int']['output'];
+  output?: Maybe<Scalars['JSON']['output']>;
+  outputTokens?: Maybe<Scalars['Int']['output']>;
+  sessionId?: Maybe<Scalars['String']['output']>;
+  startedAt: Scalars['DateTime']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type WorkflowStep = {
+  __typename?: 'WorkflowStep';
+  agentSlug: Scalars['String']['output'];
+  attemptCount: Scalars['Int']['output'];
+  attempts: Array<WorkflowAttempt>;
+  id: Scalars['ID']['output'];
+  key: Scalars['String']['output'];
+  kind: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  ordinal: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type WorkflowTemplate = {
+  __typename?: 'WorkflowTemplate';
+  key: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  steps: Array<WorkflowTemplateStep>;
+  version: Scalars['Int']['output'];
+};
+
+export type WorkflowTemplateStep = {
+  __typename?: 'WorkflowTemplateStep';
+  agentSlug: Scalars['String']['output'];
+  key: Scalars['String']['output'];
+  kind: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type WorkspaceProject = {
+  __typename?: 'WorkspaceProject';
+  activeWorktreeCount: Scalars['Int']['output'];
+  branches: Array<Scalars['String']['output']>;
+  changedCount: Scalars['Int']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  currentBranch: Scalars['String']['output'];
+  defaultBranch: Scalars['String']['output'];
+  dirty: Scalars['Boolean']['output'];
+  gitError?: Maybe<Scalars['String']['output']>;
+  gitValid: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  isBuiltin: Scalars['Boolean']['output'];
+  key: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  repoPath: Scalars['String']['output'];
+  symlinkPaths: Array<Scalars['String']['output']>;
   updatedAt: Scalars['DateTime']['output'];
 };
 
@@ -1448,14 +1711,14 @@ export type TasksVariables = Exact<{
 }>;
 
 
-export type Tasks = { __typename?: 'Query', tasks: Array<{ __typename?: 'Task', id: string, title: string, brief: string, acceptance: string, agentSlug: string, priority: string, status: string, readOnly: boolean, useKnowledge: boolean, mode: string, planPath?: string | null, planNote?: string | null, dueAt?: string | null, createdAt: string, updatedAt: string, completedAt?: string | null, reviewNote?: string | null, reviewedAt?: string | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string, kind: string, source: string, lastRunId?: string | null, availability: string, projectName?: string | null, path: string, label: string, createdAt: string }>, runs: Array<{ __typename?: 'TaskRun', id: string, status: TaskRunStatus, currentStage: TaskRunStage, platform: string, mode: string, summary?: string | null, logPath?: string | null, dirtyAtDispatch: boolean, projectName?: string | null, continuationStatus?: string | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, startedAt: string, completedAt?: string | null, externalReference?: string | null, events: Array<{ __typename?: 'TaskEvent', id: string, eventType: string, summary: string, createdAt: string }> }> }> };
+export type Tasks = { __typename?: 'Query', tasks: Array<{ __typename?: 'Task', id: string, title: string, brief: string, acceptance: string, agentSlug: string, priority: string, status: string, readOnly: boolean, useKnowledge: boolean, mode: string, projectId?: string | null, projectName?: string | null, isolationMode: string, baseBranch?: string | null, baseCommit?: string | null, branchName?: string | null, worktreePath?: string | null, worktreeStatus?: string | null, mergedCommit?: string | null, mergedAt?: string | null, planPath?: string | null, planNote?: string | null, dueAt?: string | null, createdAt: string, updatedAt: string, completedAt?: string | null, reviewNote?: string | null, reviewedAt?: string | null, workflow?: { __typename?: 'TaskWorkflow', id: string, status: string, currentStep: number, version: number } | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string, kind: string, source: string, lastRunId?: string | null, availability: string, projectName?: string | null, path: string, label: string, createdAt: string }>, runs: Array<{ __typename?: 'TaskRun', id: string, status: TaskRunStatus, currentStage: TaskRunStage, platform: string, mode: string, summary?: string | null, logPath?: string | null, dirtyAtDispatch: boolean, projectName?: string | null, continuationStatus?: string | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, startedAt: string, completedAt?: string | null, externalReference?: string | null, events: Array<{ __typename?: 'TaskEvent', id: string, eventType: string, summary: string, createdAt: string }> }> }> };
 
 export type ActionTaskVariables = Exact<{
   id: Scalars['ID']['input'];
 }>;
 
 
-export type ActionTask = { __typename?: 'Query', task?: { __typename?: 'Task', id: string, title: string, brief: string, acceptance: string, agentSlug: string, priority: string, status: string, readOnly: boolean, useKnowledge: boolean, mode: string, planPath?: string | null, planNote?: string | null, dueAt?: string | null, createdAt: string, updatedAt: string, completedAt?: string | null, reviewNote?: string | null, reviewedAt?: string | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string, kind: string, source: string, lastRunId?: string | null, availability: string, projectName?: string | null, path: string, label: string, createdAt: string }>, runs: Array<{ __typename?: 'TaskRun', id: string, status: TaskRunStatus, currentStage: TaskRunStage, platform: string, mode: string, summary?: string | null, logPath?: string | null, dirtyAtDispatch: boolean, projectName?: string | null, continuationStatus?: string | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, startedAt: string, completedAt?: string | null, externalReference?: string | null, events: Array<{ __typename?: 'TaskEvent', id: string, eventType: string, summary: string, createdAt: string }> }> } | null };
+export type ActionTask = { __typename?: 'Query', task?: { __typename?: 'Task', id: string, title: string, brief: string, acceptance: string, agentSlug: string, priority: string, status: string, readOnly: boolean, useKnowledge: boolean, mode: string, projectId?: string | null, projectName?: string | null, isolationMode: string, baseBranch?: string | null, baseCommit?: string | null, branchName?: string | null, worktreePath?: string | null, worktreeStatus?: string | null, mergedCommit?: string | null, mergedAt?: string | null, planPath?: string | null, planNote?: string | null, dueAt?: string | null, createdAt: string, updatedAt: string, completedAt?: string | null, reviewNote?: string | null, reviewedAt?: string | null, workflow?: { __typename?: 'TaskWorkflow', id: string, taskId: string, runId?: string | null, templateKey: string, templateVersion: number, status: string, currentStep: number, version: number, reworkCount: number, note?: string | null, publicationId?: string | null, input: Prisma.JsonValue, steps: Array<{ __typename?: 'WorkflowStep', id: string, ordinal: number, key: string, name: string, kind: string, agentSlug: string, status: string, attemptCount: number, attempts: Array<{ __typename?: 'WorkflowAttempt', id: string, number: number, status: string, sessionId?: string | null, logPath?: string | null, startedAt: string, finishedAt?: string | null, error?: string | null, artifactId?: string | null, contentHash?: string | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, output?: Prisma.JsonValue | null }> }> } | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string, kind: string, source: string, lastRunId?: string | null, availability: string, projectName?: string | null, path: string, label: string, createdAt: string }>, runs: Array<{ __typename?: 'TaskRun', id: string, status: TaskRunStatus, currentStage: TaskRunStage, platform: string, mode: string, summary?: string | null, logPath?: string | null, dirtyAtDispatch: boolean, projectName?: string | null, continuationStatus?: string | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, startedAt: string, completedAt?: string | null, externalReference?: string | null, events: Array<{ __typename?: 'TaskEvent', id: string, eventType: string, summary: string, createdAt: string }> }> } | null };
 
 export type ApprovalPlanVariables = Exact<{
   taskId: Scalars['ID']['input'];
@@ -1500,6 +1763,7 @@ export type ConfirmTaskContinuation = { __typename?: 'Mutation', confirmTaskCont
 
 export type CancelTaskVariables = Exact<{
   id: Scalars['ID']['input'];
+  version?: InputMaybe<Scalars['Int']['input']>;
 }>;
 
 
@@ -1530,10 +1794,24 @@ export type ReviewTaskVariables = Exact<{
   id: Scalars['ID']['input'];
   decision: Scalars['String']['input'];
   note?: InputMaybe<Scalars['String']['input']>;
+  mergeStrategy?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 
-export type ReviewTask = { __typename?: 'Mutation', reviewTask: { __typename?: 'Task', id: string, status: string } };
+export type ReviewTask = { __typename?: 'Mutation', reviewTask: { __typename?: 'Task', id: string, status: string, worktreeStatus?: string | null, mergedCommit?: string | null } };
+
+export type CleanupTaskWorktreeVariables = Exact<{
+  id: Scalars['ID']['input'];
+  force?: InputMaybe<Scalars['Boolean']['input']>;
+}>;
+
+
+export type CleanupTaskWorktree = { __typename?: 'Mutation', cleanupTaskWorktree: { __typename?: 'Task', id: string, worktreeStatus?: string | null } };
+
+export type BoardWorkspaceProjectsVariables = Exact<{ [key: string]: never; }>;
+
+
+export type BoardWorkspaceProjects = { __typename?: 'Query', workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, key: string, name: string, defaultBranch: string, branches: Array<string>, gitValid: boolean }> };
 
 export type TaskTemplatesVariables = Exact<{ [key: string]: never; }>;
 
@@ -1636,6 +1914,21 @@ export type RefreshRunVariables = Exact<{
 
 export type RefreshRun = { __typename?: 'Mutation', refreshRun: { __typename?: 'TaskRun', id: string, status: TaskRunStatus } };
 
+export type TaskWorktreeDiffVariables = Exact<{
+  taskId: Scalars['ID']['input'];
+}>;
+
+
+export type TaskWorktreeDiff = { __typename?: 'Query', taskWorktreeDiff?: { __typename?: 'TaskWorktreeDiff', taskId: string, projectName: string, repoPath: string, baseBranch: string, baseCommit: string, branchName: string, worktreePath: string, worktreeStatus?: string | null, totalFiles: number, totalAdded: number, totalRemoved: number, files: Array<{ __typename?: 'TaskWorktreeDiffFile', path: string, status: string, added: number, removed: number, isBinary: boolean, truncated: boolean, patch: string }> } | null };
+
+export type TaskRunKnowledgeVariables = Exact<{
+  taskId: Scalars['ID']['input'];
+  runId: Scalars['ID']['input'];
+}>;
+
+
+export type TaskRunKnowledge = { __typename?: 'Query', taskRunKnowledge: { __typename?: 'TaskKnowledge', status: string, mode?: string | null, elapsedMs?: number | null, filteredOut: number, answerAvailable: boolean, unknownCitations: Array<string>, sources: Array<{ __typename?: 'TaskKnowledgeSource', citation: string, blockId: string, documentId: string, title?: string | null, documentPath?: string | null, content?: string | null, contentHash: string, retrievedAt?: string | null, sourceUri: string, citationStatus: string }> } };
+
 export type TaskPulseVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -1704,6 +1997,72 @@ export type SummaryTaskDetailVariables = Exact<{
 
 export type SummaryTaskDetail = { __typename?: 'Query', taskRun?: { __typename?: 'TaskRun', id: string, title: string, platform: string, externalReference?: string | null, primaryAgent: string, status: TaskRunStatus, currentStage: TaskRunStage, summary?: string | null, version: number, startedAt: string, updatedAt: string, completedAt?: string | null, events: Array<{ __typename?: 'TaskEvent', id: string, sequence: number, eventType: string, status?: TaskRunStatus | null, stage: TaskRunStage, agent: string, skills: Array<string>, summary: string, evidence?: Prisma.JsonValue | null, inputTokens?: number | null, outputTokens?: number | null, cachedTokens?: number | null, modelId?: string | null, createdAt: string }> } | null };
 
+export type WorkflowTemplatesVariables = Exact<{ [key: string]: never; }>;
+
+
+export type WorkflowTemplates = { __typename?: 'Query', workflowTemplates: Array<{ __typename?: 'WorkflowTemplate', key: string, name: string, version: number, steps: Array<{ __typename?: 'WorkflowTemplateStep', key: string, name: string, agentSlug: string }> }> };
+
+export type CreateWorkflowTaskVariables = Exact<{
+  input: CreateWorkflowTaskInput;
+}>;
+
+
+export type CreateWorkflowTask = { __typename?: 'Mutation', createWorkflowTask: { __typename?: 'Task', id: string, workflow?: { __typename?: 'TaskWorkflow', version: number } | null } };
+
+export type StartWorkflowVariables = Exact<{
+  taskId: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+  tool?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type StartWorkflow = { __typename?: 'Mutation', startWorkflow: { __typename?: 'Task', id: string } };
+
+export type RetryWorkflowStepVariables = Exact<{
+  taskId: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+  note?: InputMaybe<Scalars['String']['input']>;
+  sourceMode?: InputMaybe<Scalars['String']['input']>;
+  target?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type RetryWorkflowStep = { __typename?: 'Mutation', retryWorkflowStep: { __typename?: 'Task', id: string } };
+
+export type WorkspaceProjectsVariables = Exact<{ [key: string]: never; }>;
+
+
+export type WorkspaceProjects = { __typename?: 'Query', workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, key: string, name: string, repoPath: string, defaultBranch: string, symlinkPaths: Array<string>, isBuiltin: boolean, gitValid: boolean, currentBranch: string, branches: Array<string>, dirty: boolean, changedCount: number, activeWorktreeCount: number, gitError?: string | null }> };
+
+export type ProbeGitRepositoryVariables = Exact<{
+  repoPath: Scalars['String']['input'];
+}>;
+
+
+export type ProbeGitRepository = { __typename?: 'Query', probeGitRepository: { __typename?: 'GitRepoProbe', valid: boolean, resolvedPath: string, currentBranch: string, defaultBranch: string, branches: Array<string>, dirty: boolean, changedCount: number, error?: string | null } };
+
+export type CreateWorkspaceProjectVariables = Exact<{
+  input: CreateWorkspaceProjectInput;
+}>;
+
+
+export type CreateWorkspaceProject = { __typename?: 'Mutation', createWorkspaceProject: { __typename?: 'WorkspaceProject', id: string, name: string } };
+
+export type UpdateWorkspaceProjectVariables = Exact<{
+  id: Scalars['ID']['input'];
+  input: UpdateWorkspaceProjectInput;
+}>;
+
+
+export type UpdateWorkspaceProject = { __typename?: 'Mutation', updateWorkspaceProject: { __typename?: 'WorkspaceProject', id: string, name: string } };
+
+export type DeleteWorkspaceProjectVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type DeleteWorkspaceProject = { __typename?: 'Mutation', deleteWorkspaceProject: { __typename?: 'WorkspaceProject', id: string } };
+
 export type AgentRuntimeStatusesVariables = Exact<{
   overviewRange?: InputMaybe<RuntimeTimeRange>;
 }>;
@@ -1719,7 +2078,7 @@ export type AgentRuntimeChanged = { __typename?: 'Subscription', taskRunsChanged
 export type ActionCenterOverviewVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ActionCenterOverview = { __typename?: 'Query', taskRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, title: string, primaryAgent: string, status: TaskRunStatus, summary?: string | null, taskId?: string | null, updatedAt: string } }> }, runtimeHealth: { __typename?: 'RuntimeHealth', database: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null }, realtime: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null } }, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, updatable: boolean }>, tasks: Array<{ __typename?: 'Task', id: string, title: string, agentSlug: string, priority: string, status: string, updatedAt: string, reviewNote?: string | null, planPath?: string | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string }>, runs: Array<{ __typename?: 'TaskRun', summary?: string | null, platform: string }> }> };
+export type ActionCenterOverview = { __typename?: 'Query', taskRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, title: string, primaryAgent: string, status: TaskRunStatus, summary?: string | null, taskId?: string | null, updatedAt: string } }> }, runtimeHealth: { __typename?: 'RuntimeHealth', database: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null }, realtime: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null } }, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, updatable: boolean }>, tasks: Array<{ __typename?: 'Task', id: string, title: string, agentSlug: string, priority: string, status: string, updatedAt: string, reviewNote?: string | null, planPath?: string | null, workflow?: { __typename?: 'TaskWorkflow', status: string, currentStep: number, note?: string | null } | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string }>, runs: Array<{ __typename?: 'TaskRun', summary?: string | null, platform: string }> }> };
 
 export type RoleEvaluationToolsVariables = Exact<{ [key: string]: never; }>;
 

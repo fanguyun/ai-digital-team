@@ -52,11 +52,15 @@ describe('roleEvaluationDispatch', () => {
       startedAt: at,
     })
 
-    expect(prompt.split('\n')[0]).toBe('My request: 数字团队 · 岗位评估：数字总经理')
+    expect(prompt.split('\n')[0]).toBe(
+      'My request: 数字团队 · 岗位评估：数字总经理'
+    )
     expect(prompt).toContain('岗位 slug：main-agent')
     expect(prompt).toContain('岗位规则：agents/main-agent/AGENTS.md')
     expect(prompt).toContain('agents/role-development-agent/AGENTS.md')
-    expect(prompt).toContain('docs/role-evaluations/main-agent-20261106-1432.md')
+    expect(prompt).toContain(
+      'docs/role-evaluations/main-agent-20261106-1432.md'
+    )
     expect(prompt).toContain('只读评估')
     expect(prompt).toContain('不执行 git 提交')
     expect(prompt).toContain('P0/P1/P2')
@@ -76,7 +80,12 @@ describe('roleEvaluationDispatch', () => {
     })
 
     expect(codex.command).toBe('/opt/codex')
-    expect(codex.args.slice(0, 4)).toEqual(['exec', '-C', repoRoot, '--skip-git-repo-check'])
+    expect(codex.args.slice(0, 4)).toEqual([
+      'exec',
+      '-C',
+      repoRoot,
+      '--skip-git-repo-check',
+    ])
     expect(codex.args).toContain('workspace-write')
     expect(codex.args[codex.args.length - 1]).toBe(prompt)
   })
@@ -99,10 +108,43 @@ describe('roleEvaluationDispatch', () => {
     expect(ROLE_EVAL_TOOLS.map((tool) => tool.id)).toEqual([
       'codex',
       'deepseek-harness',
+      'antigravity',
     ])
     expect(isRoleEvaluationTool('codex')).toBe(true)
+    expect(isRoleEvaluationTool('antigravity')).toBe(true)
     expect(isRoleEvaluationTool('sh')).toBe(false)
     expect(isRoleEvaluationTool(undefined)).toBe(false)
+  })
+
+  it('builds safe non-interactive argv and binary candidates for antigravity', () => {
+    const cmd = buildDispatchCommand({
+      tool: 'antigravity',
+      bin: '/Users/fan/.local/bin/agy',
+      repoRoot: '/tmp/repo',
+      prompt: 'evaluate role',
+      resultPath: '/tmp/out.txt',
+    })
+    expect(cmd).toEqual({
+      command: '/Users/fan/.local/bin/agy',
+      args: [
+        '-p',
+        'evaluate role',
+        '--mode',
+        'accept-edits',
+        '--sandbox',
+        '--output-format',
+        'stream-json',
+      ],
+    })
+
+    const candidates = binaryCandidates('antigravity', {
+      env: { ROLE_EVAL_AGY_BIN: '/custom/agy' },
+      home: '/home/tester',
+      versions: [],
+    })
+    expect(candidates[0]).toBe('/custom/agy')
+    expect(candidates[1]).toBe('agy')
+    expect(candidates).toContain('/home/tester/.local/bin/agy')
   })
 
   it('orders binary candidates: override, PATH, newest fnm, then system paths', () => {
@@ -142,7 +184,9 @@ describe('roleEvaluationDispatch', () => {
       versions: [],
       runVersion: () => null,
     })
-    expect('reason' in missing && missing.reason).toContain('ROLE_EVAL_CODEX_BIN')
+    expect('reason' in missing && missing.reason).toContain(
+      'ROLE_EVAL_CODEX_BIN'
+    )
   })
 
   it('points the prompt at the role rule file with posix separators', () => {

@@ -1,4 +1,4 @@
-const supportedPlatforms = ['codex', 'deepseek-harness']
+const supportedPlatforms = ['codex', 'deepseek-harness', 'antigravity']
 
 function findDuplicates(values) {
   return [...new Set(values.filter((value, index) => values.indexOf(value) !== index))]

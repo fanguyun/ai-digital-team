@@ -247,7 +247,7 @@ export const startWorkflow = async ({
   const w = await getWorkflow(taskId)
   if (!w || w.version !== version || w.status !== 'DRAFT')
     throw new UserInputError('只有当前版本的草稿可以启动，请刷新')
-  if (!['codex', 'deepseek-harness'].includes(tool))
+  if (!['codex', 'deepseek-harness', 'antigravity'].includes(tool))
     throw new UserInputError('不支持的执行工具')
   const probe = probeBinary(tool as AgentToolId)
   if (!('bin' in probe)) throw new UserInputError(probe.reason)

@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 
 import { readZstdText } from './zstdLines'
 
-export type RoleEvaluationToolId = 'codex' | 'deepseek-harness'
+export type RoleEvaluationToolId = 'codex' | 'deepseek-harness' | 'antigravity'
 
 export type ThreadMessage = {
   role: 'user' | 'assistant'
@@ -233,7 +233,9 @@ export const discoverSession = async ({
 }): Promise<DiscoveredSession | null> =>
   tool === 'codex'
     ? discoverCodexSession({ projectRoot, since })
-    : discoverDshSession({ projectRoot, since })
+    : tool === 'antigravity'
+      ? null
+      : discoverDshSession({ projectRoot, since })
 
 const readCodexThread = async (
   filePath: string,
@@ -334,6 +336,18 @@ export const readThreadMessages = async ({
       resolved = files.find((file) =>
         file.filePath.includes(sessionId)
       )?.filePath
+    } else if (tool === 'antigravity') {
+      const agyTranscript = path.join(
+        homedir(),
+        '.gemini',
+        'antigravity',
+        'brain',
+        sessionId,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl'
+      )
+      resolved = sessionFileExists(agyTranscript) ? agyTranscript : undefined
     } else {
       const dirs = await listDshSessionDirsIn(projectRoot)
       resolved = dirs.find((dir) => dir.sessionId === sessionId)?.filePath
@@ -347,14 +361,48 @@ export const readThreadMessages = async ({
   const messages =
     tool === 'codex'
       ? await readCodexThread(resolved, max)
-      : await readDshThread(resolved, max)
+      : tool === 'antigravity'
+        ? await readAntigravityThread(resolved, max)
+        : await readDshThread(resolved, max)
   return messages.slice(-THREAD_LIMIT)
+}
+
+const readAntigravityThread = async (
+  filePath: string,
+  messageChars: number
+): Promise<ThreadMessage[]> => {
+  let raw: string
+  try {
+    raw = readFileSync(filePath, 'utf8')
+  } catch {
+    return []
+  }
+  const messages: ThreadMessage[] = []
+  for (const line of raw.split('\n')) {
+    const record = parseJson(line)
+    if (!record) continue
+    const role = record.role
+    if (role !== 'user' && role !== 'assistant') continue
+    const text = clip(
+      textOf(record.content ?? record.text).trim(),
+      messageChars
+    )
+    if (!text) continue
+    const stamp = recordTime(record)
+    messages.push({
+      role,
+      content: text,
+      createdAt: Number.isNaN(stamp.getTime()) ? new Date() : stamp,
+    })
+  }
+  return messages
 }
 
 /**
  * 从 --json 事件流抓会话 id：
- * codex → {"type":"thread.started","thread_id":"..."}
- * dsh   → {"type":"session","sessionId":"session-..."}
+ * codex       → {"type":"thread.started","thread_id":"..."}
+ * dsh         → {"type":"session","sessionId":"session-..."}
+ * antigravity → {"conversation_id":"..."} / {"session_id":"..."}
  */
 export const sessionIdFromLog = (
   logPath: string,
@@ -377,6 +425,14 @@ export const sessionIdFromLog = (
     }
     if (tool === 'deepseek-harness' && typeof record.sessionId === 'string') {
       return record.sessionId
+    }
+    if (tool === 'antigravity') {
+      const id =
+        record.conversation_id ??
+        record.conversationId ??
+        record.session_id ??
+        record.sessionId
+      if (typeof id === 'string' && id.trim()) return id.trim()
     }
   }
   return null

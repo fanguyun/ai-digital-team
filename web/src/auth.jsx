@@ -87,6 +87,8 @@ const LoginScreen = ({ onSuccess }) => {
               id="login-username"
               name="username"
               autoComplete="username"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? 'login-error' : undefined}
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               required
@@ -100,6 +102,8 @@ const LoginScreen = ({ onSuccess }) => {
                 name="password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? 'login-error' : undefined}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 required
@@ -111,16 +115,25 @@ const LoginScreen = ({ onSuccess }) => {
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((current) => !current)}
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showPassword ? (
+                  <EyeOff size={16} aria-hidden="true" />
+                ) : (
+                  <Eye size={16} aria-hidden="true" />
+                )}
               </button>
             </span>
           </label>
           {error && (
-            <div className="login-error" role="alert">
+            <div id="login-error" className="login-error" role="alert">
               {error}
             </div>
           )}
-          <button className="login-submit" type="submit" disabled={submitting}>
+          <button
+            className="login-submit"
+            type="submit"
+            disabled={submitting}
+            aria-busy={submitting}
+          >
             {submitting ? '正在登录…' : '进入团队'}
           </button>
         </form>
@@ -129,6 +142,8 @@ const LoginScreen = ({ onSuccess }) => {
             className={loginIllustration.pending ? 'is-pending' : undefined}
             src={loginIllustration.src}
             alt="数字团队协作"
+            width={360}
+            height={240}
           />
           <figcaption>
             <a href={RAFIKI_CREDIT.href} target="_blank" rel="noreferrer">
@@ -180,10 +195,14 @@ export const AuthProvider = ({ children }) => {
   if (status === 'checking') return null
 
   if (status !== 'authenticated') {
-    return <LoginScreen onSuccess={(nextUser) => {
-      setUser(nextUser)
-      setStatus('authenticated')
-    }} />
+    return (
+      <LoginScreen
+        onSuccess={(nextUser) => {
+          setUser(nextUser)
+          setStatus('authenticated')
+        }}
+      />
+    )
   }
 
   return (

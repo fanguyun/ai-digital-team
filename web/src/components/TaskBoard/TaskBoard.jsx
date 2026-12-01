@@ -45,6 +45,7 @@ import CodePreview from 'src/components/CodePreview/CodePreview'
 import KnowledgePublisher from 'src/components/KnowledgePublisher/KnowledgePublisher'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 import MarkdownEditor from 'src/components/MarkdownEditor/MarkdownEditor'
+import TaskDiffViewer from 'src/components/TaskDiffViewer/TaskDiffViewer'
 import TaskKnowledge from 'src/components/TaskKnowledge/TaskKnowledge'
 import WorkflowCreator from 'src/components/Workflow/WorkflowCreator'
 import WorkflowPanel from 'src/components/Workflow/WorkflowPanel'
@@ -75,6 +76,16 @@ const TASKS_QUERY = gql`
       readOnly
       useKnowledge
       mode
+      projectId
+      projectName
+      isolationMode
+      baseBranch
+      baseCommit
+      branchName
+      worktreePath
+      worktreeStatus
+      mergedCommit
+      mergedAt
       planPath
       planNote
       dueAt
@@ -182,6 +193,16 @@ const TASK_BY_ID = gql`
       readOnly
       useKnowledge
       mode
+      projectId
+      projectName
+      isolationMode
+      baseBranch
+      baseCommit
+      branchName
+      worktreePath
+      worktreeStatus
+      mergedCommit
+      mergedAt
       planPath
       planNote
       dueAt
@@ -344,6 +365,7 @@ const rangeForTab = (tab, customRange) => {
 const DISPATCH_TOOLS = [
   { value: 'codex', label: 'Codex' },
   { value: 'deepseek-harness', label: 'DeepSeek Harness' },
+  { value: 'antigravity', label: 'Antigravity' },
 ]
 
 const DISPATCH_TOOL_STORAGE_KEY = 'pdt.taskDispatch.tool'
@@ -375,10 +397,44 @@ const REFRESH_TASK = gql`
 `
 
 const REVIEW_TASK = gql`
-  mutation ReviewTask($id: ID!, $decision: String!, $note: String) {
-    reviewTask(id: $id, decision: $decision, note: $note) {
+  mutation ReviewTask(
+    $id: ID!
+    $decision: String!
+    $note: String
+    $mergeStrategy: String
+  ) {
+    reviewTask(
+      id: $id
+      decision: $decision
+      note: $note
+      mergeStrategy: $mergeStrategy
+    ) {
       id
       status
+      worktreeStatus
+      mergedCommit
+    }
+  }
+`
+
+const CLEANUP_TASK_WORKTREE = gql`
+  mutation CleanupTaskWorktree($id: ID!, $force: Boolean) {
+    cleanupTaskWorktree(id: $id, force: $force) {
+      id
+      worktreeStatus
+    }
+  }
+`
+
+const BOARD_WORKSPACE_PROJECTS = gql`
+  query BoardWorkspaceProjects {
+    workspaceProjects {
+      id
+      key
+      name
+      defaultBranch
+      branches
+      gitValid
     }
   }
 `
@@ -616,6 +672,11 @@ const TaskBoard = ({
     fetchPolicy: 'no-cache',
   })
   const [reviewTask] = useMutation(REVIEW_TASK)
+  const [cleanupTaskWorktree] = useMutation(CLEANUP_TASK_WORKTREE)
+  const { data: projectsData } = useQuery(BOARD_WORKSPACE_PROJECTS, {
+    fetchPolicy: 'cache-first',
+  })
+  const workspaceProjects = projectsData?.workspaceProjects || []
 
   const [form] = Form.useForm()
   const [modalOpen, setModalOpen] = useState(false)
@@ -812,6 +873,7 @@ const TaskBoard = ({
 
   const openCreate = (agentSlug = 'main-agent') => {
     setEditing(null)
+    const defaultProject = workspaceProjects[0]
     form.setFieldsValue({
       title: '',
       brief: '',
@@ -821,6 +883,9 @@ const TaskBoard = ({
       readOnly: false,
       useKnowledge: true,
       mode: 'auto',
+      projectId: defaultProject?.id || undefined,
+      baseBranch: defaultProject?.defaultBranch || undefined,
+      isolationMode: 'worktree',
     })
     setModalOpen(true)
   }
@@ -847,6 +912,9 @@ const TaskBoard = ({
       readOnly: task.readOnly,
       useKnowledge: task.useKnowledge !== false,
       mode: task.mode,
+      projectId: task.projectId || undefined,
+      baseBranch: task.baseBranch || undefined,
+      isolationMode: task.isolationMode || 'worktree',
     })
     setModalOpen(true)
   }
@@ -1030,13 +1098,37 @@ const TaskBoard = ({
     }
   }
 
-  const review = async (task, decision, note) => {
+  const review = async (task, decision, note, mergeStrategy) => {
     setNotice(null)
     try {
-      await reviewTask({ variables: { id: task.id, decision, note } })
+      await reviewTask({
+        variables: {
+          id: task.id,
+          decision,
+          note,
+          ...(mergeStrategy ? { mergeStrategy } : {}),
+        },
+      })
+      if (decision === 'APPROVE' && mergeStrategy === 'MERGE_LOCAL') {
+        setNotice({
+          type: 'success',
+          message: `已验收通过并本地合并到「${task.baseBranch || '目标分支'}」（未执行 git push）。`,
+        })
+      }
       await refreshTasks()
     } catch (reviewError) {
       setNotice({ type: 'error', message: reviewError.message })
+    }
+  }
+
+  const cleanupWorktree = async (task, force = false) => {
+    setNotice(null)
+    try {
+      await cleanupTaskWorktree({ variables: { id: task.id, force } })
+      setNotice({ type: 'success', message: '已清理任务 Worktree 目录' })
+      await refreshTasks()
+    } catch (cleanupError) {
+      setNotice({ type: 'error', message: cleanupError.message })
     }
   }
 
@@ -1052,7 +1144,7 @@ const TaskBoard = ({
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">TASK BOARD</div>
+          <div className="section-kicker">任务协作</div>
           <h1>任务</h1>
           <p>布置任务、派发给本地 agent 执行，跑完在这里验收。</p>
         </div>
@@ -1076,7 +1168,15 @@ const TaskBoard = ({
             options={agentOptions}
           />
           <Button
-            icon={notifyEnabled ? <Bell size={16} /> : <BellOff size={16} />}
+            icon={
+              notifyEnabled ? (
+                <Bell size={16} aria-hidden="true" />
+              ) : (
+                <BellOff size={16} aria-hidden="true" />
+              )
+            }
+            aria-label={notifyEnabled ? '关闭桌面通知' : '开启桌面通知'}
+            aria-pressed={notifyEnabled}
             title={notifyEnabled ? '桌面通知已开启' : '开启桌面通知'}
             onClick={() => void toggleNotify()}
           />
@@ -1364,6 +1464,7 @@ const TaskBoard = ({
             onCancel={() => cancel(current)}
             onApprove={(tool) => approvePlan(current, tool)}
             onReview={review}
+            onCleanupWorktree={cleanupWorktree}
             onChanged={refreshTasks}
             setNotice={setNotice}
           />
@@ -1544,6 +1645,52 @@ const TaskBoard = ({
                   />
                 </Form.Item>
               </Flex>
+              {workspaceProjects.length > 0 && (
+                <Flex gap={12} align="flex-start" wrap="wrap">
+                  <Form.Item
+                    name="projectId"
+                    label="目标项目仓库"
+                    style={{ flex: 2, minWidth: 180 }}
+                  >
+                    <Select
+                      placeholder="默认使用个人数字团队仓库"
+                      options={workspaceProjects.map((project) => ({
+                        label: `${project.name} (${project.defaultBranch})`,
+                        value: project.id,
+                        disabled: !project.gitValid,
+                      }))}
+                      onChange={(nextProjectId) => {
+                        const chosen = workspaceProjects.find(
+                          (item) => item.id === nextProjectId
+                        )
+                        if (chosen) {
+                          form.setFieldValue('baseBranch', chosen.defaultBranch)
+                        }
+                      }}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="baseBranch"
+                    label="基线分支"
+                    style={{ flex: 1, minWidth: 140 }}
+                  >
+                    <Input placeholder="默认项目主分支（如 main）" />
+                  </Form.Item>
+                  <Form.Item
+                    name="isolationMode"
+                    label="隔离并行（Git Worktree）"
+                    style={{ flex: 1, minWidth: 180 }}
+                    extra="推荐开启：独立分支并行执行，不改脏主工作区"
+                  >
+                    <Select
+                      options={[
+                        { label: 'Worktree 隔离并行', value: 'worktree' },
+                        { label: '共享主工作区', value: 'shared' },
+                      ]}
+                    />
+                  </Form.Item>
+                </Flex>
+              )}
             </Form>
           </>
         )}
@@ -1668,16 +1815,20 @@ const TaskDetail = ({
   onCancel,
   onApprove,
   onReview,
+  onCleanupWorktree,
   onChanged,
   setNotice,
   initialSection = 'brief',
   approving = false,
 }) => {
+  const hasWorktree = Boolean(task.worktreePath && task.branchName)
   const [tab, setTab] = useState(
     initialSection === 'runs'
       ? 'runs'
       : initialSection === 'review'
-        ? 'artifacts'
+        ? hasWorktree
+          ? 'diff'
+          : 'artifacts'
         : 'brief'
   )
   const latestRunId = task.runs[0]?.id
@@ -1696,10 +1847,12 @@ const TaskDetail = ({
       initialSection === 'runs'
         ? 'runs'
         : initialSection === 'review'
-          ? 'artifacts'
+          ? hasWorktree
+            ? 'diff'
+            : 'artifacts'
           : 'brief'
     )
-  }, [initialSection])
+  }, [hasWorktree, initialSection])
   const {
     data: planData,
     loading: planLoading,
@@ -1765,8 +1918,10 @@ const TaskDetail = ({
     <div className="task-detail">
       <Flex gap={6} wrap style={{ marginBottom: 12 }}>
         <Tag color="blue">{agentName(task.agentSlug)}</Tag>
+        {task.projectName && <Tag>{task.projectName}</Tag>}
         <Tag>{task.priority}</Tag>
         <Tag>{STATUS_LABELS[task.status] || task.status}</Tag>
+        {task.branchName && <Tag color="green">{task.branchName}</Tag>}
         {task.readOnly && <Tag>只读</Tag>}
         {task.useKnowledge === false && <Tag>不检索知识库</Tag>}
         <Tag>{task.runs.length} 次执行</Tag>
@@ -1777,10 +1932,19 @@ const TaskDetail = ({
         onChange={setTab}
         items={[
           { key: 'brief', label: '需求' },
+          ...(hasWorktree ? [{ key: 'diff', label: '代码变更 (Diff)' }] : []),
           { key: 'runs', label: '执行记录' },
           { key: 'artifacts', label: `产物 ${task.artifacts.length}` },
         ]}
       />
+
+      {tab === 'diff' && hasWorktree && (
+        <TaskDiffViewer
+          taskId={task.id}
+          fallbackStatus={task.worktreeStatus}
+          mergedCommit={task.mergedCommit}
+        />
+      )}
 
       {task.workflow && <WorkflowPanel task={task} onChanged={onChanged} />}
       {!task.workflow && (
@@ -1830,6 +1994,7 @@ const TaskDetail = ({
             options={[
               { value: 'codex', label: 'Codex' },
               { value: 'deepseek-harness', label: 'DeepSeek Harness' },
+              { value: 'antigravity', label: 'Antigravity' },
             ]}
           />
           {task.planNote && (
@@ -2032,6 +2197,31 @@ const TaskDetail = ({
         >
           编辑
         </Button>
+        {hasWorktree &&
+          !['DISPATCHED', 'RUNNING', 'QUEUED'].includes(task.status) &&
+          !['MERGED_CLEANED', 'CLEANED'].includes(task.worktreeStatus) && (
+            <Popconfirm
+              title="清理任务 Worktree 目录？"
+              description={
+                task.status === 'DONE' || task.worktreeStatus === 'KEPT_BRANCH'
+                  ? '将移除临时目录，任务分支会保留。'
+                  : '将强制移除未合并的 Worktree 目录与临时分支，该操作不可恢复。'
+              }
+              okText="确认清理"
+              cancelText="取消"
+              onConfirm={() =>
+                onCleanupWorktree?.(
+                  task,
+                  !(
+                    task.status === 'DONE' ||
+                    task.worktreeStatus === 'KEPT_BRANCH'
+                  )
+                )
+              }
+            >
+              <Button danger>清理 Worktree</Button>
+            </Popconfirm>
+          )}
       </div>
 
       {!task.workflow &&
@@ -2095,14 +2285,40 @@ const TaskDetail = ({
                   : '验收结论（无本轮交付时必填：说明本轮完成内容或沿用成果）'
               }
             />
-            <Flex gap={8}>
-              <Button
-                type="primary"
-                disabled={!currentArtifacts.length && !note.trim()}
-                onClick={() => onReview(task, 'APPROVE', note)}
-              >
-                通过
-              </Button>
+            <Flex gap={8} wrap>
+              {hasWorktree ? (
+                <>
+                  <Popconfirm
+                    title={`合并到「${task.baseBranch || '主分支'}」并通过验收？`}
+                    description={`将把分支 ${task.branchName} 以 --no-ff 合并到 ${task.projectName || '目标仓库'} 的本地「${task.baseBranch || '主分支'}」并自动清理 Worktree；不会执行 git push。`}
+                    okText="确认本地合并"
+                    cancelText="取消"
+                    onConfirm={() =>
+                      onReview(task, 'APPROVE', note, 'MERGE_LOCAL')
+                    }
+                  >
+                    <Button type="primary">
+                      通过并合并到 {task.baseBranch || '本地分支'}
+                    </Button>
+                  </Popconfirm>
+                  <Button
+                    disabled={!currentArtifacts.length && !note.trim()}
+                    onClick={() =>
+                      onReview(task, 'APPROVE', note, 'KEEP_BRANCH')
+                    }
+                  >
+                    仅通过（保留分支）
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="primary"
+                  disabled={!currentArtifacts.length && !note.trim()}
+                  onClick={() => onReview(task, 'APPROVE', note)}
+                >
+                  通过
+                </Button>
+              )}
               <Button onClick={() => onReview(task, 'REJECT', note)}>
                 打回
               </Button>

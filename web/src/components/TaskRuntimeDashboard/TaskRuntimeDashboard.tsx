@@ -678,7 +678,7 @@ const TaskRuntimeDashboard = ({
           <Menu size={20} />
         </button>
         <div>
-          <div className="section-kicker">ACTIVITY LOG</div>
+          <div className="section-kicker">执行追踪</div>
           <h1>运行记录</h1>
           <p>点击任务记录查看阶段、日志、岗位、Skill、证据、模型和 Token。</p>
         </div>

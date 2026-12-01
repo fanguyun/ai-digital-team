@@ -60,6 +60,9 @@ const AgentDesk = ({ agent, runtimeState, selected, onSelect }) => {
           className={`desk-illustration${illustration.pending ? ' is-pending' : ''}`}
           src={illustration.src}
           alt=""
+          width={220}
+          height={132}
+          loading="lazy"
           data-scene={scene.id}
         />
         {runtimeState.tone === 'working' && (

@@ -239,6 +239,7 @@ export default function WorkflowPanel({ task, onChanged }) {
             options={[
               { value: 'codex', label: 'Codex' },
               { value: 'deepseek-harness', label: 'DeepSeek Harness' },
+              { value: 'antigravity', label: 'Antigravity' },
             ]}
           />
           <Button
