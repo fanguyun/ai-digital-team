@@ -87,6 +87,9 @@ const taskRunFor = (snapshot: DeepSeekSessionSnapshot) => ({
   summary: 'DeepSeek Harness · ai-digital-team',
   completedAt: snapshot.status === 'COMPLETED' ? snapshot.updatedAt : null,
   updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+  inputTokens: snapshot.inputTokens ?? null,
+  outputTokens: snapshot.outputTokens ?? null,
+  cachedTokens: snapshot.cachedTokens ?? null,
 })
 
 const usageEventFor = (snapshot: DeepSeekSessionSnapshot) => ({
@@ -409,6 +412,14 @@ describe('upsertDeepSeekSession', () => {
 
     expect(taskRun).toEqual({ id: 'run-1' })
     expect(mockedDb.taskRun.create).toHaveBeenCalledTimes(1)
+    // 运行级 Token 与 usage.synced 同源写入，面板可直接按运行汇总。
+    expect(mockedDb.taskRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        inputTokens: 10,
+        outputTokens: 20,
+        cachedTokens: 0,
+      }),
+    })
     expect(mockedDb.taskRun.update).not.toHaveBeenCalled()
     // task.created 事件随 taskRun.create 一并写入，usage.synced 单独 create。
     expect(mockedDb.taskEvent.create).toHaveBeenCalledTimes(1)
@@ -459,7 +470,34 @@ describe('upsertDeepSeekSession', () => {
         currentStage: 'DELIVERY',
         summary: 'DeepSeek Harness · ai-digital-team',
         completedAt: snapshot.updatedAt,
+        inputTokens: 10,
+        outputTokens: 20,
+        cachedTokens: 0,
       },
+    })
+    expect(pubSub.publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('backfills run-level tokens when the run has none yet', async () => {
+    const snapshot = snapshotFor()
+    const { inputTokens, outputTokens, cachedTokens, ...runWithoutTokens } =
+      taskRunFor(snapshot)
+    mockedDb.taskEvent.findUnique
+      .mockResolvedValueOnce({ id: 'created-1', taskRun: runWithoutTokens })
+      .mockResolvedValueOnce(usageEventFor(snapshot))
+    mockedDb.taskRun.update.mockResolvedValue(taskRunFor(snapshot))
+    const pubSub = pubSubFor()
+
+    await upsertDeepSeekSession(snapshot, pubSub as never)
+
+    expect(mockedDb.taskRun.update).toHaveBeenCalledTimes(1)
+    expect(mockedDb.taskRun.update).toHaveBeenCalledWith({
+      where: { id: 'run-1' },
+      data: expect.objectContaining({
+        inputTokens: 10,
+        outputTokens: 20,
+        cachedTokens: 0,
+      }),
     })
     expect(pubSub.publish).toHaveBeenCalledTimes(2)
   })

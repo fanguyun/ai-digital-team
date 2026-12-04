@@ -191,18 +191,39 @@ const syncSession = async (
   const summary = summaryFor(snapshot)
   const completedAt =
     snapshot.status === 'COMPLETED' ? snapshot.updatedAt : null
+  const tokens = {
+    inputTokens: bounded(snapshot.inputTokens) ?? null,
+    outputTokens: bounded(snapshot.outputTokens) ?? null,
+    cachedTokens: bounded(snapshot.cachedTokens) ?? null,
+    modelId: snapshot.modelId ?? null,
+  }
+  // 运行级 Token 与 usage.synced 事件同源，便于面板按运行直接汇总；
+  // 快照缺值时保留旧值，避免一次空快照把已统计的 Token 清零。
+  const tokenFields = {
+    ...(tokens.inputTokens === null ? {} : { inputTokens: tokens.inputTokens }),
+    ...(tokens.outputTokens === null
+      ? {}
+      : { outputTokens: tokens.outputTokens }),
+    ...(tokens.cachedTokens === null
+      ? {}
+      : { cachedTokens: tokens.cachedTokens }),
+  }
+  const tokenFieldsChanged = (current: {
+    inputTokens?: number | null
+    outputTokens?: number | null
+    cachedTokens?: number | null
+  }) =>
+    (tokens.inputTokens !== null &&
+      current.inputTokens !== tokens.inputTokens) ||
+    (tokens.outputTokens !== null &&
+      current.outputTokens !== tokens.outputTokens) ||
+    (tokens.cachedTokens !== null && current.cachedTokens !== tokens.cachedTokens)
   const taskRunData = {
     title: snapshot.title,
     status: snapshot.status,
     currentStage: snapshot.stage,
     summary,
     completedAt,
-  }
-  const tokens = {
-    inputTokens: bounded(snapshot.inputTokens) ?? null,
-    outputTokens: bounded(snapshot.outputTokens) ?? null,
-    cachedTokens: bounded(snapshot.cachedTokens) ?? null,
-    modelId: snapshot.modelId ?? null,
   }
 
   const dispatched = await findDispatchedRun(transaction, snapshot)
@@ -293,6 +314,13 @@ const syncSession = async (
       })
       changed = true
     }
+    if (tokenFieldsChanged(current)) {
+      const updated = await transaction.taskRun.update({
+        where: { id: current.id },
+        data: tokenFields,
+      })
+      return { taskRun: updated, changed: true }
+    }
     return { taskRun: current, changed }
   }
 
@@ -302,6 +330,7 @@ const syncSession = async (
     taskRun = await transaction.taskRun.create({
       data: {
         ...taskRunData,
+        ...tokenFields,
         platform: snapshot.platform,
         externalReference,
         primaryAgent: snapshot.primaryAgent,
@@ -325,7 +354,9 @@ const syncSession = async (
     const current = existingEvent.taskRun
     // 只有快照字段真的变化时才 update；否则 @updatedAt 会被每 20 秒的同步
     // 刷新一次，导致 updatedAt 排序漂移和订阅风暴。
+    const tokensChanged = tokenFieldsChanged(current)
     taskRunChanged =
+      tokensChanged ||
       current.title !== taskRunData.title ||
       current.status !== taskRunData.status ||
       current.currentStage !== taskRunData.currentStage ||
@@ -334,7 +365,7 @@ const syncSession = async (
     taskRun = taskRunChanged
       ? await transaction.taskRun.update({
           where: { id: current.id },
-          data: taskRunData,
+          data: { ...taskRunData, ...tokenFields },
         })
       : current
   }
