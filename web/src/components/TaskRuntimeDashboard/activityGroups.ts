@@ -26,7 +26,9 @@ export const normalizedActivityTitle = (value: string) =>
 
 const taskSource = (task: GroupableTask) => {
   const reference = task.externalReference?.trim()
-  const importedTask = reference?.match(/^((?:codex|dsh)-task:[^:]+):[^:]+$/)
+  const importedTask = reference?.match(
+    /^((?:codex|dsh|agy)-task:[^:]+):[^:]+$/
+  )
   if (importedTask) return importedTask[1]
   if (reference) return reference
   return `${task.summary || ''}:${task.primaryAgent}`.toLocaleLowerCase()

@@ -381,14 +381,31 @@ const readAntigravityThread = async (
   for (const line of raw.split('\n')) {
     const record = parseJson(line)
     if (!record) continue
-    const role = record.role
-    if (role !== 'user' && role !== 'assistant') continue
-    const text = clip(
-      textOf(record.content ?? record.text).trim(),
-      messageChars
-    )
-    if (!text) continue
-    const stamp = recordTime(record)
+
+    let role: 'user' | 'assistant' | null = null
+    let rawText = ''
+    if (record.type === 'USER_INPUT') {
+      role = 'user'
+      const rawContent = textOf(record.content ?? record.text)
+      const userMatch = rawContent.match(
+        /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i
+      )
+      rawText = (userMatch?.[1] ?? rawContent).trim()
+    } else if (record.type === 'PLANNER_RESPONSE') {
+      role = 'assistant'
+      rawText = textOf(record.content ?? record.text).trim()
+    } else if (record.role === 'user' || record.role === 'assistant') {
+      role = record.role
+      rawText = textOf(record.content ?? record.text).trim()
+    }
+
+    if (!role || !rawText) continue
+    const text = clip(rawText, messageChars)
+    const timeValue = record.created_at ?? record.timestamp ?? record.time
+    const stamp =
+      typeof timeValue === 'string' || typeof timeValue === 'number'
+        ? new Date(timeValue)
+        : recordTime(record)
     messages.push({
       role,
       content: text,

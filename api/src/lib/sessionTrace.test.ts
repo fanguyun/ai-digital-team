@@ -6,6 +6,7 @@ import { zstdCompressSync } from 'node:zlib'
 import {
   describeToolCall,
   isInjectedUserMessage,
+  parseAntigravityTrace,
   parseDshTrace,
   parseSessionReference,
   stripSystemReminders,
@@ -55,6 +56,16 @@ describe('session reference parsing', () => {
       sessionId: 'abc',
       turn: undefined,
       platform: 'codex',
+    })
+  })
+
+  it('parses synced antigravity runs with a turn suffix', () => {
+    expect(
+      parseSessionReference('agy-task:dae713bc-efb3-45f9-ab78-d374b6b58978:3')
+    ).toEqual({
+      sessionId: 'dae713bc-efb3-45f9-ab78-d374b6b58978',
+      turn: 3,
+      platform: 'antigravity',
     })
   })
 
@@ -216,6 +227,91 @@ describe('dsh trace parsing', () => {
       describeToolCall('read', JSON.stringify({ path: 'api/src/lib/db.ts' }))
     ).toBe('api/src/lib/db.ts')
     expect(describeToolCall('grep', 'not-json')).toBe('')
+  })
+})
+
+describe('antigravity trace parsing', () => {
+  it('slices by turn, drops thinking, and redacts sensitive tool calls', () => {
+    const lines = [
+      record({
+        step_index: 0,
+        type: 'USER_INPUT',
+        created_at: '2026-12-04T04:05:00Z',
+        content: '<USER_REQUEST>\n第一轮需求\n</USER_REQUEST>',
+      }),
+      record({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-04T04:05:10Z',
+        thinking: '内部思考不应暴露',
+        content: '第一轮答复',
+      }),
+      record({
+        step_index: 2,
+        type: 'USER_INPUT',
+        created_at: '2026-12-04T04:06:00Z',
+        content:
+          '<USER_REQUEST>\n第二轮需求\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>',
+      }),
+      record({
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-04T04:06:05Z',
+        thinking: '隐藏思考',
+        tool_calls: [
+          {
+            name: 'read_file',
+            args: { Path: '"/Users/fan/ai-digital-team/api/src/lib/db.ts"' },
+          },
+          {
+            name: 'read_file',
+            args: { Path: '"/Users/fan/ai-digital-team/.env"' },
+          },
+        ],
+      }),
+      record({
+        step_index: 4,
+        type: 'GENERIC',
+        created_at: '2026-12-04T04:06:06Z',
+        content:
+          'Created At: 2026-12-04\nCompleted At: 2026-12-04\nShowing lines 1-20',
+      }),
+      record({
+        step_index: 5,
+        type: 'GENERIC',
+        created_at: '2026-12-04T04:06:07Z',
+        content: 'SECRET_KEY=12345',
+      }),
+      record({
+        step_index: 6,
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-04T04:06:10Z',
+        content: '第二轮答复',
+      }),
+    ]
+
+    const trace = parseAntigravityTrace(lines, 2)
+    expect(trace.source).toBe('antigravity')
+    expect(trace.turn).toBe(2)
+    expect(
+      trace.messages.map((message) => [message.role, message.content])
+    ).toEqual([
+      ['user', '第二轮需求'],
+      ['assistant', '第二轮答复'],
+    ])
+    expect(trace.tools).toHaveLength(2)
+    expect(trace.tools[0]).toMatchObject({
+      name: 'read_file',
+      detail: '/Users/fan/ai-digital-team/api/src/lib/db.ts',
+      result: 'Showing lines 1-20',
+      redacted: false,
+    })
+    expect(trace.tools[1]).toMatchObject({
+      name: 'read_file',
+      detail: '已隐藏内容',
+      result: '已隐藏内容',
+      redacted: true,
+    })
   })
 })
 

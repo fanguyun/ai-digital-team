@@ -117,7 +117,7 @@ describe('upsertDeepSeekSession', () => {
     mockedDb.taskEvent.findFirst.mockResolvedValue(null)
   })
 
-  it.each(['codex', 'deepseek-harness'] as const)(
+  it.each(['codex', 'deepseek-harness', 'antigravity'] as const)(
     'keeps workflow %s sessions on the single parent run',
     async (platform) => {
       const parent = { id: 'workflow-run', status: 'RUNNING' }
@@ -547,6 +547,40 @@ describe('upsertDeepSeekSession', () => {
 
     expect(mockedDb.taskRun.update).not.toHaveBeenCalled()
     expect(mockedDb.taskEvent.create).toHaveBeenCalledTimes(1)
+    expect(pubSub.publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('creates an Antigravity task run with agy-task reference and Antigravity summary', async () => {
+    const snapshot = snapshotFor({
+      sessionId: 'conv-agy-1:1',
+      platform: 'antigravity',
+      cwdName: 'ai-digital-team',
+      modelId: 'gemini-4-neon-high',
+      inputTokens: 1200,
+      outputTokens: 340,
+      cachedTokens: 500,
+    })
+    mockedDb.taskEvent.findUnique.mockResolvedValue(null)
+    mockedDb.taskRun.create.mockResolvedValue({
+      ...taskRunFor(snapshot),
+      platform: 'antigravity',
+      externalReference: 'agy-task:conv-agy-1:1',
+      summary: 'Antigravity · ai-digital-team',
+    })
+    const pubSub = pubSubFor()
+
+    await upsertDeepSeekSession(snapshot, pubSub as never)
+
+    expect(mockedDb.taskRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        platform: 'antigravity',
+        externalReference: 'agy-task:conv-agy-1:1',
+        summary: 'Antigravity · ai-digital-team',
+        inputTokens: 1200,
+        outputTokens: 340,
+        cachedTokens: 500,
+      }),
+    })
     expect(pubSub.publish).toHaveBeenCalledTimes(2)
   })
 })

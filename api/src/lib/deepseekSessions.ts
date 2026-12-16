@@ -17,7 +17,7 @@ const MAX_SESSIONS = 200
 
 export type DeepSeekSessionSnapshot = {
   sessionId: string
-  platform: 'codex' | 'deepseek-harness'
+  platform: 'codex' | 'deepseek-harness' | 'antigravity'
   title: string
   cwdName?: string
   primaryAgent: string

@@ -1,10 +1,17 @@
+import { readFile } from 'node:fs/promises'
+
+import {
+  extractAntigravityUserText,
+  findAntigravityTranscriptFile,
+  unquoteAntigravityArg,
+} from './antigravitySessions'
 import {
   findDshSessionFile,
   readThreadMessages,
 } from './roleEvaluationSessions'
 import { readZstdText } from './zstdLines'
 
-export type SessionTraceSource = 'dsh' | 'codex' | 'none'
+export type SessionTraceSource = 'dsh' | 'codex' | 'antigravity' | 'none'
 
 export type SessionTraceMessage = {
   role: 'user' | 'assistant'
@@ -77,10 +84,11 @@ const turnOf = (value: unknown) => {
 }
 
 /**
- * 运行记录的 externalReference 有三种形态：
+ * 运行记录的 externalReference 有四种形态：
  * - `task:<runId>:<sessionId>`        团队任务派发（captureSession 补写会话 id）
  * - `dsh-task:<uuid>:<turn>`          DeepSeek Harness 会话同步，按轮次一条运行
  * - `codex-task:<id>:<turnKey>`       Codex 会话同步
+ * - `agy-task:<conversationId>:<turn>` Antigravity 会话同步，按轮次一条运行
  * 解析不出来时返回空 sessionId，调用方按「没有会话记录」处理。
  */
 export const parseSessionReference = (
@@ -100,6 +108,13 @@ export const parseSessionReference = (
   }
   if (prefix === 'codex-task' && parts.length >= 2 && parts[1]) {
     return { sessionId: parts[1], turn: turnOf(parts[2]), platform: 'codex' }
+  }
+  if (prefix === 'agy-task' && parts.length >= 2 && parts[1]) {
+    return {
+      sessionId: parts[1],
+      turn: turnOf(parts[2]),
+      platform: 'antigravity',
+    }
   }
   return { sessionId: '' }
 }
@@ -148,6 +163,10 @@ const ARGUMENT_KEYS: Record<string, string[]> = {
   read: ['path', 'file_path'],
   write: ['path', 'file_path'],
   edit: ['path', 'file_path'],
+  read_file: ['Path', 'path'],
+  write_file: ['Path', 'path'],
+  edit_file: ['Path', 'path'],
+  run_command: ['toolSummary', 'CommandLine', 'command'],
 }
 
 /** 工具调用只留一行「在做什么」，不搬运完整参数 */
@@ -156,16 +175,19 @@ export const describeToolCall = (name: string, rawArguments: unknown) => {
   if (!args) return ''
   const preferred = ARGUMENT_KEYS[name] ?? [
     'command',
+    'CommandLine',
     'path',
+    'Path',
     'file_path',
     'query',
     'url',
     'pattern',
     'description',
+    'toolSummary',
   ]
   for (const key of [...preferred, ...Object.keys(args)]) {
-    const value = args[key]
-    if (typeof value === 'string' && value.trim()) return firstLine(value)
+    const value = unquoteAntigravityArg(args[key])
+    if (value) return firstLine(value)
   }
   return ''
 }
@@ -174,7 +196,7 @@ const looksSensitive = (...values: string[]) =>
   values.some((value) => Boolean(value) && SENSITIVE_PATTERN.test(value))
 
 const recordTime = (record: Record<string, unknown>) => {
-  const raw = record.time ?? record.timestamp
+  const raw = record.time ?? record.timestamp ?? record.created_at
   const stamp =
     typeof raw === 'number'
       ? new Date(raw)
@@ -325,6 +347,143 @@ export const parseDshTrace = (
   }
 }
 
+const firstMeaningfulLine = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith('Created At:') &&
+        !line.startsWith('Completed At:')
+    ) ?? ''
+
+/**
+ * 解析 Antigravity transcript.jsonl，按轮次取出用户需求、助手可见文本（丢弃 thinking）与脱敏工具调用。
+ */
+export const parseAntigravityTrace = (
+  lines: Iterable<string>,
+  turn?: number,
+  limits: TraceLimits = {}
+): SessionTurnTrace => {
+  const messageLimit = limits.messages ?? DEFAULT_MESSAGE_LIMIT
+  const toolLimit = limits.tools ?? DEFAULT_TOOL_LIMIT
+  const messageChars = limits.messageChars ?? MESSAGE_MAX
+  const toolChars = limits.toolChars ?? TOOL_TEXT_MAX
+
+  const messages: SessionTraceMessage[] = []
+  const tools: SessionTraceTool[] = []
+  const pendingTools: SessionTraceTool[] = []
+  let currentTurn = 0
+  let truncated = false
+
+  const inTurn = () => turn === undefined || currentTurn === turn
+
+  for (const line of lines) {
+    if (!line.trim()) continue
+    let record: Record<string, unknown>
+    try {
+      record = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (!record || typeof record !== 'object') continue
+
+    const createdAt = recordTime(record)
+    const step = numeric(record.step_index)
+
+    if (record.type === 'USER_INPUT') {
+      currentTurn += 1
+      pendingTools.length = 0
+      if (!inTurn()) continue
+      const text = extractAntigravityUserText(record.content)
+      if (!text) continue
+      if (messages.length >= messageLimit) {
+        truncated = true
+        continue
+      }
+      messages.push({
+        role: 'user',
+        content: clip(text, messageChars),
+        createdAt,
+        step,
+      })
+      continue
+    }
+
+    if (!inTurn()) continue
+
+    if (record.type === 'PLANNER_RESPONSE') {
+      if (Array.isArray(record.tool_calls)) {
+        for (const rawCall of record.tool_calls) {
+          if (!rawCall || typeof rawCall !== 'object') continue
+          const call = rawCall as { name?: unknown; args?: unknown }
+          if (tools.length >= toolLimit) {
+            truncated = true
+            continue
+          }
+          const name =
+            typeof call.name === 'string' && call.name.trim()
+              ? call.name.trim()
+              : 'tool'
+          const rawArgs =
+            typeof call.args === 'string'
+              ? call.args
+              : JSON.stringify(call.args ?? '')
+          const redacted = looksSensitive(name, rawArgs)
+          const tool: SessionTraceTool = {
+            name,
+            detail: redacted
+              ? '已隐藏内容'
+              : clip(describeToolCall(name, call.args), toolChars),
+            result: '',
+            resultTruncated: false,
+            redacted,
+            createdAt,
+            step,
+          }
+          tools.push(tool)
+          pendingTools.push(tool)
+        }
+      }
+
+      const content =
+        typeof record.content === 'string' ? record.content.trim() : ''
+      if (content) {
+        if (messages.length >= messageLimit) {
+          truncated = true
+        } else {
+          messages.push({
+            role: 'assistant',
+            content: clip(content, messageChars),
+            createdAt,
+            step,
+          })
+        }
+      }
+      continue
+    }
+
+    if (record.type === 'GENERIC' && pendingTools.length > 0) {
+      const tool = pendingTools.shift()
+      if (!tool) continue
+      const text = typeof record.content === 'string' ? record.content : ''
+      const lineText = firstMeaningfulLine(text)
+      if (!lineText) continue
+      tool.result = tool.redacted ? '已隐藏内容' : clip(lineText, toolChars)
+      tool.resultTruncated = lineText.length > toolChars
+    }
+  }
+
+  return {
+    turn,
+    source: 'antigravity',
+    messages,
+    tools,
+    truncated,
+  }
+}
+
 const emptyTrace = (source: SessionTraceSource): SessionTurnTrace => ({
   source,
   messages: [],
@@ -333,7 +492,13 @@ const emptyTrace = (source: SessionTraceSource): SessionTurnTrace => ({
 })
 
 const traceSource = (tool: string | null | undefined): SessionTraceSource =>
-  tool === 'deepseek-harness' ? 'dsh' : tool === 'codex' ? 'codex' : 'none'
+  tool === 'deepseek-harness'
+    ? 'dsh'
+    : tool === 'codex'
+      ? 'codex'
+      : tool === 'antigravity'
+        ? 'antigravity'
+        : 'none'
 
 /** 按一条运行记录读取它所属轮次的会话轨迹（读不到时返回空轨迹，不抛错） */
 export const readSessionTurnTrace = async ({
@@ -358,6 +523,13 @@ export const readSessionTurnTrace = async ({
       if (!filePath) return emptyTrace('dsh')
       const text = await readZstdText(filePath)
       return parseDshTrace(text.split(/\r?\n/), turn, limits)
+    }
+
+    if (source === 'antigravity') {
+      const filePath = findAntigravityTranscriptFile(sessionId)
+      if (!filePath) return emptyTrace('antigravity')
+      const text = await readFile(filePath, 'utf8')
+      return parseAntigravityTrace(text.split(/\r?\n/), turn, limits)
     }
 
     // Codex 会话没有按轮次打标，按会话线程返回消息（工具轨迹暂不解析）

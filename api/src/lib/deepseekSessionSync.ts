@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { Prisma } from 'api/db/generated/prisma/client.mts'
@@ -6,6 +7,11 @@ import { db } from 'src/lib/db'
 import { logger } from 'src/lib/logger'
 import { publishTaskRun, type TaskRuntimePubSub } from 'src/lib/runtimeEvents'
 
+import {
+  findAntigravityTranscriptFile,
+  loadAntigravitySessions,
+  summarizeAntigravityLines,
+} from './antigravitySessions'
 import { loadCodexSessions } from './codexSessions'
 import {
   loadDeepSeekSessions,
@@ -34,10 +40,17 @@ const bounded = (value: number | undefined) =>
 const referenceFor = (snapshot: DeepSeekSessionSnapshot) =>
   snapshot.platform === 'codex'
     ? `codex-task:${snapshot.sessionId}`
-    : `dsh-task:${snapshot.sessionId}`
+    : snapshot.platform === 'antigravity'
+      ? `agy-task:${snapshot.sessionId}`
+      : `dsh-task:${snapshot.sessionId}`
 
 const summaryFor = (snapshot: DeepSeekSessionSnapshot) => {
-  const platform = snapshot.platform === 'codex' ? 'Codex' : 'DeepSeek Harness'
+  const platform =
+    snapshot.platform === 'codex'
+      ? 'Codex'
+      : snapshot.platform === 'antigravity'
+        ? 'Antigravity'
+        : 'DeepSeek Harness'
   return snapshot.cwdName ? `${platform} · ${snapshot.cwdName}` : platform
 }
 
@@ -453,9 +466,25 @@ export const findSessionSnapshot = async (reference: string) => {
     )
   }
 
+  if (parsed.platform === 'antigravity' && parsed.sessionId) {
+    const filePath = findAntigravityTranscriptFile(parsed.sessionId)
+    if (!filePath) return null
+    try {
+      const text = await readFile(filePath, 'utf8')
+      return (
+        summarizeAntigravityLines(text.split(/\r?\n/), parsed.sessionId).find(
+          (snapshot) => referenceFor(snapshot) === reference
+        ) ?? null
+      )
+    } catch {
+      return null
+    }
+  }
+
   const snapshots = [
     ...(await loadDeepSeekSessions()),
     ...(await loadCodexSessions()),
+    ...(await loadAntigravitySessions()),
   ]
   return (
     snapshots.find((snapshot) => referenceFor(snapshot) === reference) ?? null
@@ -469,7 +498,11 @@ export const syncDeepSeekSessions = async ({
   pubSub?: TaskRuntimePubSub
   force?: boolean
 } = {}) => {
-  if (process.env.NODE_ENV === 'test' && !process.env.DEEPSEEK_SESSION_ROOT)
+  if (
+    process.env.NODE_ENV === 'test' &&
+    !process.env.DEEPSEEK_SESSION_ROOT &&
+    !process.env.ANTIGRAVITY_BRAIN_ROOT
+  )
     return
   if (!force && pending) return pending
   if (!force && Date.now() - syncedAt < SYNC_INTERVAL_MS) return
@@ -478,6 +511,7 @@ export const syncDeepSeekSessions = async ({
     const snapshots = [
       ...(await loadDeepSeekSessions()),
       ...(await loadCodexSessions()),
+      ...(await loadAntigravitySessions()),
     ]
     for (const snapshot of snapshots) {
       await upsertDeepSeekSession(snapshot, pubSub)
@@ -490,6 +524,7 @@ export const syncDeepSeekSessions = async ({
           { externalReference: { startsWith: 'dsh-task:' } },
           { externalReference: { startsWith: 'codex-thread:' } },
           { externalReference: { startsWith: 'codex-task:' } },
+          { externalReference: { startsWith: 'agy-task:' } },
         ],
       },
       select: { id: true, externalReference: true },

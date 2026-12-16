@@ -95,4 +95,34 @@ describe('activity groups', () => {
       'older-start',
     ])
   })
+
+  it('groups duplicate titles from the same Antigravity session', () => {
+    const groups = groupTaskRuns([
+      {
+        ...task(
+          'agy-1',
+          '检查运行记录',
+          'COMPLETED',
+          '2026-12-04T01:00:00Z',
+          'agy-task:conv-1:1'
+        ),
+        platform: 'antigravity',
+        summary: 'Antigravity · ai-digital-team',
+      },
+      {
+        ...task(
+          'agy-2',
+          '检查运行记录！',
+          'COMPLETED',
+          '2026-12-04T02:00:00Z',
+          'agy-task:conv-1:2'
+        ),
+        platform: 'antigravity',
+        summary: 'Antigravity · ai-digital-team',
+      },
+    ])
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].items.map((item) => item.id)).toEqual(['agy-2', 'agy-1'])
+  })
 })

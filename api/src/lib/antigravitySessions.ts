@@ -1,0 +1,417 @@
+import { createReadStream, statSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+import {
+  digitalTeamAgents,
+  isDigitalTeamProject,
+  type DeepSeekSessionSnapshot,
+  type DigitalTeamAgent,
+} from './deepseekSessions'
+import {
+  extractRequestTitle,
+  taskTitleKey,
+  usableTaskTitle,
+} from './sessionTaskTitle'
+
+const ACTIVE_WINDOW_MS = 15 * 60 * 1000
+const MAX_SESSIONS = 80
+const SAFE_SESSION_ID = /^[a-zA-Z0-9._-]+$/
+
+const USER_REQUEST_PATTERN = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i
+const AGY_META_BLOCKS =
+  /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>/gi
+const TEAM_REF_PATTERN =
+  /personal-digital-team\/skills\/main-agent\/references\/([a-z0-9-]+-agent)\.md/i
+const TEAM_MAIN_SKILL_PATTERN =
+  /personal-digital-team\/skills\/main-agent\/SKILL\.md/i
+const TEAM_AGENT_DOC_PATTERN = /\/agents\/([a-z0-9-]+-agent)\/AGENTS\.md/i
+
+const tokenCount = (value: unknown): number | undefined => {
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+export const antigravityBrainRoot = (): string =>
+  process.env.ANTIGRAVITY_BRAIN_ROOT ||
+  join(homedir(), '.gemini', 'antigravity', 'brain')
+
+export const findAntigravityTranscriptFile = (
+  sessionId: string,
+  root = antigravityBrainRoot()
+): string | null => {
+  const id = sessionId.trim()
+  if (!id || id.includes('..') || !SAFE_SESSION_ID.test(id)) return null
+  const candidate = join(
+    root,
+    id,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl'
+  )
+  try {
+    return statSync(candidate).isFile() ? candidate : null
+  } catch {
+    return null
+  }
+}
+
+export const extractAntigravityUserText = (content: unknown): string => {
+  if (typeof content !== 'string') return ''
+  const match = content.match(USER_REQUEST_PATTERN)
+  if (match?.[1]) return match[1].trim()
+  return content.replace(AGY_META_BLOCKS, '').trim()
+}
+
+export const unquoteAntigravityArg = (value: unknown): string => {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (typeof parsed === 'string') return parsed
+    } catch {
+      return trimmed.slice(1, -1)
+    }
+  }
+  return trimmed
+}
+
+const normalizedAgentSlug = (
+  value: unknown,
+  teamAgents: DigitalTeamAgent[]
+): string | undefined => {
+  const text = typeof value === 'string' ? value : ''
+  if (!text || text.length > 2_000) return undefined
+  const normalized = text.toLocaleLowerCase()
+  for (const agent of teamAgents) {
+    const aliases = [agent.slug, agent.name, agent.en].filter(
+      (alias): alias is string => Boolean(alias)
+    )
+    if (
+      aliases.some((alias) => normalized.includes(alias.toLocaleLowerCase()))
+    ) {
+      return agent.slug
+    }
+  }
+  return undefined
+}
+
+const parseRouteHeader = (
+  value: unknown,
+  teamAgents: DigitalTeamAgent[]
+): { matched: boolean; agent?: string } => {
+  const text = typeof value === 'string' ? value : ''
+  const route = text.match(/本次使用：(.+?)(?:；|;|\n|$)/)?.[1]
+  if (!route) return { matched: false }
+  if (route.includes('未使用子 Agent')) {
+    return { matched: true, agent: undefined }
+  }
+  return { matched: true, agent: normalizedAgentSlug(route, teamAgents) }
+}
+
+const extractWorkspaceName = (rawPath: string): string | undefined => {
+  const normalized = rawPath.replace(/\\/g, '/').trim()
+  if (!normalized.startsWith('/')) return undefined
+  if (
+    normalized.includes('/.gemini/') ||
+    normalized.includes('/.codex/') ||
+    normalized.includes('/.dsh/') ||
+    normalized.startsWith('/tmp/')
+  ) {
+    return undefined
+  }
+  const userProject = normalized.match(/^\/(?:Users|home)\/[^/]+\/([^/]+)/)
+  if (userProject?.[1] && !userProject[1].startsWith('.')) {
+    return userProject[1]
+  }
+  return undefined
+}
+
+type AntigravityToolCall = {
+  name?: unknown
+  args?: Record<string, unknown>
+}
+
+type AntigravityRecord = {
+  type?: unknown
+  source?: unknown
+  status?: unknown
+  created_at?: unknown
+  content?: unknown
+  model?: unknown
+  input_tokens?: unknown
+  output_tokens?: unknown
+  cache_read_tokens?: unknown
+  tool_calls?: unknown
+}
+
+type AntigravityTurn = {
+  turn: number
+  title?: string
+  primaryAgent?: string
+  usedTeam: boolean
+  startedAt?: number
+  updatedAt?: number
+  finished?: boolean
+  modelId?: string
+  inputTokens?: number
+  outputTokens?: number
+  cachedTokens?: number
+}
+
+const inspectToolCalls = (
+  toolCalls: unknown,
+  teamAgents: DigitalTeamAgent[]
+): {
+  usedTeam: boolean
+  agent?: string
+  cwdName?: string
+  teamProject: boolean
+} => {
+  if (!Array.isArray(toolCalls)) {
+    return { usedTeam: false, teamProject: false }
+  }
+  let usedTeam = false
+  let agent: string | undefined
+  let cwdName: string | undefined
+  let teamProject = false
+
+  for (const rawCall of toolCalls) {
+    if (!rawCall || typeof rawCall !== 'object') continue
+    const call = rawCall as AntigravityToolCall
+    if (!call.args || typeof call.args !== 'object') continue
+
+    for (const rawValue of Object.values(call.args)) {
+      const value = unquoteAntigravityArg(rawValue)
+      if (!value) continue
+
+      const refMatch = value.match(TEAM_REF_PATTERN)
+      if (refMatch?.[1]) {
+        usedTeam = true
+        agent ??= normalizedAgentSlug(refMatch[1], teamAgents)
+      }
+      if (TEAM_MAIN_SKILL_PATTERN.test(value)) {
+        usedTeam = true
+      }
+      const agentDocMatch = value.match(TEAM_AGENT_DOC_PATTERN)
+      if (agentDocMatch?.[1]) {
+        usedTeam = true
+        agent ??= normalizedAgentSlug(agentDocMatch[1], teamAgents)
+      }
+
+      const workspace = extractWorkspaceName(value)
+      if (workspace) {
+        cwdName ??= workspace
+        if (isDigitalTeamProject(workspace)) teamProject = true
+      }
+    }
+  }
+
+  return { usedTeam, agent, cwdName, teamProject }
+}
+
+export const summarizeAntigravityLines = (
+  lines: Iterable<string>,
+  sessionId: string,
+  now = Date.now(),
+  teamAgents = digitalTeamAgents()
+): DeepSeekSessionSnapshot[] => {
+  let cwdName: string | undefined
+  let teamProject = false
+  let sessionUsedTeam = false
+  let current: AntigravityTurn | null = null
+  const turns: AntigravityTurn[] = []
+
+  for (const line of lines) {
+    if (!line.trim()) continue
+    let record: AntigravityRecord
+    try {
+      record = JSON.parse(line) as AntigravityRecord
+    } catch {
+      continue
+    }
+    if (!record || typeof record !== 'object') continue
+
+    const timestamp =
+      typeof record.created_at === 'string'
+        ? Date.parse(record.created_at)
+        : undefined
+    const validTimestamp =
+      timestamp !== undefined && Number.isFinite(timestamp)
+        ? timestamp
+        : undefined
+
+    if (record.type === 'USER_INPUT') {
+      if (current) current.finished = true
+      const userText = extractAntigravityUserText(record.content)
+      const title =
+        extractRequestTitle(userText) ||
+        usableTaskTitle(userText, { truncate: true })
+      current = {
+        turn: turns.length + 1,
+        title,
+        usedTeam: false,
+        startedAt: validTimestamp,
+        updatedAt: validTimestamp,
+      }
+      turns.push(current)
+      continue
+    }
+
+    if (!current) continue
+    if (validTimestamp !== undefined) {
+      current.startedAt ??= validTimestamp
+      current.updatedAt = validTimestamp
+    }
+
+    if (record.type !== 'PLANNER_RESPONSE') continue
+
+    const model =
+      typeof record.model === 'string' && record.model.trim()
+        ? record.model.trim()
+        : undefined
+    if (model) current.modelId = model
+
+    const eventInput = tokenCount(record.input_tokens)
+    const eventOutput = tokenCount(record.output_tokens)
+    const eventCached = tokenCount(record.cache_read_tokens)
+    if (eventInput !== undefined) {
+      current.inputTokens = (current.inputTokens ?? 0) + eventInput
+    }
+    if (eventOutput !== undefined) {
+      current.outputTokens = (current.outputTokens ?? 0) + eventOutput
+    }
+    if (eventCached !== undefined) {
+      current.cachedTokens = (current.cachedTokens ?? 0) + eventCached
+    }
+
+    const toolInfo = inspectToolCalls(record.tool_calls, teamAgents)
+    if (toolInfo.cwdName) cwdName ??= toolInfo.cwdName
+    if (toolInfo.teamProject) teamProject = true
+    if (toolInfo.usedTeam) {
+      current.usedTeam = true
+      sessionUsedTeam = true
+    }
+    if (toolInfo.agent) current.primaryAgent ??= toolInfo.agent
+
+    const hasToolCalls =
+      Array.isArray(record.tool_calls) && record.tool_calls.length > 0
+    const contentText =
+      typeof record.content === 'string' ? record.content.trim() : ''
+    if (contentText) {
+      const route = parseRouteHeader(contentText, teamAgents)
+      if (route.matched) {
+        current.usedTeam = true
+        sessionUsedTeam = true
+        if (route.agent) current.primaryAgent = route.agent
+      }
+    }
+
+    if (hasToolCalls) {
+      current.finished = false
+    } else if (record.status === 'DONE' && contentText) {
+      current.finished = true
+    }
+  }
+
+  const seenTitles = new Set<string>()
+  const snapshots: DeepSeekSessionSnapshot[] = []
+
+  for (const turn of turns) {
+    if (!turn.title) continue
+    if (!teamProject && !sessionUsedTeam && !turn.usedTeam) continue
+    const titleKey = taskTitleKey(turn.title)
+    if (!titleKey || seenTitles.has(titleKey)) continue
+    seenTitles.add(titleKey)
+
+    const started = new Date(turn.startedAt ?? now)
+    const updated = new Date(turn.updatedAt ?? turn.startedAt ?? now)
+    const running = !turn.finished && now - updated.getTime() < ACTIVE_WINDOW_MS
+
+    snapshots.push({
+      sessionId: `${sessionId}:${turn.turn}`,
+      platform: 'antigravity',
+      title: turn.title,
+      cwdName,
+      primaryAgent: turn.primaryAgent || 'main-agent',
+      startedAt: started,
+      updatedAt: updated,
+      status: running ? 'RUNNING' : 'COMPLETED',
+      stage: running ? 'EXECUTION' : 'DELIVERY',
+      modelId: turn.modelId,
+      inputTokens: turn.inputTokens,
+      outputTokens: turn.outputTokens,
+      cachedTokens: turn.cachedTokens,
+    })
+  }
+
+  return snapshots
+}
+
+const findRecentTranscripts = async (root: string) => {
+  let entries
+  try {
+    entries = await readdir(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const found: Array<{ sessionId: string; path: string; modifiedAt: number }> =
+    []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    if (!SAFE_SESSION_ID.test(entry.name)) continue
+    const transcriptPath = join(
+      root,
+      entry.name,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    )
+    try {
+      const fileStat = await stat(transcriptPath)
+      if (fileStat.isFile()) {
+        found.push({
+          sessionId: basename(entry.name),
+          path: transcriptPath,
+          modifiedAt: fileStat.mtimeMs,
+        })
+      }
+    } catch {
+      continue
+    }
+  }
+
+  return found
+    .sort((left, right) => right.modifiedAt - left.modifiedAt)
+    .slice(0, MAX_SESSIONS)
+}
+
+export const loadAntigravitySessions = async (
+  root = antigravityBrainRoot(),
+  now = Date.now()
+): Promise<DeepSeekSessionSnapshot[]> => {
+  if (process.env.NODE_ENV === 'test' && !process.env.ANTIGRAVITY_BRAIN_ROOT) {
+    return []
+  }
+  const teamAgents = digitalTeamAgents()
+  const snapshots: DeepSeekSessionSnapshot[] = []
+  for (const entry of await findRecentTranscripts(root)) {
+    const lines: string[] = []
+    try {
+      const stream = createInterface({
+        input: createReadStream(entry.path, 'utf8'),
+      })
+      for await (const line of stream) lines.push(line)
+    } catch {
+      continue
+    }
+    snapshots.push(
+      ...summarizeAntigravityLines(lines, entry.sessionId, now, teamAgents)
+    )
+  }
+  return snapshots
+}
