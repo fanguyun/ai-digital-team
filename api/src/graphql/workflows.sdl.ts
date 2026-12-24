@@ -4,12 +4,37 @@ export const schema = gql`
     name: String!
     kind: String!
     agentSlug: String!
+    prompt: String
+    inputFrom: [String!]
   }
   type WorkflowTemplate {
     key: String!
     version: Int!
     name: String!
+    description: String
+    alias: String
+    defaultTool: String
+    readOnly: Boolean
+    enabled: Boolean
+    builtin: Boolean
     steps: [WorkflowTemplateStep!]!
+  }
+  input WorkflowTemplateStepInput {
+    key: String!
+    name: String!
+    kind: String!
+    agentSlug: String!
+    prompt: String
+    inputFrom: [String!]
+  }
+  input SaveWorkflowTemplateInput {
+    key: String!
+    name: String!
+    description: String
+    alias: String
+    defaultTool: String
+    enabled: Boolean
+    steps: [WorkflowTemplateStepInput!]!
   }
   type WorkflowAttempt {
     id: ID!
@@ -44,6 +69,7 @@ export const schema = gql`
     runId: ID
     templateKey: String!
     templateVersion: Int!
+    definition: JSON
     status: String!
     currentStep: Int!
     version: Int!
@@ -60,9 +86,11 @@ export const schema = gql`
     scope: String!
     audience: String
     materials: String
+    projectId: ID
   }
   type Query {
     workflowTemplates: [WorkflowTemplate!]! @requireAuth
+    allWorkflowTemplates: [WorkflowTemplate!]! @requireAuth
   }
   type Mutation {
     createWorkflowTask(input: CreateWorkflowTaskInput!): Task! @requireAuth
@@ -74,5 +102,13 @@ export const schema = gql`
       sourceMode: String
       target: String
     ): Task! @requireAuth
+    completeWorkflow(taskId: ID!, version: Int!, note: String): Task!
+      @requireAuth
+    advanceHumanStep(taskId: ID!, version: Int!, note: String): Task!
+      @requireAuth
+    saveWorkflowTemplate(input: SaveWorkflowTemplateInput!): WorkflowTemplate!
+      @requireAuth
+    deleteWorkflowTemplate(key: String!): Boolean! @requireAuth
+    draftWorkflowTemplate(prompt: String!): WorkflowTemplate! @requireAuth
   }
 `

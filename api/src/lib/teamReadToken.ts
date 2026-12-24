@@ -27,6 +27,7 @@ const parseEnv = (text: string) => {
  */
 export const readTeamReadToken = () => {
   const fromEnvironment = process.env.TEAM_READ_TOKEN?.trim()
+  if (process.env.PDT_DESKTOP_MODE === '1') return fromEnvironment || ''
   if (fromEnvironment) return fromEnvironment
 
   const candidates = [

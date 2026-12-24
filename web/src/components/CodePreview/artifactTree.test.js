@@ -1,6 +1,10 @@
 import {
   buildArtifactTree,
+  compactArtifactTree,
+  displayArtifactPath,
+  filterArtifacts,
   isMarkdownPath,
+  isVaultArtifactPath,
   languageForPath,
   tokenizeLine,
 } from './artifactTree'
@@ -98,5 +102,79 @@ describe('tokenizeLine', () => {
 
   it('returns a single plain token for empty input', () => {
     expect(tokenizeLine('', 'ts')).toEqual([])
+  })
+})
+
+describe('compactArtifactTree and filterArtifacts', () => {
+  const artifact = (path, extra = {}) => ({
+    id: path,
+    path,
+    label: path.split('/').pop(),
+    kind: 'file',
+    source: 'git',
+    ...extra,
+  })
+
+  it('merges single-child directory chains and preserves branches', () => {
+    const compacted = compactArtifactTree(
+      buildArtifactTree([
+        artifact('api/src/lib/a.ts'),
+        artifact('api/src/lib/b.ts'),
+        artifact('web/src/components/Alpha/Alpha.jsx'),
+        artifact('web/src/components/Beta/Beta.jsx'),
+      ])
+    )
+
+    expect(compacted).toHaveLength(2)
+    expect(compacted[0].title).toBe('api/src/lib')
+    expect(compacted[0].segments).toEqual(['api', 'src', 'lib'])
+    expect(compacted[0].children.map((child) => child.title)).toEqual([
+      'a.ts',
+      'b.ts',
+    ])
+
+    expect(compacted[1].title).toBe('web/src/components')
+    expect(compacted[1].segments).toEqual(['web', 'src', 'components'])
+    expect(compacted[1].children.map((child) => child.title)).toEqual([
+      'Alpha',
+      'Beta',
+    ])
+  })
+
+  it('filters artifacts case-insensitively by path, label, project, or source', () => {
+    const items = [
+      artifact('api/src/lib/workflow.ts', {
+        projectName: 'Flock',
+        source: 'git',
+      }),
+      artifact('docs/guide.md', {
+        label: '使用说明',
+        projectName: 'Docs',
+        source: 'manual',
+      }),
+    ]
+
+    expect(filterArtifacts(items, '')).toBe(items)
+    expect(filterArtifacts(items, 'WORKFLOW')).toHaveLength(1)
+    expect(filterArtifacts(items, '说明')).toHaveLength(1)
+    expect(filterArtifacts(items, 'flock')).toHaveLength(1)
+    expect(filterArtifacts(items, 'manual')).toHaveLength(1)
+    expect(filterArtifacts(items, 'not-exist')).toHaveLength(0)
+  })
+
+  it('strips vault:// prefix when building tree and detecting markdown/language', () => {
+    expect(isVaultArtifactPath('vault://reports/proj/t1/run.md')).toBe(true)
+    expect(displayArtifactPath('vault://reports/proj/t1/run.md')).toBe(
+      'reports/proj/t1/run.md'
+    )
+    expect(isMarkdownPath('vault://reports/proj/t1/run.md')).toBe(true)
+
+    const tree = buildArtifactTree([
+      artifact('vault://plans/t1/r1.md', { storageScope: 'vault' }),
+    ])
+    expect(tree[0].title).toBe('plans')
+    expect(tree[0].children[0].children[0].artifact.path).toBe(
+      'vault://plans/t1/r1.md'
+    )
   })
 })

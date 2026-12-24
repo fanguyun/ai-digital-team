@@ -8,8 +8,12 @@ const run = promisify(execFile)
 
 /** 这些目录是系统自己写的（日志、上传图），不算任务产物 */
 const IGNORED_PREFIXES = [
+  'data/artifacts/',
+  'docs/plans/',
   'docs/tasks/logs/',
   'docs/tasks/uploads/',
+  'docs/tasks/workflows/',
+  'docs/role-evaluations/',
   'docs/role-evaluations/logs/',
   '.dsh/',
   'node_modules/',

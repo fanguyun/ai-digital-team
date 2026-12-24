@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import {
   Alert,
@@ -7,6 +7,7 @@ import {
   Flex,
   Modal,
   Segmented,
+  Tabs,
   Tag,
   Typography,
 } from 'antd'
@@ -24,8 +25,25 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import ActionRegistrySettings from 'src/components/ActionRegistrySettings/ActionRegistrySettings'
+import AppearanceSettings from 'src/components/AppearanceSettings/AppearanceSettings'
 import KnowledgeSettings from 'src/components/KnowledgeSettings/KnowledgeSettings'
+import OpsPresetsSettings from 'src/components/OpsPresetsSettings/OpsPresetsSettings'
+import WorkflowTemplateEditor from 'src/components/WorkflowTemplateEditor/WorkflowTemplateEditor'
 import WorkspaceProjects from 'src/components/WorkspaceProjects/WorkspaceProjects'
+
+const SETTINGS_TAB_KEYS = new Set([
+  'health',
+  'appearance',
+  'actions',
+  'workflows',
+  'ops-presets',
+  'projects',
+  'knowledge',
+])
+
+const normalizeSettingsTab = (tab) =>
+  SETTINGS_TAB_KEYS.has(tab) ? tab : 'health'
 
 const CAPABILITY_FIX_PLAN = gql`
   mutation CapabilityFixPlan($agentSlug: String!) {
@@ -143,7 +161,25 @@ const SystemCheck = ({ icon: Icon, name, status, message, detail }) => (
   </Card>
 )
 
-const CapabilityHealthCenter = ({ onOpenSidebar }) => {
+const CapabilityHealthCenter = ({
+  onOpenSidebar,
+  initialTab = 'health',
+  onTabChange,
+}) => {
+  const [activeTab, setActiveTab] = useState(() =>
+    normalizeSettingsTab(initialTab)
+  )
+
+  useEffect(() => {
+    setActiveTab(normalizeSettingsTab(initialTab))
+  }, [initialTab])
+
+  const handleTabChange = (nextTab) => {
+    const normalized = normalizeSettingsTab(nextTab)
+    setActiveTab(normalized)
+    onTabChange?.(normalized)
+  }
+
   const { data, loading, error, refetch } = useQuery(CAPABILITY_HEALTH_QUERY, {
     fetchPolicy: 'cache-and-network',
   })
@@ -222,31 +258,8 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
   const databaseStatus = runtime?.database.status || 'DOWN'
   const realtimeStatus = runtime?.realtime.status || 'DOWN'
 
-  return (
-    <section className="workspace-view capability-health">
-      <div className="page-intro">
-        <button
-          type="button"
-          className="mobile-menu"
-          onClick={onOpenSidebar}
-          aria-label="打开导航"
-        >
-          <Menu size={20} />
-        </button>
-        <div>
-          <div className="section-kicker">系统巡检</div>
-          <h1>能力健康中心</h1>
-          <p>集中检查岗位 Skill、软链接、CLI、运行时连接与插件更新。</p>
-        </div>
-        <Button
-          icon={<RefreshCw size={15} />}
-          loading={loading}
-          onClick={() => refetch()}
-        >
-          重新检查
-        </Button>
-      </div>
-
+  const healthContent = (
+    <>
       {error && (
         <Alert
           type="error"
@@ -305,10 +318,6 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
           detail={updateCount > 0 ? '可前往插件市场逐项确认更新' : ''}
         />
       </div>
-
-      <WorkspaceProjects />
-
-      <KnowledgeSettings />
 
       <div className="capability-toolbar">
         <Segmented
@@ -425,6 +434,82 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
         })}
       </div>
 
+      {!loading && report && agents.length === 0 && (
+        <div className="capability-empty">
+          <CheckCircle2 size={24} />
+          <strong>当前没有必须处理的岗位能力问题</strong>
+          <span>可切换“查看全部岗位”查看完整状态。</span>
+        </div>
+      )}
+    </>
+  )
+
+  return (
+    <section className="workspace-view capability-health">
+      <div className="page-intro">
+        <button
+          type="button"
+          className="mobile-menu"
+          onClick={onOpenSidebar}
+          aria-label="打开导航"
+        >
+          <Menu size={20} />
+        </button>
+        <div>
+          <div className="section-kicker">团队设置与巡检</div>
+          <h1>设置与健康</h1>
+          <p>管理外观主题、工作区项目、知识库检索与岗位能力健康巡检。</p>
+        </div>
+        {activeTab === 'health' && (
+          <Button
+            icon={<RefreshCw size={15} />}
+            loading={loading}
+            onClick={() => refetch()}
+          >
+            重新检查
+          </Button>
+        )}
+      </div>
+
+      <Tabs
+        className="settings-tabs"
+        activeKey={activeTab}
+        onChange={handleTabChange}
+        items={[
+          { key: 'health', label: '能力健康', children: healthContent },
+          {
+            key: 'appearance',
+            label: '外观与主题',
+            children: <AppearanceSettings />,
+          },
+          {
+            key: 'actions',
+            label: '快捷动作',
+            children: <ActionRegistrySettings />,
+          },
+          {
+            key: 'workflows',
+            label: '工作流模板',
+            children: <WorkflowTemplateEditor />,
+          },
+          {
+            key: 'ops-presets',
+            label: '运维预设',
+            children: <OpsPresetsSettings />,
+          },
+          {
+            key: 'projects',
+            label: '工作区项目',
+            children: <WorkspaceProjects />,
+          },
+          {
+            key: 'knowledge',
+            label: '知识库检索',
+            children: <KnowledgeSettings />,
+          },
+        ]}
+      />
+
       <Modal
         open={fixState.open}
         title={`修复方案 · ${fixState.agentName}`}
@@ -495,14 +580,6 @@ const CapabilityHealthCenter = ({ onOpenSidebar }) => {
           <Alert type="error" showIcon message={fixState.error} />
         )}
       </Modal>
-
-      {!loading && report && agents.length === 0 && (
-        <div className="capability-empty">
-          <CheckCircle2 size={24} />
-          <strong>当前没有必须处理的岗位能力问题</strong>
-          <span>可切换“查看全部岗位”查看完整状态。</span>
-        </div>
-      )}
     </section>
   )
 }

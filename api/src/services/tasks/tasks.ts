@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { Prisma } from 'api/db/generated/prisma/client.mts'
@@ -13,7 +13,15 @@ import {
   type TaskMode,
   type TaskPromptInput,
 } from 'src/lib/agentDispatch'
-import { db } from 'src/lib/db'
+import {
+  isVaultPath,
+  readVaultOrRepoText,
+  resolveArtifactsRoot,
+  resolveVaultFile,
+  toVaultPath,
+  writeVaultFile,
+} from 'src/lib/artifactVault'
+import { acquireMutationLock, db, lockTaskRun } from 'src/lib/db'
 import { findSessionSnapshot } from 'src/lib/deepseekSessionSync'
 import {
   buildTaskBranchName,
@@ -112,7 +120,6 @@ const DISPATCHABLE = new Set([
   STATUS.ENVIRONMENT_BLOCKED,
 ])
 const ARTIFACT_KINDS = new Set(['file', 'dir', 'url', 'report'])
-const CONTENT_MAX_BYTES = 200_000
 const DENY_SEGMENTS = [
   '.git',
   'node_modules',
@@ -120,6 +127,11 @@ const DENY_SEGMENTS = [
   '.ssh',
   'api/db/generated',
 ]
+
+const resolveTaskLogAbsolute = (logPath: string, repoRoot: string) =>
+  isVaultPath(logPath)
+    ? resolveVaultFile(logPath, { repoRoot, allowMissing: true })
+    : path.join(repoRoot, logPath)
 
 const alive = (pid: number | null | undefined) => {
   if (!pid) return false
@@ -205,8 +217,8 @@ const reconcileTask = async (
           ? task.project.repoPath
           : null) || repoRoot
   const logAbsolute = run.logPath
-    ? path.join(repoRoot, run.logPath)
-    : path.join(repoRoot, 'docs/tasks/logs')
+    ? resolveTaskLogAbsolute(run.logPath, repoRoot)
+    : path.join(resolveArtifactsRoot({ repoRoot }), 'logs', 'tasks')
   const output: TaskRunOutput = run.logPath
     ? parseTaskRunOutput({
         logPath: logAbsolute,
@@ -310,6 +322,34 @@ const reconcileTask = async (
         : waiting
           ? 'WAITING_CONFIRMATION'
           : 'COMPLETED'
+  if (
+    !isPlanRun &&
+    task.readOnly &&
+    nextStatus === STATUS.AWAITING_REVIEW &&
+    output.artifacts.length === 0 &&
+    output.summary?.trim()
+  ) {
+    try {
+      const reportPath = toVaultPath(
+        'reports',
+        run.projectKey || task.project?.key || 'default',
+        task.id,
+        `${run.id}.md`
+      )
+      writeVaultFile(reportPath, output.summary.trim(), { repoRoot })
+      output.artifacts.push({
+        kind: 'report',
+        source: 'vault',
+        path: reportPath,
+        label: `${String(task.title || '任务').slice(0, 48)} · 分析报告`,
+      })
+    } catch (error) {
+      logger.warn(
+        { error, taskId: task.id, runId: run.id },
+        'failed to save readonly task report to artifact vault'
+      )
+    }
+  }
   const changed = await db.$transaction(async (transaction) => {
     const claimed = await transaction.task.updateMany({
       where: { id: task.id, status: task.status, updatedAt: task.updatedAt },
@@ -350,7 +390,7 @@ const reconcileTask = async (
     })
     if (!claimed.count) return false
 
-    await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${run.id}::uuid FOR UPDATE`
+    await lockTaskRun(transaction, run.id)
     await transaction.taskRun.update({
       where: { id: run.id },
       data: {
@@ -362,7 +402,7 @@ const reconcileTask = async (
         cachedTokens: output.usage?.cachedTokens ?? null,
       },
     })
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`task-artifact:${task.id}`}))::text`
+    await acquireMutationLock(transaction, 'task-artifact:' + task.id)
     const existing = await transaction.taskArtifact.findMany({
       where: { taskId: task.id },
       select: { path: true },
@@ -467,12 +507,14 @@ export const tasks = async ({
   status,
   statuses,
   agentSlug,
+  projectId,
   from,
   to,
 }: {
   status?: string | null
   statuses?: string[] | null
   agentSlug?: string | null
+  projectId?: string | null
   from?: Date | string | null
   to?: Date | string | null
 } = {}) => {
@@ -485,10 +527,23 @@ export const tasks = async ({
   }
   await syncEvaluationTasksForRead()
 
+  const normalizedProjectId = projectId?.trim() || undefined
+  let projectWhere: Record<string, unknown> = {}
+  if (normalizedProjectId) {
+    const selectedProject = await db.workspaceProject?.findUnique?.({
+      where: { id: normalizedProjectId },
+      select: { id: true, isBuiltin: true },
+    })
+    projectWhere = selectedProject?.isBuiltin
+      ? { OR: [{ projectId: selectedProject.id }, { projectId: null }] }
+      : { projectId: normalizedProjectId }
+  }
+
   const where = {
     ...(status ? { status } : {}),
     ...(statuses ? { status: { in: statuses } } : {}),
     ...(agentSlug ? { agentSlug } : {}),
+    ...projectWhere,
     ...(from || to
       ? {
           createdAt: {
@@ -1025,7 +1080,7 @@ export const dispatchTask = async ({
   const requestJson = JSON.parse(JSON.stringify(request))
   const startedAt = new Date()
   const logRelative = taskLogPath(row.id, startedAt)
-  const logAbsolute = path.join(repoRoot, logRelative)
+  const logAbsolute = resolveTaskLogAbsolute(logRelative, repoRoot)
   let promptInput: TaskPromptInput = {
     title: row.title,
     brief: row.brief,
@@ -1075,10 +1130,10 @@ export const dispatchTask = async ({
     const lockKey = usesWorktree
       ? 'task-worktree-dispatch'
       : `task-agent:${row.agentSlug}`
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))::text`
+    await acquireMutationLock(transaction, lockKey)
     const recordConfirmation = async () => {
       if (!confirmationRunId || saved) return
-      await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${confirmationRunId}::uuid FOR UPDATE`
+      await lockTaskRun(transaction, confirmationRunId)
       const currentRun = await transaction.taskRun.findUnique({
         where: { id: confirmationRunId },
       })
@@ -1119,7 +1174,7 @@ export const dispatchTask = async ({
       const previous = row.runs[0]
       if (!retryEnvironment || previous?.status !== 'WAITING_CONFIRMATION')
         return
-      await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${previous.id}::uuid FOR UPDATE`
+      await lockTaskRun(transaction, previous.id)
       const closed = await transaction.taskRun.updateMany({
         where: {
           id: previous.id,
@@ -2093,7 +2148,7 @@ export const addTaskArtifact = async ({
   const label = text(input?.label, 200, '名称') || path.basename(artifactPath)
 
   await db.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`task-artifact:${taskId}`}))::text`
+    await acquireMutationLock(transaction, 'task-artifact:' + taskId)
     const existing = await transaction.taskArtifact.findMany({
       where: { taskId },
     })
@@ -2146,11 +2201,29 @@ export const taskRunLog = async ({ runId }: { runId: string }) => {
   if (!run.logPath) throw new UserInputError('这次执行没有日志文件')
 
   const repoRoot = resolveRepoRoot()
-  const absolute = path.resolve(repoRoot, run.logPath)
-  const relative = path.relative(repoRoot, absolute)
-
-  if (relative.startsWith('..') || !relative.startsWith('docs/tasks/logs/')) {
-    throw new UserInputError('日志路径不在允许的目录内')
+  let absolute: string
+  if (isVaultPath(run.logPath)) {
+    try {
+      absolute = resolveVaultFile(run.logPath, { repoRoot, allowMissing: true })
+    } catch {
+      throw new UserInputError('日志路径不在允许的目录内')
+    }
+    const vaultRelative = path.relative(
+      resolveArtifactsRoot({ repoRoot }),
+      absolute
+    )
+    if (
+      vaultRelative.startsWith('..') ||
+      !vaultRelative.split(path.sep).join('/').startsWith('logs/')
+    ) {
+      throw new UserInputError('日志路径不在允许的目录内')
+    }
+  } else {
+    absolute = path.resolve(repoRoot, run.logPath)
+    const relative = path.relative(repoRoot, absolute)
+    if (relative.startsWith('..') || !relative.startsWith('docs/tasks/logs/')) {
+      throw new UserInputError('日志路径不在允许的目录内')
+    }
   }
   if (!existsSync(absolute)) throw new UserInputError('日志文件已不存在')
 
@@ -2186,7 +2259,11 @@ export const workspaceStatus = async () => {
   const repoRoot = resolveRepoRoot()
   const snapshot = await snapshotWorkspace(repoRoot)
   const changedCount = Object.keys(snapshot).length
-  return { dirty: changedCount > 0, changedCount }
+  return {
+    dirty: changedCount > 0,
+    changedCount,
+    artifactsRoot: resolveArtifactsRoot({ repoRoot }),
+  }
 }
 
 /** 删除一条产物（手动清理噪音） */
@@ -2203,48 +2280,31 @@ export const removeTaskArtifact = async ({ id }: { id: string }) => {
   })
 }
 
-const isDenied = (relative: string) =>
-  DENY_SEGMENTS.some(
-    (segment) => relative === segment || relative.startsWith(`${segment}/`)
-  )
-
-/** 只读读取仓库内文本文件：仓库内、非敏感目录、单文件 ≤200KB */
-const readRepoText = (relativePath: string) => {
-  const repoRoot = resolveRepoRoot()
-  const absolute = path.resolve(repoRoot, relativePath)
-  const relative = path.relative(repoRoot, absolute)
-
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new UserInputError('路径不在仓库内')
+/** 只读读取本地产物空间或仓库内文本文件：边界内、非敏感目录、单文件 ≤200KB */
+const readRepoText = (relativePath: string, projectRoot?: string | null) => {
+  try {
+    return readVaultOrRepoText(relativePath, {
+      projectRoot,
+      repoRoot: resolveRepoRoot(),
+      denySegments: DENY_SEGMENTS,
+    })
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '读取文件失败'
+    )
   }
-  if (isDenied(relative)) throw new UserInputError('该路径不允许读取')
-  if (!existsSync(absolute)) throw new UserInputError('文件不存在')
-  const canonical = path.relative(
-    realpathSync(repoRoot),
-    realpathSync(absolute)
-  )
-  if (
-    canonical.startsWith('..') ||
-    path.isAbsolute(canonical) ||
-    isDenied(canonical.split(path.sep).join('/'))
-  ) {
-    throw new UserInputError('该路径不允许读取')
-  }
-  if (!statSync(absolute).isFile()) throw new UserInputError('路径不是文件')
-  if (statSync(absolute).size > CONTENT_MAX_BYTES) {
-    throw new UserInputError('文件超过 200KB，请在本地打开')
-  }
-
-  return readFileSync(absolute, 'utf8')
 }
 
 /** 只读读取产物内容 */
 export const taskArtifactContent = async ({ id }: { id: string }) => {
-  const artifact = await db.taskArtifact.findUnique({ where: { id } })
+  const artifact = await db.taskArtifact.findUnique({
+    where: { id },
+    include: { task: { include: { project: true } } },
+  })
   if (!artifact) throw new UserInputError('产物不存在')
   if (artifact.kind === 'url') throw new UserInputError('链接类产物不能读内容')
 
-  return readRepoText(artifact.path)
+  return readRepoText(artifact.path, artifact.task?.project?.repoPath)
 }
 
 /**
@@ -2451,6 +2511,8 @@ export const Task = {
 }
 
 export const TaskArtifact = {
+  storageScope: (_args, { root }) =>
+    isVaultPath(root.path) ? 'vault' : 'repo',
   projectName: async (_args, { root }) =>
     root.lastRun?.projectName ||
     (root.lastRunId
@@ -2461,6 +2523,17 @@ export const TaskArtifact = {
           })
         )?.projectName
       : null),
-  availability: (_args, { root }) =>
-    artifactAvailability(root.path, resolveRepoRoot()),
+  availability: async (_args, { root }) => {
+    const projectRoot =
+      root.task?.project?.repoPath ||
+      (isVaultPath(root.path) || !root.taskId
+        ? null
+        : (
+            await db.task.findUnique({
+              where: { id: root.taskId },
+              select: { project: { select: { repoPath: true } } },
+            })
+          )?.project?.repoPath)
+    return artifactAvailability(root.path, resolveRepoRoot(), projectRoot)
+  },
 }

@@ -3,8 +3,10 @@ import {
   Inbox,
   Menu,
   Moon,
+  RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Sun,
 } from 'lucide-react'
 
@@ -13,9 +15,17 @@ export const WORKSPACE_VIEW_META = {
     label: '团队总览',
     description: '查看数字办公室、员工实时状态与效率指标',
   },
+  'agent-office': {
+    label: 'Agent Office',
+    description: '进入 3D 办公室，查看岗位和当前任务',
+  },
   tasks: {
     label: '任务',
     description: '创建、派发与验收本地 Agent 任务',
+  },
+  runbooks: {
+    label: '场景快启',
+    description: '按预设集群执行镜像部署校验、只读日志分析与健康简报',
   },
   runs: {
     label: '运行记录',
@@ -38,8 +48,8 @@ export const WORKSPACE_VIEW_META = {
     description: '管理与快速打开异地组网服务入口',
   },
   health: {
-    label: '能力健康',
-    description: '检查岗位 Skill、软链接、CLI 与运行时连接',
+    label: '设置与健康',
+    description: '配置外观主题、工作区项目、知识库与能力健康巡检',
   },
 }
 
@@ -51,7 +61,11 @@ const WorkspaceTopbar = ({
   onToggleTheme,
   onOpenSidebar,
   onOpenCommandPalette,
+  onOpenQuickLauncher,
   onNavigate,
+  onRefresh,
+  refreshing = false,
+  onOpenSettings,
 }) => {
   const currentMeta =
     WORKSPACE_VIEW_META[workspaceView] || WORKSPACE_VIEW_META.overview
@@ -74,7 +88,7 @@ const WorkspaceTopbar = ({
             className="breadcrumb-root"
             onClick={() => onNavigate('overview')}
           >
-            个人数字团队
+            Flock
           </button>
           <span aria-hidden="true">/</span>
           <span className="breadcrumb-current" aria-current="page">
@@ -84,6 +98,19 @@ const WorkspaceTopbar = ({
       </div>
 
       <div className="top-actions">
+        {onOpenQuickLauncher && (
+          <button
+            type="button"
+            className="command-trigger topbar-quick-trigger"
+            onClick={onOpenQuickLauncher}
+            aria-label="打开快速指令（快捷键 ⌘J）"
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            <span>快速指令</span>
+            <kbd aria-hidden="true">⌘J</kbd>
+          </button>
+        )}
+
         <button
           type="button"
           className="command-trigger"
@@ -118,6 +145,20 @@ const WorkspaceTopbar = ({
 
         <button
           type="button"
+          className={`round-action ${refreshing ? 'is-spinning' : ''}`}
+          aria-label="刷新数据"
+          aria-busy={refreshing}
+          title="刷新当前视图数据"
+          onClick={() => {
+            if (onRefresh) onRefresh()
+            else window.location.reload()
+          }}
+        >
+          <RefreshCw size={16} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
           className="round-action"
           aria-label={theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
           aria-pressed={theme === 'dark'}
@@ -134,9 +175,12 @@ const WorkspaceTopbar = ({
         <button
           type="button"
           className={`round-action ${workspaceView === 'health' ? 'is-active' : ''}`}
-          aria-label="打开能力健康与团队设置"
-          title="能力健康与团队设置"
-          onClick={() => onNavigate('health')}
+          aria-label="打开外观与团队设置"
+          title="外观与团队设置"
+          onClick={() => {
+            if (onOpenSettings) onOpenSettings()
+            else onNavigate('health')
+          }}
         >
           <Settings size={16} aria-hidden="true" />
         </button>

@@ -37,9 +37,9 @@ describe('roleEvaluationDispatch', () => {
       'docs/role-evaluations/main-agent-20261106-1432.md'
     )
     expect(logPathsFor('main-agent', at)).toEqual({
-      log: 'docs/role-evaluations/logs/main-agent-20261106-1432.log',
-      result: 'docs/role-evaluations/logs/main-agent-20261106-1432.result.txt',
-      sidecar: 'docs/role-evaluations/logs/main-agent-20261106-1432.json',
+      log: 'vault://logs/evaluations/main-agent-20261106-1432.log',
+      result: 'vault://logs/evaluations/main-agent-20261106-1432.result.txt',
+      sidecar: 'vault://logs/evaluations/main-agent-20261106-1432.json',
     })
     expect(dispatchIdFor('main-agent', at)).toBe('main-agent-20261106-1432')
   })

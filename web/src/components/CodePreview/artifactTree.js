@@ -29,8 +29,22 @@ const LANGUAGE_BY_EXTENSION = {
   env: 'ini',
 }
 
+export const VAULT_PREFIX = 'vault://'
+
+export const isVaultArtifactPath = (filePath = '') =>
+  String(filePath || '')
+    .trim()
+    .startsWith(VAULT_PREFIX)
+
+export const displayArtifactPath = (filePath = '') => {
+  const trimmed = String(filePath || '').trim()
+  return isVaultArtifactPath(trimmed)
+    ? trimmed.slice(VAULT_PREFIX.length)
+    : trimmed
+}
+
 const extensionOf = (filePath = '') => {
-  const name = filePath.split('/').pop() || ''
+  const name = displayArtifactPath(filePath).split('/').pop() || ''
   if (!name.includes('.')) return ''
   return name.split('.').pop()?.toLowerCase() || ''
 }
@@ -56,7 +70,8 @@ const KEYWORDS = {
   html: 'html head body div span script style link meta title',
   sh: 'if then else fi for in do done while case esac function return export local echo cd npm npx pnpm yarn git docker sudo',
   yaml: 'true false null yes no',
-  python: 'def class return if elif else for while import from as try except finally with lambda yield async await True False None self',
+  python:
+    'def class return if elif else for while import from as try except finally with lambda yield async await True False None self',
   go: 'func package import return if else for range switch case break continue type struct interface var const go defer map chan nil true false',
   rust: 'fn let mut pub use mod struct enum impl trait match if else for while loop return self Self Some None Ok Err async await move ref dyn',
   sql: 'select from where join left right inner outer on group by order having limit offset insert into values update set delete create table alter drop index as distinct union all case when then end null not and or',
@@ -86,8 +101,16 @@ export const tokenizeLine = (line, language) => {
     if (match.index > lastIndex) {
       tokens.push({ text: line.slice(lastIndex, match.index), type: 'plain' })
     }
-    const [text, lineComment, blockComment, string, number, word, punct, space] =
-      match
+    const [
+      text,
+      lineComment,
+      blockComment,
+      string,
+      number,
+      word,
+      punct,
+      space,
+    ] = match
     if (lineComment || blockComment) tokens.push({ text, type: 'comment' })
     else if (string) tokens.push({ text, type: 'string' })
     else if (number) tokens.push({ text, type: 'number' })
@@ -112,7 +135,7 @@ export const buildArtifactTree = (artifacts = []) => {
   const root = { directories: new Map(), files: [] }
 
   for (const artifact of artifacts) {
-    const segments = String(artifact.path || '')
+    const segments = displayArtifactPath(artifact.path)
       .split('/')
       .filter(Boolean)
     if (!segments.length) continue
@@ -153,4 +176,55 @@ export const buildArtifactTree = (artifacts = []) => {
   }
 
   return buildNodes(root, '')
+}
+
+/** 折叠连续的单子目录（如 api → src → lib 合并为 api/src/lib），保留分段供面包屑渲染 */
+export const compactArtifactTree = (nodes = []) =>
+  nodes.map((node) => {
+    if (node.isLeaf) return node
+
+    let segments = Array.isArray(node.segments) ? node.segments : [node.title]
+    let key = node.key
+    let children = compactArtifactTree(node.children || [])
+
+    while (children.length === 1 && !children[0].isLeaf) {
+      const only = children[0]
+      const childSegments = Array.isArray(only.segments)
+        ? only.segments
+        : [only.title]
+      segments = [...segments, ...childSegments]
+      key = only.key
+      children = only.children || []
+    }
+
+    return {
+      ...node,
+      key,
+      segments,
+      title: segments.join('/'),
+      children,
+    }
+  })
+
+/** 按路径、名称、项目或来源大小写不敏感筛选产物 */
+export const filterArtifacts = (artifacts = [], keyword = '') => {
+  const normalized = String(keyword || '')
+    .trim()
+    .toLowerCase()
+  if (!normalized) return artifacts
+
+  return artifacts.filter((item) =>
+    [
+      item?.path,
+      displayArtifactPath(item?.path),
+      item?.label,
+      item?.projectName,
+      item?.source,
+      item?.storageScope,
+    ].some((field) =>
+      String(field || '')
+        .toLowerCase()
+        .includes(normalized)
+    )
+  )
 }

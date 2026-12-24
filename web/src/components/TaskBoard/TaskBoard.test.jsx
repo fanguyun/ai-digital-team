@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@cedarjs/testing/web'
 import { useMutation, useQuery } from '@cedarjs/web'
 
 import TaskBoard from './TaskBoard'
@@ -54,6 +60,7 @@ let planResult
 let mutations
 let environmentResult
 const originalResizeObserver = global.ResizeObserver
+const originalMessageChannel = global.MessageChannel
 
 beforeAll(() => {
   global.ResizeObserver = class {
@@ -61,9 +68,28 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   }
+  if (!global.MessageChannel) {
+    global.MessageChannel = class {
+      constructor() {
+        this.port1 = {
+          onmessage: null,
+          close() {},
+          postMessage: (data) =>
+            setTimeout(() => this.port2.onmessage?.({ data }), 0),
+        }
+        this.port2 = {
+          onmessage: null,
+          close() {},
+          postMessage: (data) =>
+            setTimeout(() => this.port1.onmessage?.({ data }), 0),
+        }
+      }
+    }
+  }
 })
 afterAll(() => {
   global.ResizeObserver = originalResizeObserver
+  global.MessageChannel = originalMessageChannel
 })
 
 beforeEach(() => {
@@ -545,4 +571,123 @@ it('shows project, round ownership and missing history without treating it as th
   expect(screen.getByText('本轮交付 0')).toBeInTheDocument()
   expect(screen.getByText('文件不可用')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^通\s*过$/ })).toBeDisabled()
+})
+
+it('filters visible columns when filterRequest is provided and clears back to all columns', async () => {
+  const onFilterRequestHandled = jest.fn()
+  render(
+    <TaskBoard
+      filterRequest={{ column: 'review', label: '待验收', token: 1 }}
+      onFilterRequestHandled={onFilterRequestHandled}
+    />
+  )
+
+  expect(onFilterRequestHandled).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('status')).toHaveTextContent('当前仅看：待验收')
+  expect(screen.queryByText('失败 / 取消')).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+  expect(screen.queryByText(/当前仅看/)).not.toBeInTheDocument()
+  expect(screen.getByText('失败 / 取消')).toBeInTheDocument()
+})
+
+it('passes selected workspace projectId to Tasks query', async () => {
+  const capturedVariables = []
+  useQuery.mockImplementation((query, options) => {
+    const operation = query.definitions[0].name.value
+    const refetch = jest.fn().mockResolvedValue({ data: {} })
+    if (operation === 'Tasks') {
+      capturedVariables.push(options?.variables || {})
+      return { data: { tasks: [] }, refetch }
+    }
+    if (operation === 'BoardWorkspaceProjects') {
+      return {
+        data: {
+          workspaceProjects: [
+            {
+              id: 'proj-1',
+              key: 'digital-team',
+              name: '个人数字团队',
+              isBuiltin: true,
+            },
+            {
+              id: 'proj-2',
+              key: 'flock-app',
+              name: 'Flock 客户端',
+              isBuiltin: false,
+            },
+          ],
+        },
+        refetch,
+      }
+    }
+    return { data: {}, refetch }
+  })
+
+  render(<TaskBoard />)
+  const select = await screen.findByLabelText('筛选工作区项目')
+  fireEvent.mouseDown(select)
+  fireEvent.click(await screen.findByTitle('Flock 客户端'))
+
+  await waitFor(() => {
+    expect(capturedVariables.at(-1)).toMatchObject({ projectId: 'proj-2' })
+  })
+})
+
+it('filters tasks by status, focuses the matching column, and restores all columns when cleared', async () => {
+  const capturedVariables = []
+  const sampleTasks = [
+    {
+      ...selectedTask,
+      id: 'draft-1',
+      title: '待派发示例',
+      status: 'DRAFT',
+    },
+    {
+      ...selectedTask,
+      id: 'failed-1',
+      title: '失败示例',
+      status: 'FAILED',
+    },
+  ]
+
+  useQuery.mockImplementation((query, options) => {
+    const operation = query.definitions[0].name.value
+    const refetch = jest.fn().mockResolvedValue({ data: {} })
+    if (operation === 'Tasks') {
+      capturedVariables.push(options?.variables || {})
+      return { data: { tasks: sampleTasks }, refetch }
+    }
+    return { data: {}, refetch }
+  })
+
+  render(<TaskBoard />)
+  expect(await screen.findByText('待派发示例')).toBeInTheDocument()
+  expect(screen.getByText('失败示例')).toBeInTheDocument()
+
+  const select = screen.getByLabelText('筛选任务状态')
+  fireEvent.mouseDown(select)
+  fireEvent.click(await screen.findByTitle('失败'))
+
+  await waitFor(() => {
+    expect(capturedVariables.at(-1)).toMatchObject({ status: 'FAILED' })
+  })
+  const columns = document.querySelector('.task-board-columns')
+  expect(within(columns).getByText('失败示例')).toBeInTheDocument()
+  expect(within(columns).queryByText('待派发示例')).not.toBeInTheDocument()
+  expect(within(columns).getByText('失败 / 取消')).toBeInTheDocument()
+  expect(within(columns).queryByText('待派发')).not.toBeInTheDocument()
+
+  const clearButton = select
+    .closest('.ant-select')
+    .querySelector('.ant-select-clear')
+  fireEvent.mouseDown(clearButton)
+  fireEvent.click(clearButton)
+
+  await waitFor(() => {
+    expect(within(columns).getByText('待派发示例')).toBeInTheDocument()
+  })
+  expect(within(columns).getAllByText('待派发').length).toBeGreaterThanOrEqual(
+    1
+  )
 })

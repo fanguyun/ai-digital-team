@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { spawnTaskAgent } from 'src/lib/agentDispatch'
+import { resolveVaultFile } from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
 import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import {
@@ -25,6 +26,8 @@ import {
 } from 'src/services/tasks/tasks'
 
 jest.mock('src/lib/db', () => {
+  const acquireMutationLock = jest.fn()
+  const lockTaskRun = jest.fn()
   const db = {
     task: {
       findUnique: jest.fn(),
@@ -51,7 +54,7 @@ jest.mock('src/lib/db', () => {
     $queryRaw: jest.fn(),
   }
   db.$transaction.mockImplementation((callback) => callback(db))
-  return { db }
+  return { db, acquireMutationLock, lockTaskRun }
 })
 jest.mock('src/lib/taskEnvironment', () => ({
   checkTaskEnvironment: async () => ({ ready: true, checks: [] }),
@@ -383,7 +386,9 @@ describe('plan completion', () => {
       await task({ id: taskId })
       expect(
         readFileSync(
-          path.join(root, `docs/plans/${taskId}/${runId}.md`),
+          resolveVaultFile(`vault://plans/${taskId}/${runId}.md`, {
+            repoRoot: root,
+          }),
           'utf8'
         )
       ).toBe(content)

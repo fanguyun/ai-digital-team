@@ -3,6 +3,8 @@ jest.mock('src/lib/logger', () => ({
 }))
 
 jest.mock('src/lib/db', () => ({
+  acquireMutationLock: jest.fn(),
+  lockTaskRuns: jest.fn(),
   db: {
     workflowAttempt: { findMany: jest.fn() },
     taskRun: {
@@ -480,8 +482,12 @@ describe('upsertDeepSeekSession', () => {
 
   it('backfills run-level tokens when the run has none yet', async () => {
     const snapshot = snapshotFor()
-    const { inputTokens, outputTokens, cachedTokens, ...runWithoutTokens } =
-      taskRunFor(snapshot)
+    const {
+      inputTokens: _inputTokens,
+      outputTokens: _outputTokens,
+      cachedTokens: _cachedTokens,
+      ...runWithoutTokens
+    } = taskRunFor(snapshot)
     mockedDb.taskEvent.findUnique
       .mockResolvedValueOnce({ id: 'created-1', taskRun: runWithoutTokens })
       .mockResolvedValueOnce(usageEventFor(snapshot))

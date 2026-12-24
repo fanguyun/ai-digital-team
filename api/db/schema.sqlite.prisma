@@ -1,0 +1,405 @@
+datasource db {
+  provider = "sqlite"
+}
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "./generated/prisma-sqlite"
+  moduleFormat           = "cjs"
+  generatedFileExtension = "mts"
+  importFileExtension    = "mts"
+}
+
+enum TaskRunStatus {
+  QUEUED
+  RUNNING
+  WAITING_CONFIRMATION
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum TaskRunStage {
+  INTAKE
+  PLANNING
+  EXECUTION
+  VERIFICATION
+  DELIVERY
+}
+
+model TaskRun {
+  id                 String         @id @default(uuid())
+  title              String
+  platform           String
+  externalReference  String?
+  primaryAgent       String
+  status             TaskRunStatus  @default(QUEUED)
+  currentStage       TaskRunStage   @default(INTAKE)
+  summary            String?
+  version            Int            @default(1)
+  startedAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  completedAt        DateTime?
+  events             TaskEvent[]
+  taskId             String?
+  logPath            String?
+  pid                Int?
+  mode               String         @default("auto")
+  inputTokens        Int?
+  outputTokens       Int?
+  cachedTokens       Int?
+  dirtyAtDispatch    Boolean        @default(false)
+  baselineFiles      Json?
+  baselineDiff       Json?
+  diffStat           Json?
+  dispatchContext    Json?
+  projectKey         String?
+  projectName        String?
+  worktreePath       String?
+  branchName         String?
+  deliveredArtifacts TaskArtifact[] @relation("ArtifactLastRun")
+  task               Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  workflow           TaskWorkflow?
+
+  @@index([taskId, startedAt(sort: Desc)])
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([platform, updatedAt(sort: Desc)])
+  @@index([primaryAgent, updatedAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc), id(sort: Desc)])
+}
+
+model RagKnowledgeConfig {
+  id              String   @id @default("default")
+  enabled         Boolean  @default(false)
+  baseUrl         String
+  tokenCipher     String?
+  tokenHint       String?
+  provider        String   @default("bridge")
+  mode            String   @default("optional")
+  timeoutMs       Int      @default(4000)
+  agentSlugs      Json     @default("[]")
+  notebooks       Json     @default("[]")
+  pathPrefixes    Json     @default("[]")
+  updatedAt       DateTime @updatedAt
+  updatedBy       String?
+  lastTestAt      DateTime?
+  lastTestStatus  String?
+  lastTestLatency Int?
+}
+
+model User {
+  id           String        @id @default(uuid())
+  username     String        @unique
+  passwordHash String
+  createdAt    DateTime      @default(now())
+  sessions     AuthSession[]
+}
+
+model AuthSession {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model TaskEvent {
+  id             String         @id @default(uuid())
+  taskRunId      String
+  sequence       Int
+  eventType      String
+  status         TaskRunStatus?
+  stage          TaskRunStage
+  agent          String
+  skills         Json           @default("[]")
+  summary        String
+  evidence       Json?
+  inputTokens    Int?
+  outputTokens   Int?
+  cachedTokens   Int?
+  modelId        String?
+  idempotencyKey String         @unique
+  createdAt      DateTime       @default(now())
+  taskRun        TaskRun        @relation(fields: [taskRunId], references: [id], onDelete: Restrict)
+
+  @@unique([taskRunId, sequence])
+  @@index([taskRunId, createdAt])
+  @@index([agent, createdAt(sort: Desc)])
+}
+
+model RemoteApp {
+  id        String   @id @default(uuid())
+  name      String
+  url       String
+  icon      String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model RoleEvaluation {
+  id          String    @id @default(uuid())
+  agentSlug   String
+  agentName   String
+  projectKey  String    @default("digital-team")
+  projectRoot String
+  tool        String
+  status      String    @default("running")
+  sessionId   String?
+  pid         Int?
+  reportPath  String
+  logPath     String
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  taskId      String?
+
+  @@index([projectKey, agentSlug, startedAt(sort: Desc)])
+  @@index([status, startedAt(sort: Desc)])
+  @@index([taskId])
+}
+
+model WorkspaceProject {
+  id            String   @id @default(uuid())
+  key           String   @unique
+  name          String
+  repoPath      String   @unique
+  defaultBranch String
+  symlinkPaths  Json     @default("[]")
+  isBuiltin     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  tasks         Task[]
+
+  @@index([createdAt])
+}
+
+model Task {
+  id             String           @id @default(uuid())
+  title          String
+  brief          String
+  acceptance     String
+  agentSlug      String
+  priority       String           @default("P1")
+  status         String           @default("DRAFT")
+  readOnly       Boolean          @default(false)
+  useKnowledge   Boolean          @default(true)
+  mode           String           @default("auto")
+  projectId      String?
+  isolationMode  String           @default("worktree")
+  baseBranch     String?
+  baseCommit     String?
+  branchName     String?
+  worktreePath   String?
+  worktreeStatus String?
+  mergedCommit   String?
+  mergedAt       DateTime?
+  planPath       String?
+  planNote       String?
+  dueAt          DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  completedAt    DateTime?
+  reviewNote     String?
+  reviewedAt     DateTime?
+  project        WorkspaceProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  runs           TaskRun[]
+  artifacts      TaskArtifact[]
+  pendingDispatch Json?
+  workflow       TaskWorkflow?
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([agentSlug, updatedAt(sort: Desc)])
+  @@index([projectId, status])
+}
+
+model TaskArtifact {
+  id        String   @id @default(uuid())
+  taskId    String
+  kind      String
+  source    String   @default("item")
+  path      String
+  label     String
+  createdAt DateTime @default(now())
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  lastRunId String?
+  lastRun   TaskRun? @relation("ArtifactLastRun", fields: [lastRunId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@index([lastRunId])
+}
+
+model TaskImage {
+  id        String   @id @default(uuid())
+  path      String
+  label     String
+  mime      String
+  bytes     Int
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model KnowledgePublication {
+  id                String    @id @default(uuid())
+  requestKey        String    @unique
+  targetKey         String    @unique
+  taskId            String?
+  artifactId        String?
+  createdBy         String
+  title             String
+  markdown          String
+  contentHash       String
+  sourceFingerprint String
+  notebookId        String
+  documentPath      String
+  status            String    @default("PREPARED")
+  documentId        String?
+  error             String?
+  confirmedAt       DateTime?
+  attemptedAt       DateTime?
+  verifiedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([taskId, createdAt(sort: Desc)])
+  @@index([createdBy, createdAt(sort: Desc)])
+}
+
+model TaskTemplate {
+  id         String   @id @default(uuid())
+  name       String   @unique
+  title      String
+  brief      String
+  acceptance String   @default("")
+  agentSlug  String
+  priority   String   @default("P1")
+  readOnly   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model TaskWorkflow {
+  id            String          @id @default(uuid())
+  taskId        String          @unique
+  runId         String?         @unique
+  templateKey   String
+  templateVersion Int           @default(1)
+  definition    Json
+  input         Json
+  status        String          @default("DRAFT")
+  currentStep   Int             @default(0)
+  version       Int             @default(1)
+  reworkCount   Int             @default(0)
+  tool          String          @default("codex")
+  note          String?
+  publicationId String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  task          Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  run           TaskRun?        @relation(fields: [runId], references: [id], onDelete: Restrict)
+  steps         WorkflowStep[]
+
+  @@index([status, updatedAt])
+}
+
+model WorkflowStep {
+  id           String            @id @default(uuid())
+  workflowId   String
+  ordinal      Int
+  key          String
+  name         String
+  kind         String
+  agentSlug    String
+  status       String            @default("PENDING")
+  attemptCount Int               @default(0)
+  workflow     TaskWorkflow      @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  attempts     WorkflowAttempt[]
+
+  @@unique([workflowId, ordinal])
+}
+
+model WorkflowAttempt {
+  id           String       @id @default(uuid())
+  stepId       String
+  number       Int
+  status       String       @default("QUEUED")
+  pid          Int?
+  logPath      String?
+  sessionId    String?
+  input        Json
+  output       Json?
+  artifactId   String?
+  contentHash  String?
+  error        String?
+  inputTokens  Int?
+  outputTokens Int?
+  cachedTokens Int?
+  startedAt    DateTime     @default(now())
+  finishedAt   DateTime?
+  step         WorkflowStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, number])
+  @@index([sessionId])
+  @@index([status, startedAt])
+}
+
+model WorkflowTemplate {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  version     Int      @default(1)
+  name        String
+  description String   @default("")
+  alias       String   @default("")
+  defaultTool String   @default("codex")
+  readOnly    Boolean  @default(true)
+  enabled     Boolean  @default(true)
+  steps       Json
+  inputConfig Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled, updatedAt(sort: Desc)])
+}
+
+model OpsPreset {
+  id             String   @id @default(uuid())
+  key            String   @unique
+  name           String
+  kubeContext    String
+  env            String   @default("staging")
+  namespacesJson String   @default("[]")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model RunbookRun {
+  id              String   @id @default(uuid())
+  scenarioKey     String
+  title           String
+  presetKey       String
+  presetName      String
+  kubeContext     String
+  env             String
+  namespace       String
+  appName         String
+  workload        String
+  container       String
+  status          String
+  previousImage   String?
+  targetImage     String?
+  commandPreview  String?
+  rollbackCommand String?
+  reportPath      String?
+  summary         String?
+  error           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([scenarioKey, createdAt(sort: Desc)])
+  @@index([presetKey, createdAt(sort: Desc)])
+}

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
-import { Command, Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 
 import { RAFIKI_CREDIT } from 'src/illustrations/rafikiScenes'
 import { useThemedSceneSrc } from 'src/illustrations/useThemedSceneSrc'
@@ -17,11 +17,9 @@ export const useAuth = () => useContext(AuthContext)
 const LoginIdentity = () => (
   <section className="login-identity">
     <div className="login-brand">
-      <span className="brand-mark" aria-hidden="true">
-        <Command size={17} strokeWidth={2.1} />
-      </span>
+      <img className="brand-mark" src="/flock.svg" alt="" />
       <div>
-        <strong>个人数字团队</strong>
+        <strong>Flock</strong>
         <span>数字办公室入口</span>
       </div>
     </div>

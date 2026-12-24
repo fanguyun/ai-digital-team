@@ -10,7 +10,7 @@
 - 搜索角色名称、职责和 Skill。
 - 查看单个 Agent 的岗位使命、触发条件和已连接 Skill。
 - 展开或收起卡片中的 Skill 信息。
-- 查看由 PostgreSQL 保存的真实任务、五阶段协作流程和事件时间线。
+- 查看由本机 SQLite 保存的真实任务、五阶段协作流程和事件时间线；开发模式仍兼容 PostgreSQL。
 - 任务详情「产物」页按目录树展示产物，代码文件点「打开」用带行号与关键字着色的代码视图预览（Markdown 仍走富文本渲染）。
 - 运行记录里点开每个阶段查看详情：需求进入 → 需求原文与验收标准，方案规划 → `docs/plans/` 下的方案文件，执行实现 → 该轮次的消息与工具调用轨迹，验证确认 → 证据与复核结论，结果交付 → 产物清单与收尾说明。阶段详情不落库，按需从任务记录、方案文件、会话日志与运行日志实时读取；会话记录读不到时只展示事件时间线并给出说明。
 - 通过 GraphQL SSE 自动接收 Codex 与 DeepSeek Harness 的状态更新。
@@ -58,9 +58,9 @@ yarn db:backup
 yarn db:down
 ```
 
-### 同步到 NAS 数据库
+### PostgreSQL 开发库同步工具
 
-本地开发库始终是唯一写入源，NAS 上的库作为异地只读副本。同步脚本会先在
+以下脚本仅用于旧版 PostgreSQL 开发环境的人工同步，不是桌面应用的备份路径。桌面应用只把 SQLite 一致性快照写入 NAS，不同步数据库文件，也不让 NAS 成为业务主库。脚本会先在
 `<库名>__staging` 还原并校验行数，一致后才切换，失败不影响现有库。
 
 ```bash
@@ -125,6 +125,39 @@ CLI 默认使用 `--telemetry auto` 从当前 Codex 会话 JSONL 或 DeepSeek Ha
 也可设置 `TASK_RUNTIME_MODEL_ID`、`TASK_RUNTIME_INPUT_TOKENS`、`TASK_RUNTIME_OUTPUT_TOKENS`、`TASK_RUNTIME_CACHED_TOKENS` 作为默认值。优先级为命令行参数、环境变量、自动遥测；使用 `--telemetry off` 或 `TASK_RUNTIME_TELEMETRY=off` 可关闭自动读取。拿不到真实数据时字段保持缺失，面板显示“未采集”，不会估算或写入 0。
 
 Agent 运行时接入规则位于 `agents/DELIVERY_PROTOCOL.md`。Main Agent 为一个用户任务创建唯一记录并传递 `taskRunId`，协作岗位只追加阶段事件。执行 `yarn sync-team` 后，同一 CLI 会自动分发到 Codex 插件的 `scripts/` 和 DeepSeek Harness 的 `dsh/scripts/`，两个平台均通过 GraphQL 写入，不直接访问数据库。
+
+## 桌面应用
+
+开发与打包使用 Node.js 24 和 Yarn 4。运行 `yarn desktop:test` 检查桌面逻辑。开发时先运行 `yarn build` 生成客户端、API 和网页，再运行 `yarn desktop:dev`。运行 `yarn desktop:package` 可为当前 Mac 构建 `dist-desktop/` 里的本地应用。
+
+应用依次检查上次保存的目录、`~/ai-digital-team` 和应用所在的 `dist-desktop` 对应的仓库。首次使用且找不到仓库时，应用将内置岗位规则和必要脚本复制到 `userData/workspace`。需要使用 Git 工作树时，在菜单栏「应用设置」中关联同时包含 `agents/manifest.json` 和 `scripts/capability-health.mjs` 的仓库根目录。切换目录时应用会重启本地服务。
+
+程序使用随包提供的 Node 24 启动 Cedar，网页和 API 默认监听 `127.0.0.1:8900` 和 `127.0.0.1:8901`。端口冲突时可为本次运行选择空闲端口。菜单栏「环境检测」显示目录、SQLite、任务 API 和 CLI 的可用情况。缺少单个 CLI 时仍可使用其他工具。双击或单击 Dock 图标会唤起已有窗口。关窗后队列继续执行，退出或手动重启前会检查活动任务。
+
+应用每 30 秒及 Mac 唤醒时查询任务状态。已就绪的服务意外退出后，应用在一分钟内最多自动恢复三次。菜单栏支持查看日志和手动重启。服务恢复只重启 Cedar，任务调度由原队列负责。
+
+桌面主库位于 Electron 的 `userData/pdt.sqlite`，启用 WAL。工作流和知识库正文按内容索引存放在旁边的 `pdt.sqlite.files/`。首次创建账号时，请在提示中查看并单独保存登录信息，以便换机恢复。应用通过 macOS Keychain 保护的 `safeStorage` 加密本机凭据，已有账号可使用原密码登录。
+
+### 从 PostgreSQL 导入
+
+保留旧库和原仓库作为回退点。先在副本演练，正式切换前停用原写入端。用只读账号配置 `DATABASE_URL`，将 `PDT_SQLITE_URL` 指向单独的本地新文件。在客户端和 API 构建完成后运行 `yarn db:sqlite:import`。导入在同一只读快照中分批读取，校验各表行数、外键和任务事件序列，目标中已有业务数据时拒绝写入。确认结果后，在应用退出时将主库和同名 `.files` 目录一同放入空的应用数据目录。切回 PostgreSQL 时，先退出桌面应用，再使用旧开发环境启动。切换后新增的任务仅保存在各自使用的库中。
+
+### 快照与恢复
+
+在菜单栏点「选择每日备份目录…」并选择已挂载的 NAS 目录。首次选择时立即备份，应用每小时检查一次，距上次成功满 24 小时后再次备份。NAS 离线时在下次检查重试。也可点「立即备份」。默认保留最近 5 份成功快照，使用 `PDT_BACKUP_KEEP` 设置保留数。每份快照包括 `.sqlite`、同名 `.json` 校验清单和有正文时生成的 `.files` 目录。
+
+在仓库根目录执行以下命令。将示例目录换成本地应用数据目录和已挂载的备份目录。运行到 read 时粘贴上一条命令输出的完整路径并回车。恢复演练使用新的本地目录，目标文件已存在时会停止。
+
+~~~bash
+export PDT_DATA_DIR="$HOME/Library/Application Support/个人数字团队"
+export PDT_BACKUP_DIR="/path/to/nas/pdt-backups"
+node scripts/sqlite-backup.mjs
+read -r PDT_SNAPSHOT
+node scripts/sqlite-restore.mjs verify "$PDT_SNAPSHOT"
+node scripts/sqlite-restore.mjs restore "$PDT_SNAPSHOT" "./restore-check/pdt.sqlite"
+~~~
+
+校验覆盖 SHA-256、SQLite 完整性、外键、业务表行数和引用的正文。恢复后重新登录并配置知识库令牌。API 密钥、运行时令牌、登录会话、Git 仓库和任务日志都在快照范围之外。主库和 WAL 始终保存在本机。
 
 ## 目录结构
 

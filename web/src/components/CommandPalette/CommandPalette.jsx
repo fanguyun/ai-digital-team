@@ -4,23 +4,35 @@ import {
   Activity,
   ArrowRight,
   BarChart3,
+  Box,
   Globe,
   Inbox,
   LayoutGrid,
   ListChecks,
   Moon,
+  Palette,
   Plus,
   Search,
   Settings,
+  Sparkles,
   Store,
   Sun,
   X,
 } from 'lucide-react'
 
 import { WORKSPACE_VIEW_META } from 'src/components/WorkspaceTopbar/WorkspaceTopbar'
+import {
+  ACTION_REGISTRY_EVENT,
+  getActionRegistry,
+} from 'src/lib/actionRegistry'
+import { copyText } from 'src/lib/clipboard'
+import { useFocusTrap } from 'src/lib/focusTrap'
+import { buildL0ContextPrompt } from 'src/lib/l0ContextBuilder'
+import { parseQuickCommand } from 'src/lib/quickCommand'
 
 const VIEW_ICONS = {
   overview: LayoutGrid,
+  'agent-office': Box,
   tasks: ListChecks,
   runs: Activity,
   actions: Inbox,
@@ -37,24 +49,61 @@ const CommandPalette = ({
   theme,
   onClose,
   onNavigate,
+  onOpenAppearance,
+  onTriggerAction,
+  onRunQuickCommand,
   onSelectAgent,
   onToggleTheme,
   onCreateTask,
 }) => {
   const [keyword, setKeyword] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [copyFeedback, setCopyFeedback] = useState('')
+  const [registryActions, setRegistryActions] = useState(() =>
+    getActionRegistry()
+  )
+  const dialogRef = useRef(null)
   const inputRef = useRef(null)
   const listRef = useRef(null)
+
+  useFocusTrap(dialogRef, open)
+
+  useEffect(() => {
+    const sync = () => setRegistryActions(getActionRegistry())
+    window.addEventListener(ACTION_REGISTRY_EVENT, sync)
+    return () => window.removeEventListener(ACTION_REGISTRY_EVENT, sync)
+  }, [])
 
   useEffect(() => {
     if (!open) return
     setKeyword('')
     setActiveIndex(0)
+    setCopyFeedback('')
+    setRegistryActions(getActionRegistry())
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus()
     })
     return () => window.cancelAnimationFrame(frame)
   }, [open])
+
+  const parsedQuick = useMemo(() => {
+    if (!keyword.trim()) return null
+    return parseQuickCommand(keyword, {
+      agents,
+      actions: registryActions,
+    })
+  }, [agents, keyword, registryActions])
+
+  const handleCopyL0 = async (parsed) => {
+    if (!parsed || parsed.kind !== 'dispatch') return
+    const prompt = buildL0ContextPrompt({ parsed })
+    const ok = await copyText(prompt)
+    setCopyFeedback(
+      ok
+        ? `已复制前台上下文（${parsed.agentName}），可直接切到 ${parsed.toolLabel} 粘贴。`
+        : '复制失败，请手动复制或改用 Enter 打开快速指令。'
+    )
+  }
 
   const items = useMemo(() => {
     const q = keyword.trim().toLowerCase()
@@ -76,6 +125,18 @@ const CommandPalette = ({
         keywords: '主题 浅色 深色 theme dark light',
         icon: theme === 'dark' ? Sun : Moon,
         run: () => onToggleTheme?.(),
+      },
+      {
+        id: 'action:appearance',
+        group: '快捷操作',
+        title: '外观与主题设置',
+        subtitle: '自定义深浅模式、跟随系统与主题色预设',
+        keywords: '主题 主题色 外观 配色 appearance accent color settings',
+        icon: Palette,
+        run: () => {
+          if (onOpenAppearance) onOpenAppearance()
+          else onNavigate?.('health')
+        },
       },
     ]
 
@@ -104,18 +165,121 @@ const CommandPalette = ({
       run: () => onSelectAgent?.(agent),
     }))
 
-    const all = [...quickActions, ...viewItems, ...agentItems]
+    const pinnedRegistryItems = registryActions
+      .filter((action) => action.pinned)
+      .map((action) => ({
+        id: `registry:${action.id}`,
+        group: '置顶快捷动作',
+        title: action.label,
+        subtitle: action.description || action.alias,
+        badge: action.alias,
+        keywords: `${action.alias} ${(action.extraAliases || []).join(' ')} ${action.label} ${action.description}`,
+        icon: action.kind === 'open-actions' ? Inbox : Sparkles,
+        run: () => {
+          if (onTriggerAction) onTriggerAction(action)
+          else if (action.kind === 'open-actions') onNavigate?.('actions')
+          else onCreateTask?.()
+        },
+      }))
+
+    const workflowRegistryItems = registryActions
+      .filter((action) => !action.pinned)
+      .map((action) => ({
+        id: `registry:${action.id}`,
+        group: '快捷工作流',
+        title: action.label,
+        subtitle: action.description || action.alias,
+        badge: action.alias,
+        keywords: `${action.alias} ${(action.extraAliases || []).join(' ')} ${action.label} ${action.description}`,
+        icon: Sparkles,
+        run: () => {
+          if (onTriggerAction) onTriggerAction(action)
+          else onCreateTask?.()
+        },
+      }))
+
+    const all = [
+      ...pinnedRegistryItems,
+      ...workflowRegistryItems,
+      ...quickActions,
+      ...viewItems,
+      ...agentItems,
+    ]
     if (!q) {
-      return [...quickActions, ...viewItems, ...agentItems.slice(0, 6)]
+      return [
+        ...pinnedRegistryItems,
+        ...quickActions,
+        ...viewItems,
+        ...agentItems.slice(0, 6),
+      ]
     }
-    return all.filter((item) => item.keywords.toLowerCase().includes(q))
+    const staticMatches = all.filter((item) =>
+      item.keywords.toLowerCase().includes(q)
+    )
+    const rawTrimmed = keyword.trim()
+    const quickItems = []
+    if (parsedQuick?.kind === 'open-actions') {
+      quickItems.push({
+        id: 'quick:open-actions',
+        group: '快捷指令执行',
+        title: parsedQuick.label,
+        subtitle: parsedQuick.reason,
+        badge: 'Enter',
+        icon: Inbox,
+        run: () => onNavigate?.('actions'),
+      })
+    } else if (parsedQuick?.kind === 'dispatch') {
+      const explicitCommand = Boolean(
+        parsedQuick.explicitEngine ||
+        (parsedQuick.matchedAlias && /\s/.test(rawTrimmed))
+      )
+      if (explicitCommand || staticMatches.length === 0) {
+        quickItems.push(
+          {
+            id: 'quick:dispatch',
+            group: '快捷指令执行',
+            title: `执行指令：${parsedQuick.agentName} · ${parsedQuick.toolLabel}`,
+            subtitle: `${parsedQuick.title} · ${parsedQuick.reason}`,
+            badge: 'Enter',
+            icon: Sparkles,
+            run: () => {
+              if (onRunQuickCommand) {
+                onRunQuickCommand(rawTrimmed, { autoSubmit: true })
+              } else {
+                onCreateTask?.()
+              }
+            },
+          },
+          {
+            id: 'quick:l0',
+            group: '快捷指令执行',
+            title: `前台复制上下文：${parsedQuick.agentName}`,
+            subtitle: `复制结构化指令包，切到 ${parsedQuick.toolLabel} 粘贴对话`,
+            badge: '⇧Enter',
+            icon: Sparkles,
+            keepOpen: true,
+            run: () => void handleCopyL0(parsedQuick),
+          }
+        )
+        if (explicitCommand) {
+          return [...quickItems, ...staticMatches]
+        }
+      }
+    }
+    if (staticMatches.length === 0) return []
+    return staticMatches
   }, [
     agents,
     keyword,
     onCreateTask,
     onNavigate,
+    onOpenAppearance,
+    onRunQuickCommand,
     onSelectAgent,
     onToggleTheme,
+    onTriggerAction,
+    parsedQuick,
+    registryActions,
     theme,
     workspaceView,
   ])
@@ -134,7 +298,7 @@ const CommandPalette = ({
 
   const execute = (item) => {
     if (!item) return
-    onClose?.()
+    if (!item.keepOpen) onClose?.()
     item.run()
   }
 
@@ -154,6 +318,15 @@ const CommandPalette = ({
       setActiveIndex((idx) =>
         items.length ? (idx - 1 + items.length) % items.length : 0
       )
+      return
+    }
+    if (
+      event.key === 'Enter' &&
+      event.shiftKey &&
+      parsedQuick?.kind === 'dispatch'
+    ) {
+      event.preventDefault()
+      void handleCopyL0(parsedQuick)
       return
     }
     if (event.key === 'Enter' && items[activeIndex]) {
@@ -183,10 +356,12 @@ const CommandPalette = ({
       }}
     >
       <section
+        ref={dialogRef}
         className="command-palette"
         role="dialog"
         aria-modal="true"
         aria-label="快速跳转命令面板"
+        tabIndex={-1}
       >
         <div className="command-input-row">
           <Search size={16} aria-hidden="true" />
@@ -194,7 +369,10 @@ const CommandPalette = ({
             ref={inputRef}
             type="text"
             value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
+            onChange={(event) => {
+              setKeyword(event.target.value)
+              if (copyFeedback) setCopyFeedback('')
+            }}
             onKeyDown={handleKeyDown}
             placeholder="搜索视图、数字员工、Skill 或快捷操作…"
             aria-label="搜索命令、视图或数字员工"
@@ -288,6 +466,12 @@ const CommandPalette = ({
             ))
           )}
         </div>
+
+        {copyFeedback && (
+          <div className="command-copy-feedback" role="status">
+            {copyFeedback}
+          </div>
+        )}
 
         <footer className="command-footer">
           <span>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { Pagination } from 'antd'
+import { Pagination, Select } from 'antd'
 import {
   AlertCircle,
   CheckCircle2,
@@ -37,6 +37,8 @@ export const QUERY = gql`
           platform
           externalReference
           primaryAgent
+          projectKey
+          projectName
           status
           currentStage
           summary
@@ -83,6 +85,11 @@ export const QUERY = gql`
       }
       serverTime
     }
+    workspaceProjects {
+      id
+      key
+      name
+    }
   }
 `
 
@@ -109,11 +116,7 @@ type TaskStatus =
   | 'CANCELLED'
 
 type TaskStage =
-  | 'INTAKE'
-  | 'PLANNING'
-  | 'EXECUTION'
-  | 'VERIFICATION'
-  | 'DELIVERY'
+  'INTAKE' | 'PLANNING' | 'EXECUTION' | 'VERIFICATION' | 'DELIVERY'
 
 type TaskEvent = {
   id: string
@@ -138,6 +141,8 @@ type TaskRun = {
   platform: string
   externalReference?: string | null
   primaryAgent: string
+  projectKey?: string | null
+  projectName?: string | null
   status: TaskStatus
   currentStage: TaskStage
   summary?: string | null
@@ -170,9 +175,24 @@ type DashboardVariables = {
     statuses?: TaskStatus[]
     search?: string
     primaryAgent?: string
+    projectKey?: string
+    platform?: string
   } | null
   first: number
   skip: number
+}
+
+const PLATFORM_OPTIONS = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'deepseek-harness', label: 'DeepSeek Harness (dsh)' },
+  { value: 'antigravity', label: 'Antigravity (agy)' },
+  { value: 'runbook', label: '场景快启 (runbook)' },
+]
+
+type WorkspaceProjectOption = {
+  id: string
+  key: string
+  name: string
 }
 
 type StatusCount = {
@@ -188,6 +208,7 @@ type DashboardData = {
     statusCounts: StatusCount[]
   }
   runtimeHealth: RuntimeHealth
+  workspaceProjects?: WorkspaceProjectOption[]
 }
 
 const PAGE_SIZE = 20
@@ -294,6 +315,9 @@ const stageLabel = (stage: TaskStage) =>
 
 const ActivityView = ({
   taskRuns,
+  projects,
+  projectKey,
+  platform,
   page,
   pendingPage,
   totalCount,
@@ -303,10 +327,15 @@ const ActivityView = ({
   searchInput,
   onStatusChange,
   onSearchInputChange,
+  onProjectKeyChange,
+  onPlatformChange,
   onPageChange,
   onRefresh,
 }: {
   taskRuns: TaskRun[]
+  projects: WorkspaceProjectOption[]
+  projectKey: string | null
+  platform: string | null
   page: number
   pendingPage: number | null
   totalCount: number
@@ -316,6 +345,8 @@ const ActivityView = ({
   searchInput: string
   onStatusChange: (status: TaskStatus | 'ALL') => void
   onSearchInputChange: (value: string) => void
+  onProjectKeyChange: (projectKey: string | null) => void
+  onPlatformChange: (platform: string | null) => void
   onPageChange: (page: number) => void
   onRefresh?: () => void
 }) => {
@@ -340,14 +371,39 @@ const ActivityView = ({
 
   return (
     <>
-      <label className="runtime-search">
-        <input
-          aria-label="搜索运行记录"
-          placeholder="搜索任务、岗位或阶段"
-          value={searchInput}
-          onChange={(event) => onSearchInputChange(event.target.value)}
+      <div className="runtime-toolbar">
+        <label className="runtime-search">
+          <input
+            aria-label="搜索运行记录"
+            placeholder="搜索任务、岗位或阶段"
+            value={searchInput}
+            onChange={(event) => onSearchInputChange(event.target.value)}
+          />
+        </label>
+        {projects.length > 0 && (
+          <Select
+            allowClear
+            aria-label="筛选工作区项目"
+            placeholder="全部项目"
+            style={{ minWidth: 168 }}
+            value={projectKey}
+            onChange={(value) => onProjectKeyChange(value || null)}
+            options={projects.map((project) => ({
+              value: project.key,
+              label: project.name,
+            }))}
+          />
+        )}
+        <Select
+          allowClear
+          aria-label="筛选本地 Agent 工具"
+          placeholder="全部工具"
+          style={{ minWidth: 168 }}
+          value={platform}
+          onChange={(value) => onPlatformChange(value || null)}
+          options={PLATFORM_OPTIONS}
         />
-      </label>
+      </div>
       <div className="runtime-filter" aria-label="运行状态筛选">
         {STATUS_OPTIONS.map((option) => (
           <button
@@ -395,6 +451,11 @@ const ActivityView = ({
                     <span className="runtime-row-meta">
                       <b>{task.platform}</b>
                       <span>{task.primaryAgent}</span>
+                      {task.projectName && (
+                        <span className="runtime-project-tag">
+                          {task.projectName}
+                        </span>
+                      )}
                       <span>{stageLabel(task.currentStage)}</span>
                       <span
                         className="runtime-stage-track"
@@ -507,6 +568,8 @@ const TaskRuntimeDashboard = ({
   const [displayedPage, setDisplayedPage] = useState(0)
   const [view, setView] = useState<DashboardData | null>(null)
   const [status, setStatus] = useState<TaskStatus | 'ALL'>('ALL')
+  const [projectKey, setProjectKey] = useState<string | null>(null)
+  const [platform, setPlatform] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [subscriptionFailed, setSubscriptionFailed] = useState(false)
@@ -523,16 +586,27 @@ const TaskRuntimeDashboard = ({
       statuses?: TaskStatus[]
       search?: string
       primaryAgent?: string
+      projectKey?: string
+      platform?: string
     } = {}
     if (status !== 'ALL') filter.statuses = [status]
     if (searchKeyword) filter.search = searchKeyword
     if (initialAgentFilter) filter.primaryAgent = initialAgentFilter
+    if (projectKey) filter.projectKey = projectKey
+    if (platform) filter.platform = platform
     return {
       filter: Object.keys(filter).length ? filter : null,
       first: PAGE_SIZE,
       skip: requestedPage * PAGE_SIZE,
     }
-  }, [initialAgentFilter, requestedPage, searchKeyword, status])
+  }, [
+    initialAgentFilter,
+    platform,
+    projectKey,
+    requestedPage,
+    searchKeyword,
+    status,
+  ])
 
   const { data, error, loading, refetch } = useQuery<
     DashboardData,
@@ -646,6 +720,16 @@ const TaskRuntimeDashboard = ({
     setRequestedPage(0)
   }
 
+  const changeProjectKey = (nextProjectKey: string | null) => {
+    setProjectKey(nextProjectKey)
+    setRequestedPage(0)
+  }
+
+  const changePlatform = (nextPlatform: string | null) => {
+    setPlatform(nextPlatform)
+    setRequestedPage(0)
+  }
+
   const changePage = (targetPage: number) => {
     const targetIndex = targetPage - 1
     if (
@@ -706,6 +790,9 @@ const TaskRuntimeDashboard = ({
       </div>
       <ActivityView
         taskRuns={tasks}
+        projects={view?.workspaceProjects ?? []}
+        projectKey={projectKey}
+        platform={platform}
         page={displayedPage}
         pendingPage={
           loading && requestedPage !== displayedPage ? requestedPage : null
@@ -717,6 +804,8 @@ const TaskRuntimeDashboard = ({
         searchInput={searchInput}
         onStatusChange={changeStatus}
         onSearchInputChange={changeSearchInput}
+        onProjectKeyChange={changeProjectKey}
+        onPlatformChange={changePlatform}
         onRefresh={refreshLatest}
         onPageChange={changePage}
       />

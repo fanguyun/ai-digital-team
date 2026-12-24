@@ -64,6 +64,12 @@ beforeEach(() => {
     RetryWorkflowStep: jest
       .fn()
       .mockResolvedValue({ data: { retryWorkflowStep: { id: 'task' } } }),
+    CompleteWorkflow: jest
+      .fn()
+      .mockResolvedValue({ data: { completeWorkflow: { id: 'task' } } }),
+    AdvanceHumanStep: jest
+      .fn()
+      .mockResolvedValue({ data: { advanceHumanStep: { id: 'task' } } }),
   }
   useQuery.mockReturnValue({
     data: {
@@ -204,4 +210,129 @@ it('已取消工作流只允许查看与核对已有入库', () => {
   expect(
     screen.queryByRole('button', { name: '补充后重试当前步骤' })
   ).not.toBeInTheDocument()
+})
+it('代码审查工作流在待确认态展示确认完成审查按钮且不展示入库组件', async () => {
+  const data = task('WAITING_CONFIRMATION')
+  data.workflow.templateKey = 'code-review'
+  data.workflow.currentStep = 2
+  const changed = jest.fn()
+  render(<WorkflowPanel task={data} onChanged={changed} />)
+  expect(screen.queryByTestId('publisher')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '确认完成审查' }))
+  await waitFor(() => expect(changed).toHaveBeenCalled())
+  expect(mutations.CompleteWorkflow).toHaveBeenCalledWith({
+    variables: {
+      taskId: 'task',
+      version: 7,
+      note: undefined,
+    },
+  })
+})
+it('自定义工作流在中间人工门禁节点展示确认并继续下一步并调用 advanceHumanStep', async () => {
+  const data = {
+    id: 'task',
+    artifacts: [],
+    workflow: {
+      status: 'WAITING_CONFIRMATION',
+      templateKey: 'product-flow',
+      definition: { name: '产品方案接力' },
+      version: 3,
+      templateVersion: 1,
+      reworkCount: 0,
+      currentStep: 1,
+      input: { sourceMode: 'knowledge' },
+      steps: [
+        {
+          id: 's-0',
+          ordinal: 0,
+          key: 'prd',
+          name: '拆解 PRD',
+          kind: 'AGENT',
+          agentSlug: 'product-solution-agent',
+          status: 'COMPLETED',
+          attemptCount: 1,
+          attempts: [],
+        },
+        {
+          id: 's-1',
+          ordinal: 1,
+          key: 'gate',
+          name: '人工确认',
+          kind: 'HUMAN',
+          agentSlug: 'user',
+          status: 'WAITING',
+          attemptCount: 0,
+          attempts: [],
+        },
+        {
+          id: 's-2',
+          ordinal: 2,
+          key: 'tech',
+          name: '技术方案',
+          kind: 'AGENT',
+          agentSlug: 'software-engineer-agent',
+          status: 'PENDING',
+          attemptCount: 0,
+          attempts: [],
+        },
+      ],
+    },
+  }
+  const changed = jest.fn()
+  render(<WorkflowPanel task={data} onChanged={changed} />)
+  expect(screen.getByText('产品方案接力')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '确认并继续下一步' }))
+  await waitFor(() => expect(changed).toHaveBeenCalled())
+  expect(mutations.AdvanceHumanStep).toHaveBeenCalledWith({
+    variables: {
+      taskId: 'task',
+      version: 3,
+      note: undefined,
+    },
+  })
+})
+
+it('支持选择工作区项目并随 createWorkflowTask 提交 projectId', async () => {
+  const created = jest.fn()
+  const projects = [
+    {
+      id: 'proj-1',
+      name: '个人数字团队',
+      repoPath: '/repo/ai-digital-team',
+      defaultBranch: 'main',
+    },
+    {
+      id: 'proj-2',
+      name: 'Flock 客户端',
+      repoPath: '/repo/flock',
+      defaultBranch: 'develop',
+    },
+  ]
+
+  render(
+    <WorkflowCreator
+      onCreated={created}
+      projects={projects}
+      defaultProjectId="proj-1"
+    />
+  )
+
+  expect(await screen.findByText(/\/repo\/ai-digital-team/)).toBeInTheDocument()
+  const projectSelect = screen.getByLabelText('工作流工作区项目')
+  fireEvent.mouseDown(projectSelect)
+  fireEvent.click(await screen.findByTitle('Flock 客户端'))
+  expect(await screen.findByText(/\/repo\/flock/)).toBeInTheDocument()
+
+  fill()
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() =>
+    expect(mutations.CreateWorkflowTask).toHaveBeenCalledWith({
+      variables: {
+        input: expect.objectContaining({
+          templateKey: 'research-knowledge',
+          projectId: 'proj-2',
+        }),
+      },
+    })
+  )
 })

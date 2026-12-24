@@ -40,9 +40,24 @@ export const usableTaskTitle = (
 }
 
 export const extractRequestTitle = (text: string) => {
-  const marker = /^\s*My request:\s*(.*)$/im
+  const marker = /^\s*(?:#+\s*)?My request:\s*(.*)$/im
   const match = marker.exec(text)
-  if (!match) return usableTaskTitle(text, { truncate: false })
+  if (!match) {
+    const planMarker = /^\s*PLEASE IMPLEMENT THIS PLAN:\s*(.*)$/im
+    const planMatch = planMarker.exec(text)
+    if (planMatch) {
+      const inlinePlan = usableTaskTitle(planMatch[1])
+      if (inlinePlan) return `实施计划：${inlinePlan}`.slice(0, 80)
+      const remainder = text.slice(planMatch.index + planMatch[0].length)
+      const planLine = remainder
+        .split('\n')
+        .map((part) => part.trim())
+        .find((part) => part && !part.startsWith('<'))
+      const parsed = usableTaskTitle(planLine)
+      return parsed ? `实施计划：${parsed}`.slice(0, 80) : undefined
+    }
+    return usableTaskTitle(text, { truncate: false })
+  }
 
   const inline = usableTaskTitle(match[1])
   if (inline) return inline

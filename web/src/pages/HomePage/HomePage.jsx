@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { useApolloClient } from '@apollo/client'
 import {
   Activity,
   ArrowRight,
   BarChart3,
+  Box,
   Building2,
   Check,
   ChevronRight,
-  Command,
   Copy,
   FileText,
   Globe,
@@ -15,24 +16,27 @@ import {
   LayoutGrid,
   List,
   ListChecks,
-  Moon,
+  Rocket,
   Search,
   Settings,
   Sparkles,
   Store,
-  Sun,
   X,
 } from 'lucide-react'
 
-import { useMutation, useQuery, useSubscription } from '@cedarjs/web'
+import { Metadata, useMutation, useQuery, useSubscription } from '@cedarjs/web'
 
 import { useAuth } from 'src/auth'
 import ActionCenter from 'src/components/ActionCenter/ActionCenter'
 import { buildActionCenterModel } from 'src/components/ActionCenter/actionItems'
+import AgentCurrentTasks, {
+  groupActiveTasksByAgent,
+} from 'src/components/AgentCurrentTasks/AgentCurrentTasks'
 import AgentMetricsOverview, {
   formatJoinedAt,
 } from 'src/components/AgentMetricsOverview/AgentMetricsOverview'
 import { resolveMetricsRange } from 'src/components/AgentMetricsOverview/metricsTimeRange'
+import AgentOffice from 'src/components/AgentOffice/AgentOffice'
 import AgentOfficeView, {
   formatTaskStage,
 } from 'src/components/AgentOfficeView/AgentOfficeView'
@@ -44,12 +48,15 @@ import {
   RUNTIME_FILTER_LABELS,
   filterAgentsByRuntime,
 } from 'src/components/OfficeStatGrid/runtimeFilter'
+import QuickLauncher from 'src/components/QuickLauncher/QuickLauncher'
 import RemoteApps from 'src/components/RemoteApps/RemoteApps'
 import RoleEvaluationHistory from 'src/components/RoleEvaluationHistory/RoleEvaluationHistory'
+import RunbookCenter from 'src/components/RunbookCenter/RunbookCenter'
 import SkillMarket from 'src/components/SkillMarket/SkillMarket'
 import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
 import TaskRuntimeCell from 'src/components/TaskRuntimeDashboard/TaskRuntimeDashboard'
+import TrayPopover from 'src/components/TrayPopover/TrayPopover'
 import WeeklyReport from 'src/components/WeeklyReport/WeeklyReport'
 import WorkspaceTopbar, {
   WORKSPACE_VIEW_META,
@@ -57,6 +64,7 @@ import WorkspaceTopbar, {
 import { RAFIKI_CREDIT, sceneForAgent } from 'src/illustrations/rafikiScenes'
 import { useThemedSceneSrc } from 'src/illustrations/useThemedSceneSrc'
 import { copyText } from 'src/lib/clipboard'
+import { useFocusTrap } from 'src/lib/focusTrap'
 import { useTheme } from 'src/theme'
 
 import agentManifest from '../../../../agents/manifest.json'
@@ -80,6 +88,7 @@ const AGENT_RUNTIME_STATUSES = gql`
         node {
           id
           title
+          platform
           primaryAgent
           status
           currentStage
@@ -140,10 +149,13 @@ const ACTION_CENTER_OVERVIEW = gql`
         node {
           id
           title
+          platform
           primaryAgent
           status
           summary
           taskId
+          projectKey
+          projectName
           updatedAt
         }
       }
@@ -177,6 +189,8 @@ const ACTION_CENTER_OVERVIEW = gql`
       agentSlug
       priority
       status
+      projectId
+      projectName
       updatedAt
       reviewNote
       workflow {
@@ -199,6 +213,12 @@ const ACTION_CENTER_OVERVIEW = gql`
         summary
         platform
       }
+    }
+    workspaceProjects {
+      id
+      key
+      name
+      isBuiltin
     }
   }
 `
@@ -254,38 +274,36 @@ const readEvaluationToolPreference = () => {
   }
 }
 
-const ACTIVE_STATUS_PRIORITY = {
-  WAITING_CONFIRMATION: 3,
-  RUNNING: 2,
-  QUEUED: 1,
+const getAgentRuntimeState = ({
+  activeTasks = [],
+  activeTask,
+  loading,
+  error,
+}) => {
+  const tasks =
+    activeTasks.length > 0 ? activeTasks : activeTask ? [activeTask] : []
+  const primaryTask = tasks[0] || null
+  if (!primaryTask && loading) {
+    return { label: '同步中', tone: 'syncing', task: null, tasks: [] }
+  }
+  if (!primaryTask && error) {
+    return { label: '状态未知', tone: 'unknown', task: null, tasks: [] }
+  }
+  if (!primaryTask) {
+    return { label: '空闲', tone: 'idle', task: null, tasks: [] }
+  }
+  if (primaryTask.status === 'WAITING_CONFIRMATION') {
+    return { label: '待确认', tone: 'waiting', task: primaryTask, tasks }
+  }
+  return {
+    label: primaryTask.status === 'QUEUED' ? '排队中' : '工作中',
+    tone: 'working',
+    task: primaryTask,
+    tasks,
+  }
 }
 
-const getAgentRuntimeState = ({ activeTask, loading, error }) => {
-  if (!activeTask && loading) {
-    return { label: '同步中', tone: 'syncing', task: null }
-  }
-  if (!activeTask && error) {
-    return { label: '状态未知', tone: 'unknown', task: null }
-  }
-  if (!activeTask) {
-    return { label: '空闲', tone: 'idle', task: null }
-  }
-  if (activeTask.status === 'WAITING_CONFIRMATION') {
-    return { label: '待确认', tone: 'waiting', task: activeTask }
-  }
-  return { label: '工作中', tone: 'working', task: activeTask }
-}
-
-const WORKSPACE_VIEWS = new Set([
-  'overview',
-  'tasks',
-  'actions',
-  'runs',
-  'report',
-  'market',
-  'apps',
-  'health',
-])
+const WORKSPACE_VIEWS = new Set(Object.keys(WORKSPACE_VIEW_META))
 
 const initialWorkspaceView = () => {
   if (typeof window === 'undefined') return 'overview'
@@ -293,15 +311,52 @@ const initialWorkspaceView = () => {
   return WORKSPACE_VIEWS.has(view) ? view : 'overview'
 }
 
+const SETTINGS_TABS = new Set([
+  'health',
+  'appearance',
+  'actions',
+  'workflows',
+  'ops-presets',
+  'projects',
+  'knowledge',
+])
+
+const initialSettingsTab = () => {
+  if (typeof window === 'undefined') return 'health'
+  const tab = new URLSearchParams(window.location.search).get('tab')
+  return SETTINGS_TABS.has(tab) ? tab : 'health'
+}
+
 const initialTaskAgent = () => {
   if (typeof window === 'undefined') return null
   return new URLSearchParams(window.location.search).get('agent')
 }
 
-function App() {
+const initialTaskOpenRequest = () => {
+  if (typeof window === 'undefined') return null
+  const params = new URLSearchParams(window.location.search)
+  const taskId = params.get('taskId')
+  if (!taskId) return null
+  return { taskId, section: params.get('section') || 'brief' }
+}
+
+const surfaceMode = () => {
+  if (typeof window === 'undefined') return 'workspace'
+  const surface = new URLSearchParams(window.location.search).get('surface')
+  if (surface === 'launcher' || surface === 'tray') return surface
+  return 'workspace'
+}
+
+function WorkspaceApp() {
   const { theme, toggleTheme } = useTheme()
   const { user, logout } = useAuth()
+  const apolloClient = useApolloClient()
   const [workspaceView, setWorkspaceView] = useState(initialWorkspaceView)
+  const [settingsTab, setSettingsTab] = useState(initialSettingsTab)
+  const [refreshing, setRefreshing] = useState(false)
+  const showRuntime =
+    workspaceView === 'overview' || workspaceView === 'agent-office'
+  const [runAgent, setRunAgent] = useState(initialTaskAgent)
   const [directoryMode, setDirectoryMode] = useState('office')
   const [activeGroup, setActiveGroup] = useState('全部岗位')
   const [query, setQuery] = useState('')
@@ -309,10 +364,17 @@ function App() {
   const [selectedId, setSelectedId] = useState('main')
   const [detailOpen, setDetailOpen] = useState(false)
   const [taskDraft, setTaskDraft] = useState(null)
-  const [taskOpenRequest, setTaskOpenRequest] = useState(null)
+  const [taskFilterRequest, setTaskFilterRequest] = useState(null)
+  const [taskOpenRequest, setTaskOpenRequest] = useState(initialTaskOpenRequest)
   const [copyNotice, setCopyNotice] = useState('')
   const [copiedCommand, setCopiedCommand] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [quickLauncherState, setQuickLauncherState] = useState({
+    open: false,
+    initialInput: '',
+    autoSubmit: false,
+    token: 0,
+  })
   const [pendingEvaluation, setPendingEvaluation] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showSkills, setShowSkills] = useState(false)
@@ -338,9 +400,40 @@ function App() {
     }
   }, [])
 
+  const openQuickLauncher = useCallback(
+    (initialInput = '', options = {}) => {
+      rememberFocus()
+      setCommandPaletteOpen(false)
+      setQuickLauncherState({
+        open: true,
+        initialInput,
+        autoSubmit: Boolean(options.autoSubmit),
+        token: Date.now(),
+      })
+    },
+    [rememberFocus]
+  )
+
+  const closeQuickLauncher = useCallback(() => {
+    setQuickLauncherState((state) => ({
+      ...state,
+      open: false,
+      autoSubmit: false,
+    }))
+    restoreFocus()
+  }, [restoreFocus])
+
   const navigateView = useCallback((nextView, options = {}) => {
     const target = WORKSPACE_VIEWS.has(nextView) ? nextView : 'overview'
     setWorkspaceView(target)
+    setRunAgent(options.runAgent || null)
+    const nextSettingsTab =
+      target === 'health' && SETTINGS_TABS.has(options.settingsTab)
+        ? options.settingsTab
+        : target === 'health'
+          ? 'health'
+          : null
+    if (nextSettingsTab) setSettingsTab(nextSettingsTab)
     setSidebarOpen(false)
     if (!options.keepDetail) {
       setDetailOpen(false)
@@ -348,10 +441,18 @@ function App() {
     if (typeof window !== 'undefined' && !options.skipHistory) {
       try {
         const url = new URL(window.location.href)
+        if (options.runAgent) url.searchParams.set('agent', options.runAgent)
+        else if (target === 'runs' || url.searchParams.get('view') === 'runs')
+          url.searchParams.delete('agent')
         if (target === 'overview') {
           url.searchParams.delete('view')
         } else {
           url.searchParams.set('view', target)
+        }
+        if (nextSettingsTab && nextSettingsTab !== 'health') {
+          url.searchParams.set('tab', nextSettingsTab)
+        } else {
+          url.searchParams.delete('tab')
         }
         const nextUrl = `${url.pathname}${url.search}${url.hash}`
         const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
@@ -364,17 +465,32 @@ function App() {
     }
   }, [])
 
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const meta =
-      WORKSPACE_VIEW_META[workspaceView] || WORKSPACE_VIEW_META.overview
-    document.title = `${meta.label} · 个人数字团队`
-  }, [workspaceView])
+  const handleSettingsTabChange = useCallback((nextTab) => {
+    const valid = SETTINGS_TABS.has(nextTab) ? nextTab : 'health'
+    setSettingsTab(valid)
+    if (typeof window === 'undefined') return
+    try {
+      const url = new URL(window.location.href)
+      if (valid === 'health') url.searchParams.delete('tab')
+      else url.searchParams.set('tab', valid)
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${url.search}${url.hash}`
+      )
+    } catch {
+      // Ignore history errors in restricted contexts.
+    }
+  }, [])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
     const handlePopState = () => {
       setWorkspaceView(initialWorkspaceView())
+      setSettingsTab(initialSettingsTab())
+      setRunAgent(initialTaskAgent())
+      const nextTask = initialTaskOpenRequest()
+      if (nextTask) setTaskOpenRequest(nextTask)
       setSidebarOpen(false)
       setDetailOpen(false)
     }
@@ -436,7 +552,7 @@ function App() {
     error: runtimeError,
     refetch: refetchRuntimeStatuses,
   } = useQuery(AGENT_RUNTIME_STATUSES, {
-    skip: workspaceView !== 'overview',
+    skip: !showRuntime,
     fetchPolicy: 'cache-and-network',
     nextFetchPolicy: 'cache-first',
     // 后端每 20s 才会把"已结束但仍标 RUNNING"的轮次同步成 COMPLETED，
@@ -485,7 +601,7 @@ function App() {
   )
 
   useSubscription(AGENT_RUNTIME_CHANGED, {
-    skip: workspaceView !== 'overview',
+    skip: !showRuntime,
     onData: () => void refetchRuntimeStatuses(),
   })
   useSubscription(AGENT_RUNTIME_CHANGED, {
@@ -586,32 +702,15 @@ function App() {
     }
   }
 
-  const activeTasksByAgent = useMemo(() => {
-    const activeTasks = new Map()
-    for (const edge of runtimeData?.taskRuns?.edges || []) {
-      const task = edge.node
-      const current = activeTasks.get(task.primaryAgent)
-      const taskPriority = ACTIVE_STATUS_PRIORITY[task.status] || 0
-      const currentPriority = current
-        ? ACTIVE_STATUS_PRIORITY[current.status] || 0
-        : -1
-      const isNewerAtSamePriority =
-        current &&
-        taskPriority === currentPriority &&
-        new Date(task.updatedAt).getTime() >
-          new Date(current.updatedAt).getTime()
-
-      if (!current || taskPriority > currentPriority || isNewerAtSamePriority) {
-        activeTasks.set(task.primaryAgent, task)
-      }
-    }
-    return activeTasks
-  }, [runtimeData])
+  const activeTasksByAgent = useMemo(
+    () => groupActiveTasksByAgent(runtimeData?.taskRuns?.edges),
+    [runtimeData]
+  )
 
   const runtimeStateFor = useCallback(
     (agent) =>
       getAgentRuntimeState({
-        activeTask: activeTasksByAgent.get(agent.slug),
+        activeTasks: activeTasksByAgent.get(agent.slug) || [],
         loading: runtimeLoading && !runtimeData,
         error: runtimeError && !runtimeData,
       }),
@@ -619,7 +718,7 @@ function App() {
   )
 
   useEffect(() => {
-    if (workspaceView !== 'overview') return
+    if (!showRuntime) return
     if (runtimeError && !runtimeData) {
       setSystemState({ tone: 'danger', label: '运行时不可用' })
       return
@@ -629,7 +728,7 @@ function App() {
       return
     }
 
-    const activeTasks = [...activeTasksByAgent.values()]
+    const activeTasks = [...activeTasksByAgent.values()].flat()
     if (activeTasks.some((task) => task.status === 'WAITING_CONFIRMATION')) {
       setSystemState({ tone: 'warning', label: '等待确认' })
     } else if (activeTasks.length > 0) {
@@ -642,7 +741,7 @@ function App() {
     runtimeData,
     runtimeError,
     runtimeLoading,
-    workspaceView,
+    showRuntime,
   ])
 
   const filtered = useMemo(
@@ -751,19 +850,71 @@ function App() {
     }
   }, [evaluation.open])
 
+  useFocusTrap(
+    detailPanelRef,
+    detailOpen &&
+      !documentState.open &&
+      !evaluation.open &&
+      !commandPaletteOpen &&
+      !quickLauncherState.open
+  )
+  useFocusTrap(
+    documentModalRef,
+    documentState.open && !commandPaletteOpen && !quickLauncherState.open
+  )
+  useFocusTrap(
+    evaluationModalRef,
+    evaluation.open && !commandPaletteOpen && !quickLauncherState.open
+  )
+
+  const handleRefreshWorkspace = useCallback(async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      await Promise.allSettled([
+        apolloClient.refetchQueries({ include: 'active' }),
+        showRuntime ? refetchRuntimeStatuses() : Promise.resolve(),
+        refetchActionCenter(),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
+  }, [
+    apolloClient,
+    refetchActionCenter,
+    refetchRuntimeStatuses,
+    refreshing,
+    showRuntime,
+  ])
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
     const handleGlobalKeyDown = (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        setQuickLauncherState((state) =>
+          state.open ? { ...state, open: false, autoSubmit: false } : state
+        )
         setCommandPaletteOpen((open) => {
           if (!open) rememberFocus()
           return !open
         })
         return
       }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
+        event.preventDefault()
+        if (quickLauncherState.open) {
+          closeQuickLauncher()
+        } else {
+          openQuickLauncher()
+        }
+        return
+      }
       if (event.key !== 'Escape') return
-      if (commandPaletteOpen) {
+      if (quickLauncherState.open) {
+        event.preventDefault()
+        closeQuickLauncher()
+      } else if (commandPaletteOpen) {
         event.preventDefault()
         setCommandPaletteOpen(false)
         restoreFocus()
@@ -789,10 +940,13 @@ function App() {
   }, [
     closeAgentDocument,
     closeDetail,
+    closeQuickLauncher,
     commandPaletteOpen,
     detailOpen,
     documentState.open,
     evaluation.open,
+    openQuickLauncher,
+    quickLauncherState.open,
     rememberFocus,
     restoreFocus,
     sidebarOpen,
@@ -865,6 +1019,7 @@ function App() {
 
   return (
     <div className={`app-shell view-${workspaceView}`}>
+      <Metadata title={WORKSPACE_VIEW_META[workspaceView].label} />
       <button
         type="button"
         className={`sidebar-backdrop ${sidebarOpen ? 'visible' : ''}`}
@@ -875,11 +1030,9 @@ function App() {
       />
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">
-            <Command size={17} strokeWidth={2.1} />
-          </div>
+          <img className="brand-mark" src="/flock.svg" alt="" />
           <div>
-            <strong>个人数字团队</strong>
+            <strong>Flock</strong>
             <small>数字办公室</small>
           </div>
           <button
@@ -904,11 +1057,29 @@ function App() {
           </button>
           <button
             type="button"
+            className={
+              workspaceView === 'agent-office' ? 'nav-item active' : 'nav-item'
+            }
+            aria-current={workspaceView === 'agent-office' ? 'page' : undefined}
+            onClick={() => navigateView('agent-office')}
+          >
+            <Box size={16} aria-hidden="true" /> Agent Office
+          </button>
+          <button
+            type="button"
             className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`}
             aria-current={workspaceView === 'tasks' ? 'page' : undefined}
             onClick={() => navigateView('tasks')}
           >
             <ListChecks size={16} aria-hidden="true" /> 任务
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${workspaceView === 'runbooks' ? 'active' : ''}`}
+            aria-current={workspaceView === 'runbooks' ? 'page' : undefined}
+            onClick={() => navigateView('runbooks')}
+          >
+            <Rocket size={16} aria-hidden="true" /> 场景快启
           </button>
           <button
             type="button"
@@ -960,28 +1131,12 @@ function App() {
             type="button"
             className={`nav-item ${workspaceView === 'health' ? 'active' : ''}`}
             aria-current={workspaceView === 'health' ? 'page' : undefined}
-            onClick={() => navigateView('health')}
+            onClick={() => navigateView('health', { settingsTab: 'health' })}
           >
-            <Settings size={16} aria-hidden="true" /> 能力健康
+            <Settings size={16} aria-hidden="true" /> 设置与健康
           </button>
         </nav>
         <div className="sidebar-footer">
-          <button
-            type="button"
-            className="theme-toggle"
-            aria-pressed={theme === 'dark'}
-            onClick={toggleTheme}
-          >
-            {theme === 'dark' ? (
-              <Sun size={15} aria-hidden="true" />
-            ) : (
-              <Moon size={15} aria-hidden="true" />
-            )}
-            {theme === 'dark' ? '浅色模式' : '深色模式'}
-          </button>
-          <div className={`sync-status ${systemState.tone}`} role="status">
-            <span className="pulse" aria-hidden="true" /> {systemState.label}
-          </div>
           <div className="profile">
             <div className="avatar" aria-hidden="true">
               {(user?.username || 'F').slice(0, 1).toUpperCase()}
@@ -1009,7 +1164,13 @@ function App() {
             rememberFocus()
             setCommandPaletteOpen(true)
           }}
+          onOpenQuickLauncher={() => openQuickLauncher()}
           onNavigate={navigateView}
+          onRefresh={handleRefreshWorkspace}
+          refreshing={refreshing}
+          onOpenSettings={() =>
+            navigateView('health', { settingsTab: 'appearance' })
+          }
         />
 
         {workspaceView === 'overview' ? (
@@ -1054,7 +1215,14 @@ function App() {
                   }
                 />
               </div>
-              <TaskPulse onOpenTasks={() => navigateView('tasks')} />
+              <TaskPulse
+                onOpenTasks={(filter) => {
+                  setTaskFilterRequest(
+                    filter ? { ...filter, token: Date.now() } : null
+                  )
+                  navigateView('tasks')
+                }}
+              />
               <div className="section-heading">
                 <div>
                   <div className="section-kicker">数字员工</div>
@@ -1264,10 +1432,20 @@ function App() {
               )}
             </section>
           </>
+        ) : workspaceView === 'agent-office' ? (
+          <AgentOffice
+            agents={agents}
+            runtimeStateFor={runtimeStateFor}
+            selectedId={detailOpen ? selectedId : null}
+            onSelect={selectAgent}
+            error={Boolean(runtimeError)}
+            onRetry={refetchRuntimeStatuses}
+          />
         ) : workspaceView === 'actions' ? (
           <ActionCenter
             model={actionCenterModel}
             loading={actionCenterLoading}
+            projects={actionCenterData?.workspaceProjects || []}
             onNavigate={(view, request) => {
               setTaskOpenRequest(request || null)
               navigateView(view)
@@ -1282,23 +1460,74 @@ function App() {
             createRequest={taskDraft}
             onCreateRequestHandled={() => setTaskDraft(null)}
             openRequest={taskOpenRequest}
-            onOpenRequestHandled={() => setTaskOpenRequest(null)}
+            onOpenRequestHandled={() => {
+              setTaskOpenRequest(null)
+              if (typeof window === 'undefined') return
+              try {
+                const url = new URL(window.location.href)
+                if (
+                  url.searchParams.has('taskId') ||
+                  url.searchParams.has('section')
+                ) {
+                  url.searchParams.delete('taskId')
+                  url.searchParams.delete('section')
+                  window.history.replaceState(
+                    window.history.state,
+                    '',
+                    `${url.pathname}${url.search}${url.hash}`
+                  )
+                }
+              } catch {
+                // Ignore history errors in restricted contexts.
+              }
+            }}
+            filterRequest={taskFilterRequest}
+            onFilterRequestHandled={() => setTaskFilterRequest(null)}
             onTaskChanged={() => void refetchActionCenter()}
+          />
+        ) : workspaceView === 'runbooks' ? (
+          <RunbookCenter
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenOpsPresets={() =>
+              navigateView('health', { settingsTab: 'ops-presets' })
+            }
+            onOpenTask={(taskId) => {
+              setTaskOpenRequest({ taskId, section: 'runs' })
+              navigateView('tasks')
+            }}
           />
         ) : workspaceView === 'market' ? (
           <SkillMarket onOpenSidebar={() => setSidebarOpen(true)} />
         ) : workspaceView === 'apps' ? (
           <RemoteApps onOpenSidebar={() => setSidebarOpen(true)} />
         ) : workspaceView === 'health' ? (
-          <CapabilityHealthCenter onOpenSidebar={() => setSidebarOpen(true)} />
+          <CapabilityHealthCenter
+            onOpenSidebar={() => setSidebarOpen(true)}
+            initialTab={settingsTab}
+            onTabChange={handleSettingsTabChange}
+          />
         ) : workspaceView === 'report' ? (
           <WeeklyReport onOpenSidebar={() => setSidebarOpen(true)} />
         ) : (
-          <TaskRuntimeCell
-            onSystemState={setSystemState}
-            onOpenSidebar={() => setSidebarOpen(true)}
-            initialAgentFilter={initialTaskAgent()}
-          />
+          <>
+            {runAgent && (
+              <button
+                type="button"
+                className="detail-action-chip"
+                onClick={() => navigateView('runs')}
+              >
+                {agents.find((agent) => agent.slug === runAgent)?.name ||
+                  runAgent}{' '}
+                · 清除岗位筛选 <X size={14} aria-hidden="true" />
+              </button>
+            )}
+            <TaskRuntimeCell
+              key={runAgent}
+              onSystemState={setSystemState}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              initialAgentFilter={runAgent}
+            />
+          </>
         )}
       </main>
 
@@ -1370,6 +1599,17 @@ function App() {
             <ArrowRight size={16} aria-hidden="true" />
           </button>
           <div className="detail-secondary-actions">
+            {workspaceView === 'agent-office' && (
+              <button
+                type="button"
+                className="detail-action-chip"
+                onClick={() =>
+                  navigateView('runs', { runAgent: selected.slug })
+                }
+              >
+                <Activity size={14} aria-hidden="true" /> 运行记录
+              </button>
+            )}
             <button
               type="button"
               className="detail-action-chip"
@@ -1424,17 +1664,10 @@ function App() {
           <span className="detail-label">岗位使命</span>
           <p>{selected.role}</p>
         </div>
-        {selectedRuntimeState.task && (
-          <div className="detail-block">
-            <span className="detail-label">当前任务</span>
-            <div className="detail-current-task">
-              <strong>{selectedRuntimeState.task.title}</strong>
-              <span>
-                {formatTaskStage(selectedRuntimeState.task.currentStage)}
-              </span>
-            </div>
-          </div>
-        )}
+        <AgentCurrentTasks
+          tasks={selectedRuntimeState.tasks}
+          formatStage={formatTaskStage}
+        />
         <div className="detail-block">
           <span className="detail-label">触发条件</span>
           <div className="trigger-box">{selected.trigger}</div>
@@ -1638,6 +1871,19 @@ function App() {
           restoreFocus()
         }}
         onNavigate={(view) => navigateView(view)}
+        onOpenAppearance={() =>
+          navigateView('health', { settingsTab: 'appearance' })
+        }
+        onTriggerAction={(action) => {
+          if (action.kind === 'open-actions') {
+            navigateView('actions')
+            return
+          }
+          openQuickLauncher(`${action.alias} `)
+        }}
+        onRunQuickCommand={(rawInput, opts) =>
+          openQuickLauncher(rawInput, opts)
+        }
         onSelectAgent={(agent) => {
           navigateView('overview', { keepDetail: true })
           selectAgent(agent)
@@ -1645,8 +1891,55 @@ function App() {
         onToggleTheme={toggleTheme}
         onCreateTask={startQuickTask}
       />
+      {quickLauncherState.open && (
+        <div
+          className="modal-backdrop quick-launcher-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeQuickLauncher()
+          }}
+        >
+          <QuickLauncher
+            embedded
+            initialInput={quickLauncherState.initialInput}
+            autoSubmit={quickLauncherState.autoSubmit}
+            requestToken={quickLauncherState.token}
+            onClose={closeQuickLauncher}
+            onNavigateMain={(target) => {
+              if (target?.taskId) {
+                setTaskOpenRequest({
+                  taskId: target.taskId,
+                  section: target.section || 'brief',
+                })
+              }
+              navigateView(target?.view || 'overview')
+            }}
+          />
+        </div>
+      )}
     </div>
   )
+}
+
+function App() {
+  const mode = surfaceMode()
+  if (mode === 'launcher') {
+    return (
+      <>
+        <Metadata title="快速命令条" />
+        <QuickLauncher />
+      </>
+    )
+  }
+  if (mode === 'tray') {
+    return (
+      <>
+        <Metadata title="菜单栏面板" />
+        <TrayPopover />
+      </>
+    )
+  }
+  return <WorkspaceApp />
 }
 
 export default App

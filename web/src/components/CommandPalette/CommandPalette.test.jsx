@@ -1,6 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 
+import { copyText } from 'src/lib/clipboard'
+
 import CommandPalette from './CommandPalette'
+
+jest.mock('src/lib/clipboard', () => ({
+  copyText: jest.fn().mockResolvedValue(true),
+}))
 
 const mockAgents = [
   {
@@ -28,6 +34,28 @@ const mockAgents = [
 ]
 
 describe('CommandPalette', () => {
+  it('opens Agent Office from a keyboard search', () => {
+    const onNavigate = jest.fn()
+    render(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={onNavigate}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: /搜索命令/ })
+    fireEvent.change(input, { target: { value: 'Agent Office' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('agent-office')
+  })
+
   it('filters views and agents and executes selection with keyboard', () => {
     const onSelectAgent = jest.fn()
     const onClose = jest.fn()
@@ -79,5 +107,88 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('status')).toHaveTextContent('没有找到')
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens appearance settings when searching for accent color', () => {
+    const onOpenAppearance = jest.fn()
+    render(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={jest.fn()}
+        onOpenAppearance={onOpenAppearance}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: /搜索命令/ })
+    fireEvent.change(input, { target: { value: '主题色' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(onOpenAppearance).toHaveBeenCalledTimes(1)
+  })
+
+  it('triggers pinned registry action when searching by short alias', () => {
+    const onTriggerAction = jest.fn()
+    render(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={jest.fn()}
+        onTriggerAction={onTriggerAction}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: /搜索命令/ })
+    fireEvent.change(input, { target: { value: '修复问题闭环' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(onTriggerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'fix', alias: '修' })
+    )
+  })
+
+  it('dispatches parameterized quick commands on Enter and copies L0 context on Shift+Enter', async () => {
+    const onRunQuickCommand = jest.fn()
+    render(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={jest.fn()}
+        onRunQuickCommand={onRunQuickCommand}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: /搜索命令/ })
+    fireEvent.change(input, { target: { value: '修 登录超时' } })
+    expect(screen.getByText(/执行指令：/)).toBeInTheDocument()
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(copyText).toHaveBeenCalled()
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '已复制前台上下文'
+    )
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onRunQuickCommand).toHaveBeenCalledWith('修 登录超时', {
+      autoSubmit: true,
+    })
   })
 })

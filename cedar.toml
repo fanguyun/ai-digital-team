@@ -9,7 +9,7 @@
 # https://cedarjs.com/docs/app-configuration-cedar-toml
 
 [web]
-  title = "个人数字团队"
+  title = "Flock"
   host = "127.0.0.1"
   port = 8900
   apiUrl = "/.api/functions"

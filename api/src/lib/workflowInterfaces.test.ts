@@ -16,6 +16,8 @@ import {
 } from 'src/services/tasks/tasks'
 
 jest.mock('src/lib/db', () => ({
+  acquireMutationLock: jest.fn(),
+  lockTaskRun: jest.fn(),
   db: {
     task: { findUnique: jest.fn() },
     taskRun: { findUnique: jest.fn(), update: jest.fn() },

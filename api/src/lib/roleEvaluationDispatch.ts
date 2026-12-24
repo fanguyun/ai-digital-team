@@ -123,7 +123,7 @@ export const reportPathFor = (slug: string, at: Date = new Date()) =>
   `docs/role-evaluations/${slug}-${timestampFor(at)}.md`
 
 export const logPathsFor = (slug: string, at: Date = new Date()) => {
-  const stem = `docs/role-evaluations/logs/${slug}-${timestampFor(at)}`
+  const stem = `vault://logs/evaluations/${slug}-${timestampFor(at)}`
   return {
     log: `${stem}.log`,
     result: `${stem}.result.txt`,

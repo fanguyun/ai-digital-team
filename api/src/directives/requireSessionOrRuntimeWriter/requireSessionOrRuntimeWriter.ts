@@ -20,12 +20,12 @@ export const schema = gql`
 
 type RuntimeContext = {
   currentUser?: { id?: string } | null
-  request?: Request
+  request?: { headers?: { get?: (name: string) => string | null } }
   event?: { headers?: Record<string, string | undefined> }
 }
 
 const authorizationHeader = (context: RuntimeContext) => {
-  const requestAuthorization = context.request?.headers.get('authorization')
+  const requestAuthorization = context.request?.headers?.get?.('authorization')
   const eventHeaders = context.event?.headers
   const eventAuthorization =
     eventHeaders?.authorization ?? eventHeaders?.Authorization
@@ -33,9 +33,9 @@ const authorizationHeader = (context: RuntimeContext) => {
   return requestAuthorization ?? eventAuthorization ?? undefined
 }
 
-const validate: ValidatorDirectiveFunc = ({ context }) => {
-  const runtimeContext = context as RuntimeContext
-
+export const validateSessionOrRuntimeWriter = (
+  runtimeContext: RuntimeContext
+) => {
   try {
     assertAuthenticated(runtimeContext)
     return
@@ -44,6 +44,10 @@ const validate: ValidatorDirectiveFunc = ({ context }) => {
   }
 
   validateRuntimeWriterAuthorization(authorizationHeader(runtimeContext))
+}
+
+const validate: ValidatorDirectiveFunc = ({ context }) => {
+  validateSessionOrRuntimeWriter(context as RuntimeContext)
 }
 
 const requireSessionOrRuntimeWriter = createValidatorDirective(schema, validate)

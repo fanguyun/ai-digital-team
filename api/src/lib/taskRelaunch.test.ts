@@ -19,6 +19,8 @@ import { parseTaskRunOutput } from './taskOutput'
 jest.mock('./taskEnvironment', () => ({ checkTaskEnvironment: jest.fn() }))
 
 jest.mock('./db', () => ({
+  acquireMutationLock: jest.fn(),
+  lockTaskRun: jest.fn(),
   db: {
     task: {
       findUnique: jest.fn(),

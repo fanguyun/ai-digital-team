@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">Flock</title>
+  <path fill="#181C24" d="M44 12H84C105 12 116 23 116 44V84C116 105 105 116 84 116H44C23 116 12 105 12 84V44C12 23 23 12 44 12Z"/>
+  <g fill="#FFFFFF">
+    <path d="M34 40C45 38 56 41 64 49C72 41 83 38 94 40Q79 49 69 62Q64 67 59 62Q49 49 34 40Z"/>
+    <path d="M24 70C31 69 38 71 43 76C48 71 55 69 62 70Q52 77 46 85Q43 88 40 85Q34 77 24 70Z"/>
+    <path d="M66 70C73 69 80 71 85 76C90 71 97 69 104 70Q94 77 88 85Q85 88 82 85Q76 77 66 70Z"/>
+  </g>
+</svg>

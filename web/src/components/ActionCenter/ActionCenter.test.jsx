@@ -65,12 +65,30 @@ jest.mock('@cedarjs/web', () => ({
 }))
 
 describe('inline actions', () => {
-  // antd Modal 依赖 ResizeObserver，jsdom 没有
+  // antd Modal/Select 依赖 ResizeObserver 与 MessageChannel，jsdom 没有
   beforeAll(() => {
     global.ResizeObserver = class {
       observe() {}
       unobserve() {}
       disconnect() {}
+    }
+    if (!global.MessageChannel) {
+      global.MessageChannel = class {
+        constructor() {
+          this.port1 = {
+            onmessage: null,
+            close() {},
+            postMessage: (data) =>
+              setTimeout(() => this.port2.onmessage?.({ data }), 0),
+          }
+          this.port2 = {
+            onmessage: null,
+            close() {},
+            postMessage: (data) =>
+              setTimeout(() => this.port1.onmessage?.({ data }), 0),
+          }
+        }
+      }
     }
   })
 
@@ -223,5 +241,106 @@ describe('inline actions', () => {
 
     await screen.findByText('已按最近一次执行刷新状态')
     expect(refresh).toHaveBeenCalledWith({ variables: { runId: 'run-1' } })
+  })
+
+  it('支持按工作区项目筛选待处理事项并重算统计', async () => {
+    const now = new Date()
+    const model = buildActionCenterModel({
+      now,
+      tasks: [
+        {
+          id: 't1',
+          title: '内置任务',
+          agentSlug: 'main-agent',
+          status: 'AWAITING_REVIEW',
+          projectId: 'proj-1',
+          projectName: '个人数字团队',
+          updatedAt: now,
+        },
+        {
+          id: 't2',
+          title: 'Flock 审批',
+          agentSlug: 'software-engineer-agent',
+          status: 'AWAITING_APPROVAL',
+          projectId: 'proj-2',
+          projectName: 'Flock 客户端',
+          updatedAt: now,
+        },
+      ],
+      skills: [{ name: 'audit', updatable: true }],
+    })
+
+    render(
+      <ActionCenter
+        model={model}
+        projects={[
+          {
+            id: 'proj-1',
+            key: 'digital-team',
+            name: '个人数字团队',
+            isBuiltin: true,
+          },
+          {
+            id: 'proj-2',
+            key: 'flock-app',
+            name: 'Flock 客户端',
+            isBuiltin: false,
+          },
+        ]}
+        onNavigate={() => {}}
+      />
+    )
+
+    expect(screen.getByText('内置任务')).toBeInTheDocument()
+    expect(screen.getByText('Flock 审批')).toBeInTheDocument()
+
+    const select = screen.getByLabelText('筛选工作区项目')
+    fireEvent.mouseDown(select)
+    fireEvent.click(await screen.findByTitle('Flock 客户端'))
+
+    expect(screen.getByText('Flock 审批')).toBeInTheDocument()
+    expect(screen.queryByText('内置任务')).not.toBeInTheDocument()
+    expect(screen.queryByText('1 个 Skill 可更新')).not.toBeInTheDocument()
+  })
+
+  it('支持按本地 Agent 工具筛选并展示工具标签与空态提示', async () => {
+    const now = new Date()
+    const model = buildActionCenterModel({
+      now,
+      taskRuns: [
+        {
+          id: 'r-codex',
+          title: 'Codex 失败任务',
+          platform: 'codex',
+          primaryAgent: 'software-engineer-agent',
+          status: 'FAILED',
+          updatedAt: now,
+        },
+        {
+          id: 'r-dsh',
+          title: 'DSH 待确认任务',
+          platform: 'deepseek-harness',
+          primaryAgent: 'main-agent',
+          status: 'WAITING_CONFIRMATION',
+          updatedAt: now,
+        },
+      ],
+    })
+
+    render(<ActionCenter model={model} onNavigate={() => {}} />)
+
+    expect(screen.getByText('Codex')).toBeInTheDocument()
+    expect(screen.getByText('DSH')).toBeInTheDocument()
+
+    const select = screen.getByLabelText('筛选本地 Agent 工具')
+    fireEvent.mouseDown(select)
+    fireEvent.click(await screen.findByTitle('Codex'))
+
+    expect(screen.getByText('Codex 失败任务')).toBeInTheDocument()
+    expect(screen.queryByText('DSH 待确认任务')).not.toBeInTheDocument()
+
+    fireEvent.mouseDown(select)
+    fireEvent.click(await screen.findByTitle('Antigravity (agy)'))
+    expect(screen.getByText('当前筛选条件下没有待处理事项')).toBeInTheDocument()
   })
 })

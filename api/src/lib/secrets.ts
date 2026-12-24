@@ -4,10 +4,18 @@ import {
   createHash,
   randomBytes,
 } from 'node:crypto'
+import path from 'node:path'
+
+import { readText, storeText } from '../../db/sqlite-content.cjs'
 
 const VERSION = 'v1'
 const IV_BYTES = 12
 const MIN_SECRET_LENGTH = 32
+
+const localVault = () =>
+  process.env.PDT_DESKTOP_MODE === '1' && process.env.PDT_DATA_DIR
+    ? path.join(process.env.PDT_DATA_DIR, 'secrets')
+    : undefined
 
 export class SecretConfigError extends Error {
   constructor(message: string) {
@@ -37,15 +45,17 @@ export const encryptSecret = (plain: string, key: Buffer) => {
   const cipher = createCipheriv('aes-256-gcm', key, iv)
   const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
   const tag = cipher.getAuthTag()
-  return [VERSION, encode(iv), encode(tag), encode(data)].join('.')
+  const encrypted = [VERSION, encode(iv), encode(tag), encode(data)].join('.')
+  return storeText(localVault(), encrypted)
 }
 
 /** 解密失败（密钥轮换、密文被改）返回 null，由调用方按"令牌不可用"处理 */
 export const decryptSecret = (cipherText: string | null, key: Buffer) => {
   if (!cipherText) return null
-  const [version, iv, tag, payload] = cipherText.split('.')
-  if (version !== VERSION || !iv || !tag || !payload) return null
   try {
+    const encrypted = readText(localVault(), cipherText)
+    const [version, iv, tag, payload] = encrypted.split('.')
+    if (version !== VERSION || !iv || !tag || !payload) return null
     const decipher = createDecipheriv('aes-256-gcm', key, decode(iv))
     decipher.setAuthTag(decode(tag))
     return Buffer.concat([

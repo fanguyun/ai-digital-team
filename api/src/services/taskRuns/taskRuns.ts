@@ -7,7 +7,7 @@ import type {
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
-import { db } from 'src/lib/db'
+import { db, lockTaskRun, storageProvider } from 'src/lib/db'
 import { syncDeepSeekSessions } from 'src/lib/deepseekSessionSync'
 import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import { publishTaskRun, type TaskRuntimePubSub } from 'src/lib/runtimeEvents'
@@ -74,6 +74,11 @@ const normalizeFilterText = (value?: string | null) => {
   return normalized || undefined
 }
 
+const containsText = (value: string) =>
+  storageProvider === 'postgresql'
+    ? { contains: value, mode: 'insensitive' as const }
+    : { contains: value }
+
 const isUniqueConstraintError = (error: unknown) =>
   typeof error === 'object' &&
   error !== null &&
@@ -98,7 +103,7 @@ export const taskRuns = async (
     first = DEFAULT_PAGE_SIZE,
     skip = 0,
   }: {
-    filter?: TaskRunFilter | null
+    filter?: (TaskRunFilter & { projectKey?: string | null }) | null
     after?: string | null
     first?: number | null
     skip?: number | null
@@ -113,28 +118,50 @@ export const taskRuns = async (
   const cursor = after ? decodeCursor(after) : undefined
   const platform = normalizeFilterText(filter?.platform)
   const primaryAgent = normalizeFilterText(filter?.primaryAgent)
+  const projectKey = normalizeFilterText(filter?.projectKey)
   const search = normalizeFilterText(filter?.search)
   const statuses = filter?.statuses?.length
     ? (filter.statuses as TaskRunStatusValue[])
     : undefined
 
+  let projectWhere: Prisma.TaskRunWhereInput | undefined
+  if (projectKey) {
+    const project = await db.workspaceProject?.findFirst?.({
+      where: { OR: [{ key: projectKey }, { id: projectKey }] },
+      select: { id: true, key: true, name: true },
+    })
+    projectWhere = project
+      ? {
+          OR: [
+            { projectKey: project.key },
+            ...(project.name ? [{ projectName: project.name }] : []),
+            { task: { projectId: project.id } },
+          ],
+        }
+      : { projectKey }
+  }
+
   const searchWhere: Prisma.TaskRunWhereInput = search
     ? {
         OR: [
-          { title: { contains: search, mode: 'insensitive' } },
-          { summary: { contains: search, mode: 'insensitive' } },
-          { primaryAgent: { contains: search, mode: 'insensitive' } },
-          { platform: { contains: search, mode: 'insensitive' } },
+          { title: containsText(search) },
+          { summary: containsText(search) },
+          { primaryAgent: containsText(search) },
+          { platform: containsText(search) },
         ],
       }
     : {}
 
-  // statusCounts 的统计口径：与 search/platform/primaryAgent 一致，但不按
+  const facetConditions: Prisma.TaskRunWhereInput[] = []
+  if (projectWhere) facetConditions.push(projectWhere)
+  if (search) facetConditions.push(searchWhere)
+
+  // statusCounts 的统计口径：与 search/platform/primaryAgent/projectKey 一致，但不按
   // statuses 过滤，这样切换状态时 chips 上的数字始终是「全局」计数。
   const facetWhere: Prisma.TaskRunWhereInput = {
     ...(platform ? { platform } : {}),
     ...(primaryAgent ? { primaryAgent } : {}),
-    ...searchWhere,
+    ...(facetConditions.length ? { AND: facetConditions } : {}),
   }
 
   // totalCount 的口径：全部过滤条件（含 statuses 与 search）。
@@ -844,7 +871,7 @@ export const appendTaskEvent = async (
 
   try {
     const result = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${taskRunId}::uuid FOR UPDATE`
+      await lockTaskRun(tx, taskRunId)
 
       const lockedDuplicate = await tx.taskEvent.findUnique({
         where: { idempotencyKey: input.idempotencyKey.trim() },

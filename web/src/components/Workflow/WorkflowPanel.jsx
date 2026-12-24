@@ -7,6 +7,8 @@ import { useMutation } from '@cedarjs/web'
 import KnowledgePublisher from 'src/components/KnowledgePublisher/KnowledgePublisher'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 
+import agentManifest from '../../../../agents/manifest.json'
+
 import { START } from './WorkflowCreator'
 
 const RETRY = gql`
@@ -24,6 +26,20 @@ const RETRY = gql`
       sourceMode: $sourceMode
       target: $target
     ) {
+      id
+    }
+  }
+`
+const COMPLETE = gql`
+  mutation CompleteWorkflow($taskId: ID!, $version: Int!, $note: String) {
+    completeWorkflow(taskId: $taskId, version: $version, note: $note) {
+      id
+    }
+  }
+`
+const ADVANCE_HUMAN = gql`
+  mutation AdvanceHumanStep($taskId: ID!, $version: Int!, $note: String) {
+    advanceHumanStep(taskId: $taskId, version: $version, note: $note) {
       id
     }
   }
@@ -47,16 +63,30 @@ const labels = {
   PUBLICATION_FAILED: '入库待核对',
 }
 const roleNames = {
-  'main-agent': '数字总经理',
-  'research-knowledge-agent': '研究与知识管理',
-  'content-brand-agent': '内容与品牌运营',
+  ...Object.fromEntries(
+    (agentManifest.agents || []).map((agent) => [agent.slug, agent.name])
+  ),
   user: '人工确认',
   backend: '团队后端',
 }
 export default function WorkflowPanel({ task, onChanged }) {
   const w = task.workflow
+  const isCodeReview = w.templateKey === 'code-review'
+  const isResearch = !w.templateKey || w.templateKey === 'research-knowledge'
+  const isCustom = !isCodeReview && !isResearch
+  const currentStep = w.steps?.[w.currentStep]
+  const hasNextStep = w.currentStep + 1 < (w.steps?.length || 0)
+  const templateTitle =
+    w.definition?.name ||
+    (isCodeReview
+      ? '代码变更审查闭环'
+      : isResearch
+        ? '资料研究与知识沉淀'
+        : w.templateKey)
   const [start] = useMutation(START)
   const [retry] = useMutation(RETRY)
+  const [complete] = useMutation(COMPLETE)
+  const [advanceHuman] = useMutation(ADVANCE_HUMAN)
   const [tool, setTool] = useState('codex')
   const [note, setNote] = useState('')
   const [sourceMode, setSourceMode] = useState(
@@ -121,10 +151,11 @@ export default function WorkflowPanel({ task, onChanged }) {
   return (
     <section aria-label="工作流进度" className="task-plan-box">
       <Flex gap={8} wrap>
-        <strong>资料研究与知识沉淀</strong>
+        <strong>{templateTitle}</strong>
         <Tag>{labels[w.status] || w.status}</Tag>
         <span>
-          模板 v{w.templateVersion} · 自动返工 {w.reworkCount}/1
+          模板 v{w.templateVersion}
+          {isResearch ? ` · 自动返工 ${w.reworkCount}/1` : ''}
         </span>
       </Flex>
       <details open={w.status === 'DRAFT'}>
@@ -284,18 +315,26 @@ export default function WorkflowPanel({ task, onChanged }) {
               placeholder="选择退回步骤"
               value={target}
               onChange={setTarget}
-              options={[
-                {
-                  value: 'research',
-                  label: '资料收集',
-                  disabled: w.currentStep < 1,
-                },
-                {
-                  value: 'draft',
-                  label: '报告成稿',
-                  disabled: w.currentStep < 2,
-                },
-              ]}
+              options={
+                isResearch
+                  ? [
+                      {
+                        value: 'research',
+                        label: '资料收集',
+                        disabled: w.currentStep < 1,
+                      },
+                      {
+                        value: 'draft',
+                        label: '报告成稿',
+                        disabled: w.currentStep < 2,
+                      },
+                    ]
+                  : (w.steps || [])
+                      .filter(
+                        (s) => s.ordinal <= w.currentStep && s.kind === 'AGENT'
+                      )
+                      .map((s) => ({ value: s.key, label: s.name }))
+              }
             />
             <Button
               loading={busy}
@@ -325,7 +364,34 @@ export default function WorkflowPanel({ task, onChanged }) {
           </Flex>
         </div>
       )}
-      {canPublish && (
+      {(isCodeReview || isCustom) &&
+        w.status === 'WAITING_CONFIRMATION' &&
+        (currentStep?.kind === 'HUMAN' || isCodeReview) && (
+          <Flex gap={8} wrap style={{ marginTop: 12 }}>
+            <Button
+              type="primary"
+              loading={busy}
+              onClick={() =>
+                act(() =>
+                  (isCodeReview ? complete : advanceHuman)({
+                    variables: {
+                      taskId: task.id,
+                      version: w.version,
+                      note: note.trim() || undefined,
+                    },
+                  })
+                )
+              }
+            >
+              {isCodeReview
+                ? '确认完成审查'
+                : hasNextStep
+                  ? '确认并继续下一步'
+                  : '确认完成工作流'}
+            </Button>
+          </Flex>
+        )}
+      {isResearch && canPublish && (
         <KnowledgePublisher
           key={report?.artifactId || task.id}
           taskId={task.id}

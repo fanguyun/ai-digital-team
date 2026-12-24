@@ -238,6 +238,7 @@ export const schema = gql`
     statuses: [TaskRunStatus!]
     platform: String
     primaryAgent: String
+    projectKey: String
     search: String
   }
 

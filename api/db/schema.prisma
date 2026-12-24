@@ -368,3 +368,59 @@ model WorkflowAttempt {
   @@index([sessionId])
   @@index([status, startedAt])
 }
+
+model WorkflowTemplate {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  version     Int      @default(1)
+  name        String
+  description String   @default("")
+  alias       String   @default("")
+  defaultTool String   @default("codex")
+  readOnly    Boolean  @default(true)
+  enabled     Boolean  @default(true)
+  steps       Json
+  inputConfig Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled, updatedAt(sort: Desc)])
+}
+
+model OpsPreset {
+  id             String   @id @default(uuid()) @db.Uuid
+  key            String   @unique @db.VarChar(80)
+  name           String   @db.VarChar(120)
+  kubeContext    String   @db.VarChar(200)
+  env            String   @default("staging") @db.VarChar(24)
+  namespacesJson String   @default("[]")
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model RunbookRun {
+  id              String   @id @default(uuid()) @db.Uuid
+  scenarioKey     String   @db.VarChar(60)
+  title           String   @db.VarChar(200)
+  presetKey       String   @db.VarChar(80)
+  presetName      String   @db.VarChar(120)
+  kubeContext     String   @db.VarChar(200)
+  env             String   @db.VarChar(24)
+  namespace       String   @db.VarChar(120)
+  appName         String   @db.VarChar(120)
+  workload        String   @db.VarChar(160)
+  container       String   @db.VarChar(120)
+  status          String   @db.VarChar(32)
+  previousImage   String?  @db.VarChar(300)
+  targetImage     String?  @db.VarChar(300)
+  commandPreview  String?
+  rollbackCommand String?
+  reportPath      String?  @db.VarChar(500)
+  summary         String?
+  error           String?
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([scenarioKey, createdAt(sort: Desc)])
+  @@index([presetKey, createdAt(sort: Desc)])
+}

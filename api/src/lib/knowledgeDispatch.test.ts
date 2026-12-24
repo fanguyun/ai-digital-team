@@ -9,6 +9,8 @@ import {
 import { dispatchTask } from 'src/services/tasks/tasks'
 
 jest.mock('src/lib/db', () => ({
+  acquireMutationLock: jest.fn(),
+  lockTaskRun: jest.fn(),
   db: {
     task: {
       findUnique: jest.fn(),

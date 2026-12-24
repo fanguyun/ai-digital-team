@@ -11,7 +11,8 @@ import path from 'node:path'
 import { UserInputError } from '@cedarjs/graphql-server'
 
 import { assertAuthenticated } from 'src/directives/requireAuth/requireAuth'
-import { db } from 'src/lib/db'
+import { isVaultPath, resolveVaultFile } from 'src/lib/artifactVault'
+import { db, sqliteFile } from 'src/lib/db'
 import { loadKnowledgeSource } from 'src/lib/knowledgeSource'
 import { logger } from 'src/lib/logger'
 import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
@@ -30,6 +31,8 @@ import {
   beginWorkflowPublication,
   syncWorkflowPublication,
 } from 'src/lib/workflowRuntime'
+
+import { readText, storeText } from '../../../db/sqlite-content.cjs'
 
 type Session = { context?: { currentUser?: { id?: string } | null } }
 type PrepareInput = {
@@ -70,13 +73,27 @@ const fingerprint = (source: Awaited<ReturnType<typeof sourceFor>>) =>
   )
 
 const readArtifact = (relative: string) => {
-  const root = realpathSync(resolveRepoRoot())
-  const absolute = realpathSync(path.resolve(root, relative))
-  const canonical = path.relative(root, absolute).split(path.sep).join('/')
-  if (!canonical.startsWith('docs/') || !/\.(md|txt)$/i.test(canonical))
-    throw new UserInputError(
-      '仅支持仓库 docs 目录内的 Markdown 或文本产物；其他正文可复制后手动入库。'
-    )
+  let absolute: string
+  if (isVaultPath(relative)) {
+    try {
+      absolute = resolveVaultFile(relative)
+    } catch {
+      throw new UserInputError('产物文件不存在或路径非法')
+    }
+    if (!/\.(md|txt)$/i.test(absolute)) {
+      throw new UserInputError(
+        '仅支持 Markdown 或文本产物；其他正文可复制后手动入库。'
+      )
+    }
+  } else {
+    const root = realpathSync(resolveRepoRoot())
+    absolute = realpathSync(path.resolve(root, relative))
+    const canonical = path.relative(root, absolute).split(path.sep).join('/')
+    if (!canonical.startsWith('docs/') || !/\.(md|txt)$/i.test(canonical))
+      throw new UserInputError(
+        '仅支持仓库 docs 或本地产物空间内的 Markdown 或文本产物；其他正文可复制后手动入库。'
+      )
+  }
   const descriptor = openSync(
     absolute,
     constants.O_RDONLY | (constants.O_NOFOLLOW || 0)
@@ -248,7 +265,7 @@ export const prepareKnowledgePublication = async (
         artifactId: input.artifactId || null,
         createdBy,
         title: input.title.trim(),
-        markdown,
+        markdown: storeText(sqliteFile, markdown),
         contentHash,
         sourceFingerprint,
         notebookId: input.notebookId,
@@ -288,6 +305,7 @@ export const publishKnowledgePublication = async (
     Date.now() - row.updatedAt.getTime() < 60_000
   )
     throw new UserInputError('正在写入或核对，请稍后刷新，勿重复创建')
+  const markdown = readText(sqliteFile, row.markdown)
   const source = await sourceFor(row.taskId)
   if (fingerprint(source) !== row.sourceFingerprint)
     throw new UserInputError('知识库地址或范围配置已变化，请重新准备并确认文档')
@@ -335,7 +353,7 @@ export const publishKnowledgePublication = async (
         documentId = await client.create(
           row.notebookId,
           row.documentPath,
-          row.markdown
+          markdown
         )
       }
       await db.knowledgePublication.update({
@@ -356,7 +374,7 @@ export const publishKnowledgePublication = async (
       row.contentHash
     if (!contentMatches) {
       const [expected, actual] = await Promise.all([
-        client.render(row.markdown),
+        client.render(markdown),
         client.render(readback.markdown),
       ])
       contentMatches =
@@ -403,6 +421,8 @@ export const publishKnowledgePublication = async (
 }
 
 export const KnowledgePublication = {
+  markdown: (_args: unknown, { root }: { root: { markdown: string } }) =>
+    readText(sqliteFile, root.markdown),
   documentUrl: (
     _args: unknown,
     { root }: { root: { status: string; documentId?: string | null } }

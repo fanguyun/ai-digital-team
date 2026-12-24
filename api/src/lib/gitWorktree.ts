@@ -45,8 +45,12 @@ export const MERGE_STRATEGY = {
 export type MergeStrategy = (typeof MERGE_STRATEGY)[keyof typeof MERGE_STRATEGY]
 
 const DEFAULT_IGNORED_PREFIXES = [
+  'data/artifacts/',
+  'docs/plans/',
   'docs/tasks/logs/',
   'docs/tasks/uploads/',
+  'docs/tasks/workflows/',
+  'docs/role-evaluations/',
   'docs/role-evaluations/logs/',
   '.dsh/',
   'node_modules/',

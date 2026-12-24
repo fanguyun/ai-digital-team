@@ -7,8 +7,10 @@
     "@cedarjs/api": "7.1.0",
     "@cedarjs/graphql-server": "7.1.0",
     "@cedarjs/realtime": "7.1.0",
+    "@prisma/adapter-better-sqlite3": "7.8.0",
     "@prisma/adapter-pg": "7.8.0",
     "@prisma/client": "7.8.0",
+    "better-sqlite3": "12.4.1",
     "graphql": "16.14.2",
     "graphql-tag": "2.12.6",
     "graphql-yoga": "5.21.2",
@@ -16,6 +18,7 @@
     "pg": "8.16.3"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
     "@types/pg": "8.15.5"
   }
 }

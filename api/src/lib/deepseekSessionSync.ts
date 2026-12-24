@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Prisma } from 'api/db/generated/prisma/client.mts'
 
-import { db } from 'src/lib/db'
+import { acquireMutationLock, db, lockTaskRuns } from 'src/lib/db'
 import { logger } from 'src/lib/logger'
 import { publishTaskRun, type TaskRuntimePubSub } from 'src/lib/runtimeEvents'
 
@@ -152,7 +152,7 @@ const syncSession = async (
         !mirror.taskRun.taskId &&
         mirror.taskRun.externalReference === reference
       ) {
-        await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" IN (${parent.id}::uuid, ${mirror.taskRunId}::uuid) ORDER BY "id" FOR UPDATE`
+        await lockTaskRuns(transaction, [parent.id, mirror.taskRunId])
         const safeMirror = await transaction.taskRun.findFirst({
           where: {
             id: mirror.taskRunId,
@@ -230,7 +230,8 @@ const syncSession = async (
       current.inputTokens !== tokens.inputTokens) ||
     (tokens.outputTokens !== null &&
       current.outputTokens !== tokens.outputTokens) ||
-    (tokens.cachedTokens !== null && current.cachedTokens !== tokens.cachedTokens)
+    (tokens.cachedTokens !== null &&
+      current.cachedTokens !== tokens.cachedTokens)
   const taskRunData = {
     title: snapshot.title,
     status: snapshot.status,
@@ -243,7 +244,7 @@ const syncSession = async (
   if (dispatched) {
     const mirror = existingEvent?.taskRun
     const mirrorId = mirror?.id ?? dispatched.id
-    await transaction.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" IN (${dispatched.id}::uuid, ${mirrorId}::uuid) ORDER BY "id" FOR UPDATE`
+    await lockTaskRuns(transaction, [dispatched.id, mirrorId])
     const current = await transaction.taskRun.findUniqueOrThrow({
       where: { id: dispatched.id },
     })
@@ -437,7 +438,7 @@ export const upsertDeepSeekSession = async (
   pubSub?: TaskRuntimePubSub
 ) => {
   const result = await db.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${referenceFor(snapshot)}))::text`
+    await acquireMutationLock(transaction, referenceFor(snapshot))
     return syncSession(snapshot, transaction)
   })
   if (result.changed) await publishTaskRun(pubSub, result.taskRun)

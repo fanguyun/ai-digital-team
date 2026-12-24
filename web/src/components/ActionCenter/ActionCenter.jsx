@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
-import { Input, Modal } from 'antd'
+import { Input, Modal, Select } from 'antd'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +13,8 @@ import {
 } from 'lucide-react'
 
 import { useMutation } from '@cedarjs/web'
+
+import { filterActionCenterModel } from './actionItems'
 
 const APPROVE_PLAN = gql`
   mutation ActionCenterApprovePlan(
@@ -57,14 +59,39 @@ const TYPE_META = {
   skills: { label: 'Skill 更新', icon: PackageOpen },
 }
 
+const TOOL_OPTIONS = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'deepseek-harness', label: 'DeepSeek Harness (dsh)' },
+  { value: 'antigravity', label: 'Antigravity (agy)' },
+  { value: 'runbook', label: '场景快启 (runbook)' },
+]
+
+const TOOL_LABELS = {
+  codex: 'Codex',
+  'deepseek-harness': 'DSH',
+  antigravity: 'AGY',
+  runbook: '场景快启',
+}
+
 function ActionCenter({
   model,
   loading,
+  projects = [],
   onNavigate,
   onRefresh,
   onOpenSidebar,
 }) {
-  const { items, counts } = model
+  const [projectFilter, setProjectFilter] = useState(null)
+  const [toolFilter, setToolFilter] = useState(null)
+  const selectedProject = useMemo(
+    () => projects.find((project) => project.id === projectFilter) || null,
+    [projectFilter, projects]
+  )
+  const filteredModel = useMemo(
+    () => filterActionCenterModel(model, selectedProject, toolFilter),
+    [model, selectedProject, toolFilter]
+  )
+  const { items, counts } = filteredModel
   const [approvePlan] = useMutation(APPROVE_PLAN)
   const [reviewTask] = useMutation(REVIEW_TASK)
   const [refreshRun] = useMutation(REFRESH_RUN)
@@ -239,15 +266,40 @@ function ActionCenter({
           <h1>待处理中心</h1>
           <p>集中查看需要确认、排障或补充维护的事项。</p>
         </div>
-        <button
-          type="button"
-          className="runtime-refresh"
-          onClick={onRefresh}
-          disabled={loading}
-        >
-          <RefreshCw size={15} className={loading ? 'is-spinning' : ''} />
-          刷新
-        </button>
+        <div className="action-center-controls">
+          {projects.length > 0 && (
+            <Select
+              allowClear
+              aria-label="筛选工作区项目"
+              placeholder="全部项目"
+              style={{ minWidth: 160 }}
+              value={projectFilter}
+              onChange={(value) => setProjectFilter(value || null)}
+              options={projects.map((project) => ({
+                value: project.id,
+                label: project.name,
+              }))}
+            />
+          )}
+          <Select
+            allowClear
+            aria-label="筛选本地 Agent 工具"
+            placeholder="全部工具"
+            style={{ minWidth: 168 }}
+            value={toolFilter}
+            onChange={(value) => setToolFilter(value || null)}
+            options={TOOL_OPTIONS}
+          />
+          <button
+            type="button"
+            className="runtime-refresh"
+            onClick={onRefresh}
+            disabled={loading}
+          >
+            <RefreshCw size={15} className={loading ? 'is-spinning' : ''} />
+            刷新
+          </button>
+        </div>
       </header>
 
       <section className="action-summary" aria-label="待处理统计">
@@ -346,8 +398,16 @@ function ActionCenter({
       ) : items.length === 0 ? (
         <div className="action-center-state success">
           <CheckCircle2 size={24} />
-          <strong>目前没有待处理事项</strong>
-          <span>团队运行正常，新的异常或确认请求会集中显示在这里。</span>
+          <strong>
+            {selectedProject || toolFilter
+              ? '当前筛选条件下没有待处理事项'
+              : '目前没有待处理事项'}
+          </strong>
+          <span>
+            {selectedProject || toolFilter
+              ? '可切换其他项目或工具，或清除筛选查看全部事项。'
+              : '团队运行正常，新的异常或确认请求会集中显示在这里。'}
+          </span>
         </div>
       ) : (
         <section className="action-list" aria-label="待处理事项">
@@ -368,6 +428,14 @@ function ActionCenter({
                       {meta.label}
                     </span>
                     <span className="action-agent">{item.agent}</span>
+                    {item.tool && (
+                      <span className="action-project">
+                        {TOOL_LABELS[item.tool] || item.tool}
+                      </span>
+                    )}
+                    {item.projectName && (
+                      <span className="action-project">{item.projectName}</span>
+                    )}
                   </div>
                   <h2>{item.title}</h2>
                   <p>{item.description}</p>

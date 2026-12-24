@@ -1,19 +1,26 @@
 import { randomUUID } from 'node:crypto'
-import {
-  mkdirSync,
-  writeFileSync,
-  existsSync,
-  readFileSync,
-  realpathSync,
-} from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Prisma } from 'api/db/generated/prisma/client.mts'
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
+import {
+  readWorkflowJson,
+  storeWorkflowJson,
+} from '../../db/sqlite-content.cjs'
+
 import { spawnTaskAgent, taskLogPath, type AgentToolId } from './agentDispatch'
-import { db } from './db'
+import {
+  isVaultPath,
+  readVaultOrRepoText,
+  resolveStoredFilePath,
+  resolveVaultFile,
+  toVaultPath,
+  writeVaultFile,
+} from './artifactVault'
+import { acquireMutationLock, db, lockTaskRun, sqliteFile } from './db'
 import { knowledgeContext } from './knowledgeContext'
 import { retrieveKnowledge } from './knowledgeRetrieval'
 import { logger } from './logger'
@@ -30,26 +37,45 @@ import {
 import { parseTaskRunOutput } from './taskOutput'
 import {
   buildWorkflowPrompt,
+  CODE_REVIEW_WORKFLOW,
+  draftWorkflowTemplateFromPrompt,
+  findWorkflowTemplate,
   parseWorkflowOutput,
-  RESEARCH_WORKFLOW,
+  validateWorkflowTemplateInput,
+  WORKFLOW_TEMPLATES,
   WORKFLOW_TIMEOUT,
   workflowHash,
   workflowInputsFor,
   type ResearchInput,
   type WorkflowOutput,
+  type WorkflowStepDefinition,
+  type WorkflowTemplateDefinition,
 } from './workflowDefinition'
 
 const json = (value: unknown) =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue
 export const workflowInclude = {
-  task: true,
+  task: { include: { project: true } },
   steps: {
     orderBy: { ordinal: 'asc' as const },
     include: { attempts: { orderBy: { number: 'desc' as const } } },
   },
 }
-export const getWorkflow = (taskId: string) =>
-  db.taskWorkflow.findUnique({ where: { taskId }, include: workflowInclude })
+export const getWorkflow = async (taskId: string) => {
+  const workflow = await db.taskWorkflow.findUnique({
+    where: { taskId },
+    include: workflowInclude,
+  })
+  if (sqliteFile && workflow) {
+    for (const step of workflow.steps) {
+      for (const attempt of step.attempts) {
+        attempt.input = readWorkflowJson(sqliteFile, attempt.input)
+        attempt.output = readWorkflowJson(sqliteFile, attempt.output)
+      }
+    }
+  }
+  return workflow
+}
 type Workflow = NonNullable<Awaited<ReturnType<typeof getWorkflow>>>
 type Tx = Prisma.TransactionClient
 
@@ -87,7 +113,7 @@ const event = async (
   usage?: { inputTokens?: number; outputTokens?: number; cachedTokens?: number }
 ) => {
   if (!w.runId) return
-  await tx.$queryRaw`SELECT "id" FROM "TaskRun" WHERE "id" = ${w.runId}::uuid FOR UPDATE`
+  await lockTaskRun(tx, w.runId)
   const key = `workflow:${w.id}:${w.version}:${action}`
   if (await tx.taskEvent.findUnique({ where: { idempotencyKey: key } })) return
   const last = await tx.taskEvent.findFirst({
@@ -180,52 +206,233 @@ const setState = async (
     })
 }
 
-export const workflowTemplates = () =>
-  process.env.WORKFLOWS_ENABLED === 'false' ? [] : [RESEARCH_WORKFLOW]
+const mapCustomTemplateRow = (row: {
+  key: string
+  version: number
+  name: string
+  description: string
+  alias: string
+  defaultTool: string
+  readOnly: boolean
+  enabled: boolean
+  steps: unknown
+}): WorkflowTemplateDefinition => ({
+  key: row.key,
+  version: row.version,
+  name: row.name,
+  description: row.description,
+  alias: row.alias,
+  defaultTool: row.defaultTool,
+  readOnly: row.readOnly,
+  enabled: row.enabled,
+  builtin: false,
+  steps: Array.isArray(row.steps)
+    ? (row.steps as WorkflowStepDefinition[])
+    : [],
+})
+
+const loadManifestAgents = () => {
+  const manifestPath = path.join(resolveRepoRoot(), 'agents', 'manifest.json')
+  const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    agents?: Array<{ slug: string; name: string }>
+  }
+  return Array.isArray(parsed.agents) ? parsed.agents : []
+}
+
+const loadCustomTemplateRows = async () => {
+  const model = (
+    db as unknown as {
+      workflowTemplate?: {
+        findMany: (args: unknown) => Promise<
+          Array<{
+            key: string
+            version: number
+            name: string
+            description: string
+            alias: string
+            defaultTool: string
+            readOnly: boolean
+            enabled: boolean
+            steps: unknown
+          }>
+        >
+      }
+    }
+  ).workflowTemplate
+  if (!model?.findMany) return []
+  return model.findMany({ orderBy: { updatedAt: 'desc' } })
+}
+
+export const allWorkflowTemplates = async (): Promise<
+  WorkflowTemplateDefinition[]
+> => {
+  const customRows = await loadCustomTemplateRows()
+  return [...WORKFLOW_TEMPLATES, ...customRows.map(mapCustomTemplateRow)]
+}
+
+export const workflowTemplates = async (): Promise<
+  WorkflowTemplateDefinition[]
+> => {
+  if (process.env.WORKFLOWS_ENABLED === 'false') return []
+  const all = await allWorkflowTemplates()
+  return all.filter((item) => item.enabled !== false)
+}
+
+export const saveWorkflowTemplate = async ({
+  input,
+}: {
+  input: Record<string, unknown>
+}) => {
+  const agents = loadManifestAgents()
+  const validSlugs = new Set(agents.map((agent) => agent.slug))
+  let normalized: WorkflowTemplateDefinition
+  try {
+    normalized = validateWorkflowTemplateInput(input, validSlugs)
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '工作流模板格式无效'
+    )
+  }
+  const existing = await db.workflowTemplate.findUnique({
+    where: { key: normalized.key },
+  })
+  const saved = existing
+    ? await db.workflowTemplate.update({
+        where: { key: normalized.key },
+        data: {
+          name: normalized.name,
+          description: normalized.description || '',
+          alias: normalized.alias || '',
+          defaultTool: normalized.defaultTool || 'codex',
+          readOnly: true,
+          enabled: normalized.enabled !== false,
+          steps: json(normalized.steps),
+          version: { increment: 1 },
+        },
+      })
+    : await db.workflowTemplate.create({
+        data: {
+          key: normalized.key,
+          version: 1,
+          name: normalized.name,
+          description: normalized.description || '',
+          alias: normalized.alias || '',
+          defaultTool: normalized.defaultTool || 'codex',
+          readOnly: true,
+          enabled: normalized.enabled !== false,
+          steps: json(normalized.steps),
+        },
+      })
+  return mapCustomTemplateRow(saved)
+}
+
+export const deleteWorkflowTemplate = async ({ key }: { key: string }) => {
+  if (findWorkflowTemplate(key)) {
+    throw new UserInputError('内置工作流模板不能删除')
+  }
+  const existing = await db.workflowTemplate.findUnique({ where: { key } })
+  if (!existing) throw new UserInputError('工作流模板不存在')
+  await db.workflowTemplate.delete({ where: { key } })
+  return true
+}
+
+export const draftWorkflowTemplate = async ({
+  prompt,
+}: {
+  prompt: string
+}): Promise<WorkflowTemplateDefinition> => {
+  const agents = loadManifestAgents()
+  try {
+    return draftWorkflowTemplateFromPrompt(prompt, agents)
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '无法生成工作流草稿'
+    )
+  }
+}
+
 export const createResearchWorkflow = async (
   input: Record<string, unknown>
 ) => {
-  if (!workflowTemplates().length) throw new UserInputError('工作流入口已停用')
+  const enabledTemplates = await workflowTemplates()
+  if (!enabledTemplates.length) throw new UserInputError('工作流入口已停用')
   const text = (key: string, fallback = '', max = 2000) => {
     const value =
       typeof input[key] === 'string' ? (input[key] as string).trim() : fallback
     if (value.length > max) throw new UserInputError(`${key} 超过${max}字符`)
     return value
   }
-  if (input.templateKey !== RESEARCH_WORKFLOW.key)
-    throw new UserInputError('不支持的工作流模板')
+  const templateKey =
+    typeof input.templateKey === 'string' ? input.templateKey.trim() : ''
+  const template =
+    enabledTemplates.find((item) => item.key === templateKey) || null
+  if (!template) throw new UserInputError('不支持或已停用的工作流模板')
+  const isCodeReview = template.key === CODE_REVIEW_WORKFLOW.key
+  const isBuiltin = Boolean(findWorkflowTemplate(template.key))
+  const projectId = text('projectId', '', 120) || undefined
   const data: ResearchInput = {
     title: text('title', '', 120),
     questions: text('questions'),
-    audience: text('audience', '个人及团队内部', 300),
+    audience: text(
+      'audience',
+      isCodeReview ? '研发与审阅者' : '个人及团队内部',
+      300
+    ),
     scope: text('scope'),
     materials: text('materials', '', 2000),
-    sourceMode: 'knowledge-web',
+    sourceMode: isBuiltin && !isCodeReview ? 'knowledge-web' : 'knowledge',
   }
   if (!data.title || !data.questions || !data.scope)
-    throw new UserInputError('请填写主题、研究问题及范围与时效要求')
+    throw new UserInputError(
+      isCodeReview
+        ? '请填写审查主题、审查重点及改动范围'
+        : isBuiltin
+          ? '请填写主题、研究问题及范围与时效要求'
+          : '请填写任务主题、核心要求及范围说明'
+    )
+  const firstAgentStep = template.steps.find((step) => step.kind === 'AGENT')
   return db.$transaction(async (tx) => {
+    let project: { id: string; name: string } | null = null
+    if (projectId) {
+      project = await tx.workspaceProject.findUnique({
+        where: { id: projectId },
+        select: { id: true, name: true },
+      })
+      if (!project) throw new UserInputError('目标项目不存在')
+    }
     const task = await tx.task.create({
       data: {
         title: data.title,
         brief: `${data.questions}\n范围：${data.scope}`,
-        acceptance: '证据、报告、独立核验齐全；人工确认后思源入库回读一致。',
-        agentSlug: 'main-agent',
+        acceptance: isCodeReview
+          ? '按严重性分级输出代码审查问题清单、依据与修复建议。'
+          : isBuiltin
+            ? '证据、报告、独立核验齐全；人工确认后思源入库回读一致。'
+            : `完成「${template.name}」全部步骤并输出结构化结果。`,
+        agentSlug: isCodeReview
+          ? 'qa-security-engineer-agent'
+          : isBuiltin
+            ? 'main-agent'
+            : firstAgentStep?.agentSlug || 'main-agent',
         status: 'DRAFT',
         readOnly: true,
-        useKnowledge: true,
+        useKnowledge: isBuiltin && !isCodeReview,
+        ...(project ? { projectId: project.id } : {}),
       },
     })
     await tx.taskWorkflow.create({
       data: {
         taskId: task.id,
-        templateKey: RESEARCH_WORKFLOW.key,
-        templateVersion: RESEARCH_WORKFLOW.version,
-        definition: json(RESEARCH_WORKFLOW),
+        templateKey: template.key,
+        templateVersion: template.version,
+        definition: json(template),
         input: json(data),
         steps: {
-          create: RESEARCH_WORKFLOW.steps.map((step, ordinal) => ({
-            ...step,
+          create: template.steps.map((step, ordinal) => ({
+            key: step.key,
+            name: step.name,
+            kind: step.kind,
+            agentSlug: step.agentSlug,
             ordinal,
           })),
         },
@@ -257,6 +464,11 @@ export const startWorkflow = async ({
   }
   await db.$transaction(async (tx) => {
     await claim(tx, w, { status: 'RUNNING', tool })
+    const project = (
+      w.task as {
+        project?: { key?: string | null; name?: string | null } | null
+      } | null
+    )?.project
     const run = await tx.taskRun.create({
       data: {
         taskId,
@@ -267,8 +479,8 @@ export const startWorkflow = async ({
         status: 'RUNNING',
         currentStage: 'INTAKE',
         mode: 'workflow',
-        projectKey: 'digital-team',
-        projectName: '个人数字团队',
+        projectKey: project?.key || 'digital-team',
+        projectName: project?.name || '个人数字团队',
       },
     })
     await tx.taskWorkflow.update({
@@ -287,6 +499,29 @@ export const startWorkflow = async ({
   return db.task.findUniqueOrThrow({ where: { id: taskId } })
 }
 
+const stepDefinitionFor = (w: Workflow, key: string) => {
+  const defSteps = (
+    w.definition as unknown as { steps?: WorkflowStepDefinition[] } | null
+  )?.steps
+  return Array.isArray(defSteps)
+    ? defSteps.find((s) => s.key === key) || null
+    : null
+}
+
+const resolveUpstreamKeys = (w: Workflow, key: string): string[] => {
+  const defStep = stepDefinitionFor(w, key)
+  if (Array.isArray(defStep?.inputFrom)) {
+    return defStep.inputFrom
+  }
+  const builtinKeys = workflowInputsFor(key)
+  if (findWorkflowTemplate(w.templateKey)) return builtinKeys
+  const currentIndex = w.steps.findIndex((s) => s.key === key)
+  const prevAgent = [...w.steps.slice(0, Math.max(0, currentIndex))]
+    .reverse()
+    .find((s) => s.kind === 'AGENT')
+  return prevAgent ? [prevAgent.key] : []
+}
+
 const upstreamFor = (
   w: Workflow,
   key: string
@@ -295,7 +530,7 @@ const upstreamFor = (
   { attemptId: string; contentHash: string; output: Prisma.JsonValue }
 > =>
   Object.fromEntries(
-    workflowInputsFor(key).map((dependency) => {
+    resolveUpstreamKeys(w, key).map((dependency) => {
       const step = w.steps.find((s) => s.key === dependency)
       const attempt = step?.attempts.find(
         (a) => a.number === step.attemptCount && a.status === 'COMPLETED'
@@ -320,14 +555,17 @@ export const advanceWorkflow = async (taskId: string) => {
   const step = w.steps[w.currentStep]
   if (!step) return
   if (step.kind !== 'AGENT') {
-    if (step.key === 'approval' && w.status !== 'WAITING_CONFIRMATION')
+    if (step.kind === 'HUMAN' && w.status !== 'WAITING_CONFIRMATION')
       await db.$transaction(async (tx) => {
-        await setState(
-          tx,
-          w,
-          'WAITING_CONFIRMATION',
-          '研究报告已核验，请预览正文并确认思源笔记本、目录与标题。'
-        )
+        const isCodeReview = w.templateKey === CODE_REVIEW_WORKFLOW.key
+        const isResearchApproval =
+          w.templateKey === 'research-knowledge' && step.key === 'approval'
+        const message = isResearchApproval
+          ? '研究报告已核验，请预览正文并确认思源笔记本、目录与标题。'
+          : isCodeReview
+            ? '代码审查报告已生成，请审阅并确认完成。'
+            : `「${step.name}」等待人工确认，确认后可继续下一步或退回修改。`
+        await setState(tx, w, 'WAITING_CONFIRMATION', message)
         await tx.workflowStep.update({
           where: { id: step.id },
           data: { status: 'WAITING' },
@@ -335,8 +573,12 @@ export const advanceWorkflow = async (taskId: string) => {
         await event(
           tx,
           w,
-          'waiting_publication',
-          '报告已核验，等待人工确认具体入库快照。'
+          isResearchApproval
+            ? 'waiting_publication'
+            : isCodeReview
+              ? 'waiting_review'
+              : 'waiting_human',
+          message
         )
       })
     return
@@ -346,7 +588,7 @@ export const advanceWorkflow = async (taskId: string) => {
     return reconcileAttempt(w, previous)
   if (step.status !== 'PENDING') return
   const upstream = upstreamFor(w, step.key)
-  const review = w.steps[3].attempts.find(
+  const review = w.steps[3]?.attempts?.find(
     (a) =>
       a.status === 'COMPLETED' &&
       (a.output as unknown as WorkflowOutput)?.verdict === 'REWORK'
@@ -358,7 +600,7 @@ export const advanceWorkflow = async (taskId: string) => {
       output: review.output!,
     }
   const attempt = await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`task-agent:${step.agentSlug}`}))::text`
+    await acquireMutationLock(tx, 'task-agent:' + step.agentSlug)
     const busy = await tx.workflowAttempt.count({
       where: {
         status: { in: ['QUEUED', 'RUNNING'] },
@@ -384,7 +626,13 @@ export const advanceWorkflow = async (taskId: string) => {
         id,
         stepId: step.id,
         number: step.attemptCount + 1,
-        input: json({ research: w.input, upstream, note: w.note }),
+        input: json(
+          storeWorkflowJson(sqliteFile, {
+            research: w.input,
+            upstream,
+            note: w.note,
+          })
+        ),
         logPath: taskLogPath(w.taskId),
       },
     })
@@ -422,7 +670,10 @@ export const advanceWorkflow = async (taskId: string) => {
     }
     const prompt = buildWorkflowPrompt({
       input,
-      step,
+      step: {
+        ...step,
+        prompt: stepDefinitionFor(w, step.key)?.prompt,
+      },
       upstream,
       note: w.note,
       knowledge,
@@ -434,11 +685,18 @@ export const advanceWorkflow = async (taskId: string) => {
       current.currentStep !== w.currentStep
     )
       return
+    const teamRoot = resolveRepoRoot()
+    const targetRepoPath = (
+      w.task as { project?: { repoPath?: string | null } | null } | null
+    )?.project?.repoPath
+    const projectRoot =
+      targetRepoPath && existsSync(targetRepoPath) ? targetRepoPath : teamRoot
     spawned = spawnTaskAgent({
       tool: w.tool as AgentToolId,
-      projectRoot: resolveRepoRoot(),
+      projectRoot,
+      teamRoot,
       prompt,
-      logAbsolute: path.join(resolveRepoRoot(), attempt.logPath!),
+      logAbsolute: resolveWorkflowLogPath(attempt.logPath!),
       readOnly: true,
       managedWorkflow: true,
     })
@@ -517,12 +775,17 @@ const aggregateUsage = async (tx: Tx, w: Workflow) => {
   })
 }
 
+const resolveWorkflowLogPath = (logPath: string) =>
+  isVaultPath(logPath)
+    ? resolveVaultFile(logPath, { allowMissing: true })
+    : path.join(resolveRepoRoot(), logPath)
+
 const reconcileAttempt = async (
   w: Workflow,
   attempt: Workflow['steps'][number]['attempts'][number]
 ) => {
   const step = w.steps[w.currentStep]
-  const logAbsolute = path.join(resolveRepoRoot(), attempt.logPath!)
+  const logAbsolute = resolveWorkflowLogPath(attempt.logPath!)
   const sessionId = sessionIdFromLog(logAbsolute, w.tool as AgentToolId)
   if (sessionId && !attempt.sessionId)
     await db.workflowAttempt.update({
@@ -575,19 +838,13 @@ const reconcileAttempt = async (
   }
   const content = result.markdown
   const hash = workflowHash(content)
-  const relative = `docs/tasks/workflows/${w.id}/${step.key}-${attempt.number}-${attempt.id}.md`
+  const relative = toVaultPath(
+    'workflows',
+    w.id,
+    `${step.key}-${attempt.number}-${attempt.id}.md`
+  )
   try {
-    const absolute = path.join(resolveRepoRoot(), relative)
-    mkdirSync(path.dirname(absolute), { recursive: true })
-    if (!existsSync(absolute)) {
-      try {
-        writeFileSync(absolute, content, { encoding: 'utf8', flag: 'wx' })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-    }
-    if (workflowHash(readFileSync(absolute, 'utf8')) !== hash)
-      throw new Error('已保存产物与本次交付不一致，未覆盖原文件')
+    writeVaultFile(relative, content, { exclusive: true })
   } catch (error) {
     return failAttempt(
       w,
@@ -601,23 +858,33 @@ const reconcileAttempt = async (
     const waiting = result.status !== 'OK'
     const rework = step.key === 'verify' && result.verdict === 'REWORK'
     const autoRework = rework && w.reworkCount < 1
+    const isFinalStep =
+      !waiting && !rework && w.currentStep + 1 >= w.steps.length
     const targetIndex = autoRework
       ? result.retryFrom === 'research'
         ? 1
         : 2
-      : w.currentStep + 1
+      : isFinalStep
+        ? w.currentStep
+        : w.currentStep + 1
     const status = waiting
       ? result.status === 'BLOCKED'
         ? 'BLOCKED'
         : 'NEEDS_INPUT'
       : rework && !autoRework
         ? 'REVIEW_FAILED'
-        : 'RUNNING'
+        : isFinalStep
+          ? 'COMPLETED'
+          : 'RUNNING'
     await setState(
       tx,
       w,
       status,
-      waiting || rework ? content.slice(0, 2000) : null,
+      waiting || rework
+        ? content.slice(0, 2000)
+        : isFinalStep
+          ? '工作流全部步骤已完成。'
+          : null,
       waiting || (rework && !autoRework) ? w.currentStep : targetIndex
     )
     const artifact = await tx.taskArtifact.create({
@@ -634,7 +901,7 @@ const reconcileAttempt = async (
       where: { id: attempt.id },
       data: {
         status: waiting ? 'WAITING' : 'COMPLETED',
-        output: json(result),
+        output: json(storeWorkflowJson(sqliteFile, result)),
         artifactId: artifact.id,
         contentHash: hash,
         finishedAt: new Date(),
@@ -720,14 +987,27 @@ export const retryWorkflowStep = async ({
     sourceMode !== (w.input as unknown as ResearchInput).sourceMode
   )
     index = Math.min(index, 1)
+  const isBuiltin = Boolean(findWorkflowTemplate(w.templateKey))
+  const allowedTargets =
+    w.templateKey === CODE_REVIEW_WORKFLOW.key
+      ? ['collect', 'review']
+      : isBuiltin
+        ? ['research', 'draft']
+        : w.steps
+            .filter((s) => s.ordinal <= w.currentStep && s.kind === 'AGENT')
+            .map((s) => s.key)
   if (
     index > w.currentStep ||
-    index > 3 ||
+    (isBuiltin && index > 3) ||
     index < 0 ||
-    (target && !['research', 'draft'].includes(target))
+    (target && !allowedTargets.includes(target))
   )
     throw new UserInputError(
-      '只能重试当前 Agent 步骤，或退回资料收集、报告成稿'
+      w.templateKey === CODE_REVIEW_WORKFLOW.key
+        ? '只能重试当前 Agent 步骤，或退回采集改动、分级审查'
+        : isBuiltin
+          ? '只能重试当前 Agent 步骤，或退回资料收集、报告成稿'
+          : '只能重试当前步骤，或退回排在前面的岗位步骤'
     )
   const sourceChanged =
     sourceMode &&
@@ -749,7 +1029,7 @@ export const retryWorkflowStep = async ({
       !alive(last.pid)
     ) {
       const parsed = parseTaskRunOutput({
-        logPath: path.join(resolveRepoRoot(), last.logPath),
+        logPath: resolveWorkflowLogPath(last.logPath),
         tool: w.tool as AgentToolId,
       })
       if (parsed.usage) {
@@ -790,6 +1070,54 @@ export const retryWorkflowStep = async ({
   await advanceWorkflow(taskId)
   return db.task.findUniqueOrThrow({ where: { id: taskId } })
 }
+
+export const advanceHumanStep = async ({
+  taskId,
+  version,
+  note,
+}: {
+  taskId: string
+  version: number
+  note?: string | null
+}) => {
+  const w = await getWorkflow(taskId)
+  if (!w || w.version !== version)
+    throw new UserInputError('工作流状态已变化，请刷新后重试')
+  const step = w.steps[w.currentStep]
+  if (w.status !== 'WAITING_CONFIRMATION' || step?.kind !== 'HUMAN')
+    throw new UserInputError('当前工作流不处于人工确认节点')
+  if (w.templateKey === 'research-knowledge' && step.key === 'approval')
+    throw new UserInputError('资料研究工作流请使用入库确认操作')
+  const hasNext = w.currentStep + 1 < w.steps.length
+  const summary =
+    note?.trim() ||
+    (hasNext ? `已确认「${step.name}」，继续下一步` : '已完成人工审阅确认')
+  await db.$transaction(async (tx) => {
+    await tx.workflowStep.update({
+      where: { id: step.id },
+      data: { status: 'COMPLETED' },
+    })
+    if (hasNext) {
+      await setState(tx, w, 'RUNNING', summary, w.currentStep + 1)
+      await event(tx, w, 'human_approved', summary)
+    } else {
+      await setState(tx, w, 'COMPLETED', summary)
+      await event(tx, w, 'completed', summary)
+    }
+  })
+  if (hasNext) await advanceWorkflow(taskId)
+  return db.task.findUniqueOrThrow({ where: { id: taskId } })
+}
+
+export const completeWorkflow = async ({
+  taskId,
+  version,
+  note,
+}: {
+  taskId: string
+  version: number
+  note?: string | null
+}) => advanceHumanStep({ taskId, version, note })
 
 export const cancelWorkflow = async (taskId: string, version?: number) => {
   const w = await getWorkflow(taskId)
@@ -871,17 +1199,28 @@ export const assertWorkflowPublication = async (
     where: { id: artifact.artifactId! },
   })
   if (file) {
-    const relative = path.relative(
-      realpathSync(resolveRepoRoot()),
-      realpathSync(path.resolve(resolveRepoRoot(), file.path))
-    )
-    if (relative.startsWith('..') || path.isAbsolute(relative))
-      throw new UserInputError('报告文件不在任务仓库内')
+    try {
+      const resolved = resolveStoredFilePath(file.path, {
+        repoRoot: resolveRepoRoot(),
+      })
+      const relative = path.relative(
+        realpathSync(resolved.root),
+        realpathSync(resolved.absolute)
+      )
+      if (relative.startsWith('..') || path.isAbsolute(relative))
+        throw new Error('out of bounds')
+    } catch {
+      throw new UserInputError(
+        isVaultPath(file.path)
+          ? '报告文件不在本地产物空间内'
+          : '报告文件不在任务仓库内'
+      )
+    }
   }
   if (
     !file ||
     workflowHash(
-      readFileSync(path.join(resolveRepoRoot(), file.path), 'utf8')
+      readVaultOrRepoText(file.path, { repoRoot: resolveRepoRoot() })
     ) !== artifact.contentHash
   )
     throw new UserInputError('报告文件已变化，请退回成稿并重新核验')

@@ -110,6 +110,9 @@ export const buildActionCenterModel = ({
           : description,
       meta: waitLabel(minutesSince(task.updatedAt, now)),
       updatedAt: task.updatedAt,
+      projectId: task.projectId || null,
+      projectKey: null,
+      projectName: task.projectName || null,
       action: 'tasks',
       section,
       actionLabel,
@@ -145,6 +148,10 @@ export const buildActionCenterModel = ({
         description: task.summary || '任务正在等待你的确认后继续。',
         meta: waitLabel(ageMinutes),
         updatedAt: task.updatedAt,
+        projectId: null,
+        projectKey: task.projectKey || null,
+        projectName: task.projectName || null,
+        tool: task.platform || null,
         ...destination,
         actionLabel: '查看运行记录',
       })
@@ -161,6 +168,10 @@ export const buildActionCenterModel = ({
         description: task.summary || '任务执行失败，请查看运行事件定位原因。',
         meta: waitLabel(ageMinutes),
         updatedAt: task.updatedAt,
+        projectId: null,
+        projectKey: task.projectKey || null,
+        projectName: task.projectName || null,
+        tool: task.platform || null,
         ...destination,
         actionLabel: '查看运行记录',
       })
@@ -181,6 +192,10 @@ export const buildActionCenterModel = ({
           '活跃任务长时间没有产生新事件：进程退出后 30 秒内会自动收尾；仍在跑可到任务看板取消。',
         meta: waitLabel(ageMinutes),
         updatedAt: task.updatedAt,
+        projectId: null,
+        projectKey: task.projectKey || null,
+        projectName: task.projectName || null,
+        tool: task.platform || null,
         ...destination,
         actionLabel: '查看运行记录',
       })
@@ -255,17 +270,42 @@ export const buildActionCenterModel = ({
   return {
     items,
     taskLimitReached: tasks.length >= 100,
-    counts: {
-      total: items.length,
-      waiting: items.filter((item) =>
-        ['waiting', 'approval'].includes(item.type)
-      ).length,
-      review: items.filter((item) => item.type === 'review').length,
-      failed: items.filter((item) => item.type === 'failed').length,
-      stale: items.filter((item) => item.type === 'stale').length,
-      system: items.filter((item) =>
-        ['health', 'tokens', 'skills'].includes(item.type)
-      ).length,
-    },
+    counts: countActionItems(items),
+  }
+}
+
+export const countActionItems = (items = []) => ({
+  total: items.length,
+  waiting: items.filter((item) => ['waiting', 'approval'].includes(item.type))
+    .length,
+  review: items.filter((item) => item.type === 'review').length,
+  failed: items.filter((item) => item.type === 'failed').length,
+  stale: items.filter((item) => item.type === 'stale').length,
+  system: items.filter((item) =>
+    ['health', 'tokens', 'skills'].includes(item.type)
+  ).length,
+})
+
+const matchesWorkspaceProject = (item, project) => {
+  if (!item.projectId && !item.projectKey && !item.projectName) {
+    return Boolean(project.isBuiltin && item.taskId)
+  }
+  if (item.projectId && item.projectId === project.id) return true
+  if (item.projectKey && item.projectKey === project.key) return true
+  if (item.projectName && item.projectName === project.name) return true
+  return false
+}
+
+export const filterActionCenterModel = (model, project, tool = null) => {
+  if (!project && !tool) return model
+  const items = (model?.items || []).filter((item) => {
+    if (project && !matchesWorkspaceProject(item, project)) return false
+    if (tool && item.tool !== tool) return false
+    return true
+  })
+  return {
+    ...model,
+    items,
+    counts: countActionItems(items),
   }
 }

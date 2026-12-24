@@ -15,16 +15,12 @@ import {
   Select,
   Tabs,
   Tag,
-  Tree,
   notification,
 } from 'antd'
 import dayjs from 'dayjs'
 import {
   Bell,
   BellOff,
-  FileCode2,
-  FileText,
-  Folder,
   Menu,
   Play,
   Plus,
@@ -36,8 +32,8 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import ArtifactExplorer from 'src/components/ArtifactExplorer/ArtifactExplorer'
 import {
-  buildArtifactTree,
   isMarkdownPath,
   languageForPath,
 } from 'src/components/CodePreview/artifactTree'
@@ -56,10 +52,17 @@ const TASKS_QUERY = gql`
   query Tasks(
     $status: String
     $agentSlug: String
+    $projectId: ID
     $from: DateTime
     $to: DateTime
   ) {
-    tasks(status: $status, agentSlug: $agentSlug, from: $from, to: $to) {
+    tasks(
+      status: $status
+      agentSlug: $agentSlug
+      projectId: $projectId
+      from: $from
+      to: $to
+    ) {
       id
       workflow {
         id
@@ -107,6 +110,7 @@ const TASKS_QUERY = gql`
         source
         lastRunId
         availability
+        storageScope
         projectName
         path
         label
@@ -150,6 +154,7 @@ const TASK_BY_ID = gql`
         runId
         templateKey
         templateVersion
+        definition
         status
         currentStep
         version
@@ -224,6 +229,7 @@ const TASK_BY_ID = gql`
         source
         lastRunId
         availability
+        storageScope
         projectName
         path
         label
@@ -522,6 +528,7 @@ const WORKSPACE_STATUS = gql`
     workspaceStatus {
       dirty
       changedCount
+      artifactsRoot
     }
   }
 `
@@ -585,6 +592,25 @@ const STATUS_LABELS = {
   CANCELLED: '已取消',
 }
 
+const STATUS_ORDER = [
+  'DRAFT',
+  'QUEUED',
+  'DISPATCHED',
+  'RUNNING',
+  'AWAITING_APPROVAL',
+  'WAITING_CONFIRMATION',
+  'ENVIRONMENT_BLOCKED',
+  'AWAITING_REVIEW',
+  'DONE',
+  'FAILED',
+  'CANCELLED',
+]
+
+const statusOptions = STATUS_ORDER.map((value) => ({
+  label: STATUS_LABELS[value] || value,
+  value,
+}))
+
 const agentOptions = (agentManifest.agents || []).map((agent) => ({
   label: agent.name,
   value: agent.slug,
@@ -627,19 +653,26 @@ const TaskBoard = ({
   onCreateRequestHandled,
   openRequest = null,
   onOpenRequestHandled,
+  filterRequest = null,
+  onFilterRequestHandled,
   onTaskChanged,
 }) => {
   const [timeTab, setTimeTab] = useState('all')
+  const [columnFilter, setColumnFilter] = useState(null)
   const [customRange, setCustomRange] = useState(null)
+  const [projectFilter, setProjectFilter] = useState(null)
+  const [statusFilter, setStatusFilter] = useState(null)
   // 依赖里不放 now：区间起点在切换 tab 时才重算，避免轮询触发变量抖动
   const timeVars = useMemo(() => {
     const range = rangeForTab(timeTab, customRange)
     return {
       ...(range.from ? { from: range.from.toISOString() } : {}),
       ...(range.to ? { to: range.to.toISOString() } : {}),
+      ...(projectFilter ? { projectId: projectFilter } : {}),
+      ...(statusFilter ? { status: statusFilter } : {}),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeTab, customRange])
+  }, [timeTab, customRange, projectFilter, statusFilter])
 
   const { data, loading, error, refetch } = useQuery(TASKS_QUERY, {
     variables: timeVars,
@@ -712,6 +745,30 @@ const TaskBoard = ({
     onOpenRequestHandled?.()
   }, [openRequest, onOpenRequestHandled])
 
+  useEffect(() => {
+    if (!filterRequest) return
+    const nextColumn = COLUMNS.some((col) => col.key === filterRequest.column)
+      ? filterRequest.column
+      : null
+    setColumnFilter(nextColumn)
+    if (nextColumn) {
+      setStatusFilter(null)
+    }
+    if (filterRequest.timeTab) {
+      setTimeTab(filterRequest.timeTab)
+    }
+    onFilterRequestHandled?.()
+  }, [filterRequest, onFilterRequestHandled])
+
+  const activeColumnMeta = columnFilter
+    ? COLUMNS.find((col) => col.key === columnFilter)
+    : null
+  const statusColumnMeta = statusFilter
+    ? COLUMNS.find((col) => col.match.includes(statusFilter))
+    : null
+  const focusedColumnMeta = activeColumnMeta || statusColumnMeta
+  const visibleColumns = focusedColumnMeta ? [focusedColumnMeta] : COLUMNS
+
   const refreshTasks = async () => {
     await refetch()
     if (openId) await refetchTarget({ id: openId })
@@ -760,10 +817,12 @@ const TaskBoard = ({
 
   const tasks = useMemo(() => {
     const all = data?.tasks || []
-    return agentFilter
-      ? all.filter((item) => item.agentSlug === agentFilter)
-      : all
-  }, [data, agentFilter])
+    return all.filter(
+      (item) =>
+        (!agentFilter || item.agentSlug === agentFilter) &&
+        (!statusFilter || item.status === statusFilter)
+    )
+  }, [data, agentFilter, statusFilter])
 
   const current =
     targetData?.task?.id === openId
@@ -871,29 +930,35 @@ const TaskBoard = ({
     }
   }
 
-  const openCreate = (agentSlug = 'main-agent') => {
+  const openCreate = (agentSlug = 'main-agent', prefill = null) => {
     setEditing(null)
+    setTaskKind('normal')
     const defaultProject = workspaceProjects[0]
     form.setFieldsValue({
-      title: '',
-      brief: '',
-      acceptance: '',
+      title: prefill?.title || '',
+      brief: prefill?.brief || '',
+      acceptance: prefill?.acceptance || '',
       agentSlug,
       priority: 'P1',
-      readOnly: false,
-      useKnowledge: true,
-      mode: 'auto',
-      projectId: defaultProject?.id || undefined,
-      baseBranch: defaultProject?.defaultBranch || undefined,
+      readOnly:
+        typeof prefill?.readOnly === 'boolean' ? prefill.readOnly : false,
+      useKnowledge:
+        typeof prefill?.useKnowledge === 'boolean'
+          ? prefill.useKnowledge
+          : true,
+      mode: prefill?.mode || 'auto',
+      projectId: prefill?.projectId || defaultProject?.id || undefined,
+      baseBranch:
+        prefill?.baseBranch || defaultProject?.defaultBranch || undefined,
       isolationMode: 'worktree',
     })
     setModalOpen(true)
   }
 
-  // 从岗位档案「用该角色发起任务」跳过来时，直接打开新建抽屉并预选岗位
+  // 从岗位档案「用该角色发起任务」或命令面板快捷动作跳过来时，直接打开新建抽屉并预填
   useEffect(() => {
     if (!createRequest?.agentSlug) return
-    openCreate(createRequest.agentSlug)
+    openCreate(createRequest.agentSlug, createRequest)
     onCreateRequestHandled?.()
   }, [createRequest, onCreateRequestHandled, openCreate])
 
@@ -1167,6 +1232,36 @@ const TaskBoard = ({
             onChange={setAgentFilter}
             options={agentOptions}
           />
+          {workspaceProjects.length > 0 && (
+            <Select
+              allowClear
+              aria-label="筛选工作区项目"
+              placeholder="全部项目"
+              style={{ minWidth: 160 }}
+              value={projectFilter}
+              onChange={(value) => {
+                setProjectFilter(value || null)
+                setSelectedIds([])
+              }}
+              options={workspaceProjects.map((project) => ({
+                value: project.id,
+                label: project.name,
+              }))}
+            />
+          )}
+          <Select
+            allowClear
+            aria-label="筛选任务状态"
+            placeholder="全部状态"
+            style={{ minWidth: 140 }}
+            value={statusFilter}
+            onChange={(value) => {
+              setStatusFilter(value || null)
+              if (value) setColumnFilter(null)
+              setSelectedIds([])
+            }}
+            options={statusOptions}
+          />
           <Button
             icon={
               notifyEnabled ? (
@@ -1237,6 +1332,24 @@ const TaskBoard = ({
         )}
       </div>
 
+      {activeColumnMeta && (
+        <div className="task-board-filter-banner" role="status">
+          <span>
+            当前仅看：<strong>{activeColumnMeta.label}</strong>
+            {timeTab === 'today' ? '（今日）' : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setColumnFilter(null)
+              setTimeTab('all')
+            }}
+          >
+            清除筛选
+          </button>
+        </div>
+      )}
+
       {notice && (
         <Alert
           style={{ margin: '14px 0' }}
@@ -1263,8 +1376,10 @@ const TaskBoard = ({
         <p className="task-board-empty">正在读取任务…</p>
       )}
 
-      <div className="task-board-columns">
-        {COLUMNS.map((column) => {
+      <div
+        className={`task-board-columns ${focusedColumnMeta ? 'is-single-column' : ''}`}
+      >
+        {visibleColumns.map((column) => {
           const items = tasks.filter((task) =>
             column.match.includes(task.status)
           )
@@ -1456,6 +1571,7 @@ const TaskBoard = ({
           <TaskDetail
             key={`${current.id}:${current.planPath || ''}`}
             task={current}
+            artifactsRoot={workspace?.artifactsRoot}
             initialSection={openSection}
             approving={approving}
             onEdit={() => openEdit(current)}
@@ -1464,6 +1580,31 @@ const TaskBoard = ({
             onCancel={() => cancel(current)}
             onApprove={(tool) => approvePlan(current, tool)}
             onReview={review}
+            onRequestQaReview={(sourceTask) => {
+              setOpenId(null)
+              openCreate('qa-security-engineer-agent', {
+                title: `审查：${sourceTask.title}`,
+                brief: [
+                  `请对任务「${sourceTask.title}」的改动进行独立只读代码与安全审查。`,
+                  sourceTask.branchName
+                    ? `- 任务分支：${sourceTask.branchName}`
+                    : '',
+                  sourceTask.baseBranch
+                    ? `- 基线分支：${sourceTask.baseBranch}`
+                    : '',
+                  sourceTask.brief ? `\n## 原任务目标\n${sourceTask.brief}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+                acceptance:
+                  '按严重性分级输出问题清单、依据与修复建议，不修改任何文件。',
+                readOnly: true,
+                useKnowledge: false,
+                mode: 'auto',
+                projectId: sourceTask.projectId || undefined,
+                baseBranch: sourceTask.baseBranch || undefined,
+              })
+            }}
             onCleanupWorktree={cleanupWorktree}
             onChanged={refreshTasks}
             setNotice={setNotice}
@@ -1493,18 +1634,22 @@ const TaskBoard = ({
         }
       >
         {!editing && (
-          <Segmented
-            aria-label="任务类型"
-            value={taskKind}
-            onChange={setTaskKind}
-            options={[
-              { value: 'normal', label: '普通任务' },
-              { value: 'workflow', label: '工作流任务' },
-            ]}
-          />
+          <div className="task-kind-switch">
+            <Segmented
+              aria-label="任务类型"
+              value={taskKind}
+              onChange={setTaskKind}
+              options={[
+                { value: 'normal', label: '普通任务' },
+                { value: 'workflow', label: '工作流任务' },
+              ]}
+            />
+          </div>
         )}
         {taskKind === 'workflow' && !editing ? (
           <WorkflowCreator
+            projects={workspaceProjects}
+            defaultProjectId={projectFilter || workspaceProjects[0]?.id || null}
             onCreated={async (id, message) => {
               setModalOpen(false)
               setOpenId(id)
@@ -1748,73 +1893,16 @@ const TaskBoard = ({
   )
 }
 
-const artifactSourceLabel = (source) =>
-  source === 'git' ? 'git 改动' : source === 'manual' ? '手动' : '声明'
-
-/** 产物树：目录只显示名字，文件行带类型、来源与操作 */
-const decorateArtifactNode = (node, handlers) => ({
-  key: node.key,
-  selectable: false,
-  isLeaf: node.isLeaf,
-  title: node.isLeaf ? (
-    <span className="task-artifact-node">
-      <span className="task-artifact-icon">
-        {node.artifact.kind === 'report' ? (
-          <FileText size={13} />
-        ) : (
-          <FileCode2 size={13} />
-        )}
-      </span>
-      <span className="task-artifact-kind">{node.artifact.kind}</span>
-      <span className="task-artifact-source">
-        {artifactSourceLabel(node.artifact.source)}
-      </span>
-      <span className="task-artifact-label">{node.artifact.label}</span>
-      <code>{node.artifact.path}</code>
-      <Tag>{node.artifact.projectName || '未归属项目'}</Tag>
-      {!node.artifact.lastRunId && (
-        <Tag>
-          {node.artifact.source === 'manual' ? '手动登记' : '历史来源未记录'}
-        </Tag>
-      )}
-      {['missing', 'unavailable'].includes(node.artifact.availability) && (
-        <Tag color="warning">文件不可用</Tag>
-      )}
-      <Flex gap={4}>
-        <Button size="small" onClick={() => handlers.onOpen(node.artifact)}>
-          打开
-        </Button>
-        <Popconfirm
-          title="删除这条产物？"
-          okText="删除"
-          cancelText="取消"
-          onConfirm={() => handlers.onRemove(node.artifact)}
-        >
-          <Button size="small" danger type="text">
-            删除
-          </Button>
-        </Popconfirm>
-      </Flex>
-    </span>
-  ) : (
-    <span className="task-artifact-dir">
-      <Folder size={13} />
-      {node.title}
-    </span>
-  ),
-  children: node.children?.map((child) =>
-    decorateArtifactNode(child, handlers)
-  ),
-})
-
 const TaskDetail = ({
   task,
+  artifactsRoot,
   onEdit,
   onDispatch,
   onRedispatch,
   onCancel,
   onApprove,
   onReview,
+  onRequestQaReview,
   onCleanupWorktree,
   onChanged,
   setNotice,
@@ -1875,7 +1963,17 @@ const TaskDetail = ({
       : artifactScope === 'history'
         ? task.artifacts.filter((item) => !currentArtifacts.includes(item))
         : task.artifacts
-  const [artifact, setArtifact] = useState(null)
+  const [selectedArtifactId, setSelectedArtifactId] = useState(null)
+  const [fullscreenArtifact, setFullscreenArtifact] = useState(null)
+  const selectedArtifact = useMemo(() => {
+    if (!visibleArtifacts.length) return null
+    const matched = visibleArtifacts.find(
+      (item) => item.id === selectedArtifactId
+    )
+    if (matched) return matched
+    return visibleArtifacts.find((item) => item.kind !== 'url') || null
+  }, [selectedArtifactId, visibleArtifacts])
+  const activePreviewArtifact = fullscreenArtifact || selectedArtifact
   const [threadRun, setThreadRun] = useState(null)
   const [logRun, setLogRun] = useState(null)
   const [addArtifactOpen, setAddArtifactOpen] = useState(false)
@@ -1900,9 +1998,13 @@ const TaskDetail = ({
     }
   )
   const threadMessages = threadData?.taskRunMessages || []
-  const { data } = useQuery(ARTIFACT_CONTENT, {
-    variables: { id: artifact?.id },
-    skip: !artifact || artifact.kind === 'url',
+  const {
+    data,
+    loading: artifactLoading,
+    error: artifactError,
+  } = useQuery(ARTIFACT_CONTENT, {
+    variables: { id: activePreviewArtifact?.id },
+    skip: !activePreviewArtifact || activePreviewArtifact.kind === 'url',
     fetchPolicy: 'cache-and-network',
   })
 
@@ -1911,7 +2013,7 @@ const TaskDetail = ({
       window.open(item.path, '_blank', 'noopener,noreferrer')
       return
     }
-    setArtifact(item)
+    setSelectedArtifactId(item.id)
   }
 
   return (
@@ -2116,7 +2218,8 @@ const TaskDetail = ({
             <p className="task-board-hint">{task.runs[0].continuationStatus}</p>
           )}
           <p className="task-board-hint">
-            产物指向工作区当前文件，历史内容版本不在此保存。
+            代码性产物留在所属项目仓库；方案、工作流、报告等非代码产物保存在本地产物空间，不提交到项目 Git。
+            {artifactsRoot ? ` 本地目录：${artifactsRoot}` : ''}
           </p>
           <Segmented
             value={artifactScope}
@@ -2149,21 +2252,24 @@ const TaskDetail = ({
             <p className="task-board-empty">当前分类没有产物。</p>
           )}
           {visibleArtifacts.length > 0 && (
-            <Tree
-              className="task-artifact-tree"
-              blockNode
-              showLine={{ showLeafIcon: false }}
-              defaultExpandAll
-              selectable={false}
-              treeData={buildArtifactTree(visibleArtifacts).map((node) =>
-                decorateArtifactNode(node, {
-                  onOpen: openArtifact,
-                  onRemove: async (item) => {
-                    await removeArtifact({ variables: { id: item.id } })
-                    await onChanged()
-                  },
-                })
-              )}
+            <ArtifactExplorer
+              artifacts={visibleArtifacts}
+              selectedArtifact={selectedArtifact}
+              onSelect={openArtifact}
+              onOpenFullscreen={(item) => setFullscreenArtifact(item)}
+              onRemove={async (item) => {
+                await removeArtifact({ variables: { id: item.id } })
+                if (selectedArtifactId === item.id) {
+                  setSelectedArtifactId(null)
+                }
+                if (fullscreenArtifact?.id === item.id) {
+                  setFullscreenArtifact(null)
+                }
+                await onChanged()
+              }}
+              content={data?.taskArtifactContent || ''}
+              contentLoading={artifactLoading}
+              contentError={artifactError}
             />
           )}
         </div>
@@ -2322,6 +2428,12 @@ const TaskDetail = ({
               <Button onClick={() => onReview(task, 'REJECT', note)}>
                 打回
               </Button>
+              {task.agentSlug !== 'qa-security-engineer-agent' &&
+                onRequestQaReview && (
+                  <Button onClick={() => onRequestQaReview(task)}>
+                    发起 QA 审查
+                  </Button>
+                )}
             </Flex>
           </div>
         )}
@@ -2416,26 +2528,33 @@ const TaskDetail = ({
       </Modal>
 
       <Modal
-        open={Boolean(artifact)}
-        onCancel={() => setArtifact(null)}
+        open={Boolean(fullscreenArtifact)}
+        onCancel={() => setFullscreenArtifact(null)}
         footer={null}
         className="artifact-preview-modal"
         width="min(1180px, 94vw)"
         style={{ top: 28 }}
-        title={artifact?.label}
+        title={fullscreenArtifact?.label || fullscreenArtifact?.path}
         destroyOnHidden
       >
-        {artifact?.kind === 'report' || isMarkdownPath(artifact?.path) ? (
+        {artifactError ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="读取产物失败"
+            description={artifactError.message}
+          />
+        ) : artifactLoading && !data?.taskArtifactContent ? (
+          <p className="task-board-empty">正在读取文件内容…</p>
+        ) : fullscreenArtifact?.kind === 'report' ||
+          isMarkdownPath(fullscreenArtifact?.path) ? (
           <MarkdownDocument content={data?.taskArtifactContent || ''} />
-        ) : languageForPath(artifact?.path) ? (
+        ) : (
           <CodePreview
             content={data?.taskArtifactContent || ''}
-            language={languageForPath(artifact?.path)}
+            language={languageForPath(fullscreenArtifact?.path) || 'plain'}
+            maxHeight="78vh"
           />
-        ) : (
-          <pre className="md-source">
-            {data?.taskArtifactContent || '读取中…'}
-          </pre>
         )}
       </Modal>
     </div>

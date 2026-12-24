@@ -1,14 +1,9 @@
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { spawnTaskAgent } from './agentDispatch'
+import { readVaultOrRepoText } from './artifactVault'
 import { db } from './db'
 import { retrieveKnowledge } from './knowledgeRetrieval'
 import { parseTaskRunOutput } from './taskOutput'
@@ -24,7 +19,11 @@ import {
   syncWorkflowPublication,
 } from './workflowRuntime'
 
-jest.mock('./db', () => ({ db: {} }))
+jest.mock('./db', () => ({
+  acquireMutationLock: jest.fn(),
+  lockTaskRun: jest.fn(),
+  db: {},
+}))
 jest.mock('./agentDispatch', () => ({
   spawnTaskAgent: jest.fn(),
   taskLogPath: () => 'docs/tasks/logs/mock.log',
@@ -348,7 +347,8 @@ it('正常结果持久化且只传指定上游，后台能继续下一步', asyn
   expect(w.currentStep).toBe(1)
   expect(database.taskArtifact.create).toHaveBeenCalledTimes(1)
   const file = database.taskArtifact.create.mock.calls[0][0].data.path
-  expect(readFileSync(path.join(mockRoot, file), 'utf8')).toBe('brief正文')
+  expect(file).toMatch(/^vault:\/\/workflows\//)
+  expect(readVaultOrRepoText(file, { repoRoot: mockRoot })).toBe('brief正文')
   expect(spawnTaskAgent).toHaveBeenCalledTimes(1)
 })
 it('核验通过后进入人工确认，不自动写知识库', async () => {
@@ -587,4 +587,58 @@ it('重启后中断的入库保留原快照并进入待核对', async () => {
   expect(w.status).toBe('PUBLICATION_FAILED')
   expect(w.publicationId).toBe('p')
   expect(publication.status).toBe('UNCERTAIN')
+})
+
+it('绑定工作区项目时仅写入 projectId 并在目标项目目录执行', async () => {
+  setup(0)
+  const targetRepo = mkdtempSync(path.join(tmpdir(), 'workflow-target-repo-'))
+  try {
+    database.workspaceProject = {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'proj-flock',
+        key: 'flock-app',
+        name: 'Flock 客户端',
+        repoPath: targetRepo,
+      }),
+    }
+    database.task.create.mockResolvedValue({ id: 'task-proj' })
+    await createResearchWorkflow({
+      templateKey: RESEARCH_WORKFLOW.key,
+      title: '审查目标仓库',
+      questions: '检查安全边界',
+      scope: 'src/',
+      projectId: 'proj-flock',
+    })
+    const createdData = database.task.create.mock.calls.at(-1)[0].data
+    expect(createdData.projectId).toBe('proj-flock')
+    expect('projectName' in createdData).toBe(false)
+
+    w.status = 'DRAFT'
+    w.task = {
+      ...w.task,
+      project: {
+        id: 'proj-flock',
+        key: 'flock-app',
+        name: 'Flock 客户端',
+        repoPath: targetRepo,
+      },
+    }
+    await startWorkflow({ taskId: 'task', version: w.version, tool: 'codex' })
+    expect(database.taskRun.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          projectKey: 'flock-app',
+          projectName: 'Flock 客户端',
+        }),
+      })
+    )
+    expect(spawnTaskAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectRoot: targetRepo,
+        teamRoot: mockRoot,
+      })
+    )
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true })
+  }
 })

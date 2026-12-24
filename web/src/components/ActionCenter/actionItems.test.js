@@ -1,4 +1,8 @@
-import { buildActionCenterModel, STALE_TASK_THRESHOLD_MS } from './actionItems'
+import {
+  buildActionCenterModel,
+  filterActionCenterModel,
+  STALE_TASK_THRESHOLD_MS,
+} from './actionItems'
 
 const now = new Date('2026-10-16T08:00:00.000Z')
 
@@ -214,5 +218,138 @@ describe('action center model', () => {
       'skill-updates',
     ])
     expect(model.counts.system).toBe(2)
+  })
+
+  it('filters action center items and recounts summary metrics by workspace project', () => {
+    const model = buildActionCenterModel({
+      now,
+      tasks: [
+        {
+          id: 't-builtin',
+          title: '内置项目任务',
+          status: 'AWAITING_REVIEW',
+          projectId: null,
+          projectName: null,
+          updatedAt: now,
+        },
+        {
+          id: 't-flock',
+          title: 'Flock 任务',
+          status: 'AWAITING_APPROVAL',
+          projectId: 'proj-flock',
+          projectName: 'Flock 客户端',
+          updatedAt: now,
+        },
+      ],
+      taskRuns: [
+        {
+          id: 'r-flock',
+          title: 'Flock 失败运行',
+          status: 'FAILED',
+          projectKey: 'flock-app',
+          projectName: 'Flock 客户端',
+          updatedAt: now,
+        },
+      ],
+      skills: [{ name: 'audit', updatable: true }],
+    })
+
+    const flockFiltered = filterActionCenterModel(model, {
+      id: 'proj-flock',
+      key: 'flock-app',
+      name: 'Flock 客户端',
+      isBuiltin: false,
+    })
+    expect(flockFiltered.items.map((item) => item.id)).toEqual([
+      'failed-r-flock',
+      'task-t-flock',
+    ])
+    expect(flockFiltered.counts).toMatchObject({
+      total: 2,
+      waiting: 1,
+      failed: 1,
+      review: 0,
+      system: 0,
+    })
+
+    const builtinFiltered = filterActionCenterModel(model, {
+      id: 'proj-builtin',
+      key: 'digital-team',
+      name: '个人数字团队',
+      isBuiltin: true,
+    })
+    expect(builtinFiltered.items.map((item) => item.id)).toEqual([
+      'task-t-builtin',
+    ])
+    expect(builtinFiltered.counts).toMatchObject({
+      total: 1,
+      review: 1,
+      system: 0,
+    })
+
+    expect(filterActionCenterModel(model, null)).toBe(model)
+  })
+
+  it('attaches platform tool to taskRun items and supports combined project + tool filtering', () => {
+    const model = buildActionCenterModel({
+      now,
+      tasks: [
+        {
+          id: 't-codex',
+          title: 'Codex 审批',
+          status: 'AWAITING_APPROVAL',
+          projectId: 'proj-flock',
+          projectName: 'Flock 客户端',
+          runs: [{ platform: 'codex' }],
+          updatedAt: now,
+        },
+      ],
+      taskRuns: [
+        {
+          id: 'r-dsh',
+          title: 'DSH 失败运行',
+          platform: 'deepseek-harness',
+          status: 'FAILED',
+          projectKey: 'flock-app',
+          projectName: 'Flock 客户端',
+          updatedAt: now,
+        },
+        {
+          id: 'r-agy',
+          title: 'AGY 等待确认',
+          platform: 'antigravity',
+          status: 'WAITING_CONFIRMATION',
+          projectKey: 'digital-team',
+          projectName: '个人数字团队',
+          updatedAt: now,
+        },
+      ],
+    })
+
+    expect(model.items.find((item) => item.id === 'failed-r-dsh')?.tool).toBe(
+      'deepseek-harness'
+    )
+    expect(model.items.find((item) => item.id === 'waiting-r-agy')?.tool).toBe(
+      'antigravity'
+    )
+
+    const dshOnly = filterActionCenterModel(model, null, 'deepseek-harness')
+    expect(dshOnly.items.map((item) => item.id)).toEqual(['failed-r-dsh'])
+    expect(dshOnly.counts).toMatchObject({ total: 1, failed: 1, waiting: 0 })
+
+    const flockCodex = filterActionCenterModel(
+      model,
+      {
+        id: 'proj-flock',
+        key: 'flock-app',
+        name: 'Flock 客户端',
+        isBuiltin: false,
+      },
+      'codex'
+    )
+    expect(flockCodex.items.map((item) => item.id)).toEqual(['task-t-codex'])
+    expect(flockCodex.counts).toMatchObject({ total: 1, waiting: 1, failed: 0 })
+
+    expect(filterActionCenterModel(model, null, null)).toBe(model)
   })
 })

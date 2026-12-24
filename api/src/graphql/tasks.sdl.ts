@@ -7,6 +7,7 @@ export const schema = gql`
     lastRunId: ID
     projectName: String
     availability: String!
+    storageScope: String!
     path: String!
     label: String!
     createdAt: DateTime!
@@ -149,6 +150,7 @@ export const schema = gql`
   type WorkspaceStatus {
     dirty: Boolean!
     changedCount: Int!
+    artifactsRoot: String!
   }
 
   type TaskTemplate {
@@ -198,6 +200,7 @@ export const schema = gql`
       status: String
       statuses: [String!]
       agentSlug: String
+      projectId: ID
       from: DateTime
       to: DateTime
     ): [Task!]! @requireAuth

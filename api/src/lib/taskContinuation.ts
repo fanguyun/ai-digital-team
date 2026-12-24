@@ -2,36 +2,55 @@ import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import {
+  isVaultPath,
+  resolveStoredFilePath,
+  stripVaultPrefix,
+  toVaultPath,
+} from './artifactVault'
+import {
   isInjectedUserMessage,
   parseSessionReference,
   readSessionTurnTrace,
   stripSystemReminders,
 } from './sessionTrace'
 
-export const normalizeArtifactPath = (value: string) =>
-  /^https?:\/\//i.test(value)
-    ? value.trim()
-    : path.posix.normalize(value.trim())
+export const normalizeArtifactPath = (value: string) => {
+  const trimmed = value.trim()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (isVaultPath(trimmed)) {
+    try {
+      return toVaultPath(stripVaultPrefix(trimmed))
+    } catch {
+      return trimmed
+    }
+  }
+  return path.posix.normalize(trimmed)
+}
 
-/** 链接不发请求；本地引用仅在仓库边界内检查，不跟随越界软链接。 */
-export const artifactAvailability = (value: string, repoRoot: string) => {
+/** 链接不发请求；vault 路径在本地产物空间检查，仓库路径优先在 projectRoot 检查并回退 repoRoot。 */
+export const artifactAvailability = (
+  value: string,
+  repoRoot: string,
+  projectRoot?: string | null
+) => {
   if (/^https?:\/\//i.test(value)) return 'reference'
   try {
-    const absolute = path.resolve(repoRoot, value)
-    const relative = path.relative(repoRoot, absolute)
+    const resolved = resolveStoredFilePath(value, { projectRoot, repoRoot })
+    const relative = path.relative(resolved.root, resolved.absolute)
     if (relative.startsWith('..') || path.isAbsolute(relative))
       return 'unavailable'
-    if (!existsSync(absolute)) return 'missing'
+    if (!existsSync(resolved.absolute)) return 'missing'
     const canonical = path.relative(
-      realpathSync(repoRoot),
-      realpathSync(absolute)
+      realpathSync(resolved.root),
+      realpathSync(resolved.absolute)
     )
     if (
       canonical.startsWith('..') ||
       path.isAbsolute(canonical) ||
-      /(^|\/)(\.env[^/]*|\.git|\.ssh|node_modules|file-history)(\/|$)/.test(
-        canonical
-      )
+      (resolved.scope === 'repo' &&
+        /(^|\/)(\.env[^/]*|\.git|\.ssh|node_modules|file-history)(\/|$)/.test(
+          canonical
+        ))
     )
       return 'unavailable'
     return 'available'

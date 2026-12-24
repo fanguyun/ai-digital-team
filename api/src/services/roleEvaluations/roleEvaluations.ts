@@ -13,6 +13,14 @@ import path from 'node:path'
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
+import { taskAgentEnv } from 'src/lib/agentDispatch'
+import {
+  archiveRepoFileToVault,
+  isVaultPath,
+  resolveVaultFile,
+  stripVaultPrefix,
+  toVaultPath,
+} from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
 import { logger } from 'src/lib/logger'
 import {
@@ -211,15 +219,17 @@ export const dispatchRoleEvaluation = async ({
     reportPath,
     startedAt,
   })
+  const resultAbsolutePath = resolveEvaluationPath(repoRoot, paths.result)
+  mkdirSync(path.dirname(resultAbsolutePath), { recursive: true })
   const { command, args } = buildDispatchCommand({
     tool,
     bin: probe.bin,
     repoRoot,
     prompt,
-    resultPath: path.join(repoRoot, paths.result),
+    resultPath: resultAbsolutePath,
   })
 
-  const logAbsolutePath = path.join(repoRoot, paths.log)
+  const logAbsolutePath = resolveEvaluationPath(repoRoot, paths.log)
   mkdirSync(path.dirname(logAbsolutePath), { recursive: true })
 
   const logHandle = openSync(logAbsolutePath, 'a')
@@ -229,7 +239,7 @@ export const dispatchRoleEvaluation = async ({
       cwd: repoRoot,
       detached: true,
       stdio: ['ignore', logHandle, logHandle],
-      env: { ...process.env, ROLE_EVALUATION_AGENT: agent.slug },
+      env: { ...taskAgentEnv(), ROLE_EVALUATION_AGENT: agent.slug },
     })
   } finally {
     // 子进程持有自己的副本，父进程可以立即关闭。
@@ -278,10 +288,9 @@ export const dispatchRoleEvaluation = async ({
     prompt,
   }
   try {
-    writeFileSync(
-      path.join(repoRoot, paths.sidecar),
-      `${JSON.stringify(sidecar, null, 2)}\n`
-    )
+    const sidecarAbsolutePath = resolveEvaluationPath(repoRoot, paths.sidecar)
+    mkdirSync(path.dirname(sidecarAbsolutePath), { recursive: true })
+    writeFileSync(sidecarAbsolutePath, `${JSON.stringify(sidecar, null, 2)}\n`)
   } catch (error) {
     logger.warn({ error }, 'failed to write role evaluation sidecar')
   }
@@ -393,7 +402,7 @@ const captureSession = async (
   startedAt: Date,
   logPath: string
 ) => {
-  const logAbsolute = path.join(projectRoot, logPath)
+  const logAbsolute = resolveEvaluationPath(projectRoot, logPath)
 
   for (const delay of [500, 1_500, 3_000, 6_000, 12_000]) {
     await sleep(delay)
@@ -449,6 +458,7 @@ const reconcileStatus = async (
     {
       status: string
       finishedAt: Date
+      reportPath: string
       row: (typeof rows)[number]
     }
   >()
@@ -456,11 +466,30 @@ const reconcileStatus = async (
     if (row.status !== 'running') continue
     const runningTooLong = Date.now() - row.startedAt.getTime() > MAX_RUNTIME_MS
     if (!runningTooLong && row.pid && alive(row.pid)) continue
-    const reportAbsolute = path.join(row.projectRoot, row.reportPath)
+    let resolvedReportPath = row.reportPath
+    let hasReport = false
+    if (isVaultPath(row.reportPath)) {
+      hasReport = existsSync(
+        resolveEvaluationPath(row.projectRoot, row.reportPath)
+      )
+    } else {
+      const archived = archiveRepoFileToVault(
+        row.projectRoot,
+        row.reportPath,
+        toVaultPath('evaluations', path.basename(row.reportPath))
+      )
+      if (archived) {
+        resolvedReportPath = archived
+        hasReport = true
+      } else {
+        hasReport = existsSync(path.join(row.projectRoot, row.reportPath))
+      }
+    }
     const finishedAt = new Date()
     updates.set(row.id, {
-      status: existsSync(reportAbsolute) ? 'completed' : 'failed',
+      status: hasReport ? 'completed' : 'failed',
       finishedAt,
+      reportPath: resolvedReportPath,
       row,
     })
   }
@@ -469,7 +498,13 @@ const reconcileStatus = async (
     try {
       await db.roleEvaluation.update({
         where: { id },
-        data: { status: update.status, finishedAt: update.finishedAt },
+        data: {
+          status: update.status,
+          finishedAt: update.finishedAt,
+          ...(update.reportPath !== update.row.reportPath
+            ? { reportPath: update.reportPath }
+            : {}),
+        },
       })
     } catch (error) {
       logger.warn({ error, id }, 'failed to reconcile role evaluation status')
@@ -479,7 +514,7 @@ const reconcileStatus = async (
     await syncTaskWithEvaluation({
       taskId: update.row.taskId ?? null,
       outcome: update.status === 'completed' ? 'completed' : 'failed',
-      reportPath: update.row.reportPath,
+      reportPath: update.reportPath,
       logPath: update.row.logPath,
       finishedAt: update.finishedAt,
     })
@@ -488,7 +523,12 @@ const reconcileStatus = async (
   return rows.map((row) => {
     const update = updates.get(row.id)
     return update
-      ? { ...row, status: update.status, finishedAt: update.finishedAt }
+      ? {
+          ...row,
+          status: update.status,
+          finishedAt: update.finishedAt,
+          reportPath: update.reportPath,
+        }
       : row
   })
 }
@@ -524,8 +564,25 @@ const loadEvaluation = async (id: string) => {
 
 const REPORT_PREFIX = path.posix.join('docs', 'role-evaluations')
 
-/** 只允许读取项目内 docs/role-evaluations 下的文件 */
+const resolveEvaluationPath = (projectRoot: string, storedPath: string) =>
+  isVaultPath(storedPath)
+    ? resolveVaultFile(storedPath, {
+        repoRoot: projectRoot,
+        allowMissing: true,
+      })
+    : path.join(projectRoot, storedPath)
+
 export const resolveReportFile = (projectRoot: string, reportPath: string) => {
+  if (isVaultPath(reportPath)) {
+    const relative = stripVaultPrefix(reportPath)
+    if (!relative.startsWith('evaluations/')) {
+      throw new UserInputError('报告路径不在允许的目录内')
+    }
+    return resolveVaultFile(reportPath, {
+      repoRoot: projectRoot,
+      allowMissing: true,
+    })
+  }
   const absolute = path.resolve(projectRoot, reportPath)
   const root = path.resolve(projectRoot)
   const allowed = path.resolve(root, REPORT_PREFIX)
@@ -625,7 +682,7 @@ export const sendRoleEvaluationMessage = async ({
     message: text,
   })
 
-  const logAbsolute = path.join(row.projectRoot, row.logPath)
+  const logAbsolute = resolveEvaluationPath(row.projectRoot, row.logPath)
   mkdirSync(path.dirname(logAbsolute), { recursive: true })
   appendFileSync(
     logAbsolute,
@@ -639,7 +696,7 @@ export const sendRoleEvaluationMessage = async ({
       cwd: row.projectRoot,
       detached: true,
       stdio: ['ignore', logHandle, logHandle],
-      env: { ...process.env, ROLE_EVALUATION_AGENT: row.agentSlug },
+      env: { ...taskAgentEnv(), ROLE_EVALUATION_AGENT: row.agentSlug },
     })
   } finally {
     closeSync(logHandle)

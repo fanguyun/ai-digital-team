@@ -54,14 +54,28 @@ const normalizedAgentSlug = (
   return undefined
 }
 
-const routeAgentFromMessage = (
+const isCodexSystemUserMessage = (text: string) => {
+  const trimmed = text.trim()
+  return (
+    trimmed.startsWith('# AGENTS.md') ||
+    trimmed.startsWith('<INSTRUCTIONS>') ||
+    trimmed.startsWith('<environment_context>') ||
+    trimmed.startsWith('<permissions') ||
+    trimmed.startsWith('The following is the Codex agent history')
+  )
+}
+
+const parseRouteHeader = (
   value: unknown,
   teamAgents: DigitalTeamAgent[]
-) => {
+): { matched: boolean; agent?: string } => {
   const text = typeof value === 'string' ? value : ''
   const route = text.match(/本次使用：(.+?)(?:；|;|\n|$)/)?.[1]
-  if (!route || route.includes('未使用子 Agent')) return undefined
-  return normalizedAgentSlug(route, teamAgents)
+  if (!route) return { matched: false }
+  if (route.includes('未使用子 Agent')) {
+    return { matched: true, agent: undefined }
+  }
+  return { matched: true, agent: normalizedAgentSlug(route, teamAgents) }
 }
 
 export { usableTaskTitle }
@@ -90,6 +104,8 @@ export const summarizeCodexLines = (
 ): DeepSeekSessionSnapshot[] => {
   let cwdName: string | undefined
   let teamProject = false
+  let sessionUsedTeam = false
+  let activeTurn = false
   let current: CodexTask | null = null
   const tasks: CodexTask[] = []
   const seenTitles = new Set<string>()
@@ -98,7 +114,7 @@ export const summarizeCodexLines = (
   const openTask = (key: string, timestamp?: number) => {
     current = {
       key,
-      usedSkill: false,
+      usedSkill: sessionUsedTeam,
       startedAt: timestamp,
       updatedAt: timestamp,
     }
@@ -118,6 +134,7 @@ export const summarizeCodexLines = (
         turn_id?: string
         name?: string
         arguments?: string
+        input?: string
         content?: Array<{ type?: string; text?: string }>
         usage?: Record<string, unknown>
       }
@@ -153,19 +170,28 @@ export const summarizeCodexLines = (
       if (model && turnId) turnModels.set(turnId, model)
     }
 
+    if (record.payload?.type === 'task_started') {
+      activeTurn = true
+    }
+
     if (record.payload?.type === 'message' && record.payload.role === 'user') {
       const text = (record.payload.content || [])
         .map((part) => part.text || '')
         .join('\n')
-      const title = extractRequestTitle(text)
+      if (isCodexSystemUserMessage(text)) continue
+      const title =
+        extractRequestTitle(text) || usableTaskTitle(text, { truncate: true })
       const titleKey = title ? taskTitleKey(title) : ''
       if (title && titleKey && !seenTitles.has(titleKey)) {
+        if (current) current.finished = true
         openTask(
           String(tasks.length + 1),
           Number.isFinite(timestamp) ? timestamp : undefined
         )
         current.title = title
         seenTitles.add(titleKey)
+      } else if (current && activeTurn) {
+        current.finished = false
       }
     }
 
@@ -178,12 +204,27 @@ export const summarizeCodexLines = (
       record.payload?.type === 'task_complete' ||
       record.payload?.type === 'turn_aborted'
     ) {
+      activeTurn = false
       current.finished = true
+    } else if (
+      activeTurn &&
+      (record.type === 'token_usage_record' ||
+        record.payload?.type === 'reasoning' ||
+        record.payload?.type === 'function_call' ||
+        record.payload?.type === 'custom_tool_call' ||
+        record.payload?.type === 'item_completed' ||
+        (record.payload?.type === 'message' &&
+          record.payload.role === 'assistant'))
+    ) {
+      current.finished = false
     }
 
-    const skillName = normalizedAgentSlug(record.payload?.arguments, teamAgents)
+    const skillName =
+      normalizedAgentSlug(record.payload?.arguments, teamAgents) ||
+      normalizedAgentSlug(record.payload?.input, teamAgents)
     if (skillName) {
       current.usedSkill = true
+      sessionUsedTeam = true
       current.primaryAgent ??= skillName
     }
 
@@ -194,10 +235,11 @@ export const summarizeCodexLines = (
       const text = (record.payload.content || [])
         .map((part) => part.text || '')
         .join('\n')
-      const routeAgent = routeAgentFromMessage(text, teamAgents)
-      if (routeAgent) {
+      const route = parseRouteHeader(text, teamAgents)
+      if (route.matched) {
         current.usedSkill = true
-        current.primaryAgent = routeAgent
+        sessionUsedTeam = true
+        if (route.agent) current.primaryAgent = route.agent
       }
     }
 

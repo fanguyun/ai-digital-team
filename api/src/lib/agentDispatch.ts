@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import path from 'node:path'
 
+import { toVaultPath } from 'src/lib/artifactVault'
 import {
   probeBinary,
   type RoleEvaluationToolId,
@@ -187,11 +188,14 @@ export const taskAgentEnv = (
   Object.fromEntries(
     Object.entries(env).filter(
       ([key]) =>
-        !/^(KNOWLEDGE_|SIYUAN_|RAG_BRIDGE_)/i.test(key) &&
+        !/^(AUTH_PASSWORD|SETTINGS_SECRET|TEAM_READ_TOKEN|DATABASE_URL|DIRECT_URL)$/.test(
+          key
+        ) &&
         !(
-          managedWorkflow &&
-          /^(TASK_RUNTIME_|DATABASE_URL$|DIRECT_URL$)/i.test(key)
-        )
+          env.PDT_DESKTOP_MODE === '1' && /^(PDT_|CEDAR_|NODE_PATH$)/.test(key)
+        ) &&
+        !/^(KNOWLEDGE_|SIYUAN_|RAG_BRIDGE_)/i.test(key) &&
+        !(managedWorkflow && /^TASK_RUNTIME_/i.test(key))
     )
   )
 
@@ -361,5 +365,5 @@ export const taskLogPath = (taskId: string, at: Date = new Date()) => {
   const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(
     at.getDate()
   )}-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`
-  return `docs/tasks/logs/${taskId}-${stamp}-${randomUUID()}.log`
+  return toVaultPath('logs', 'tasks', `${taskId}-${stamp}-${randomUUID()}.log`)
 }
