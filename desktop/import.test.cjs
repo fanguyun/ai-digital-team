@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs')
+const { mkdtempSync, readdirSync, readFileSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
@@ -17,14 +17,16 @@ test('rolls back event gaps and imports all tables into an empty SQLite database
   const directory = mkdtempSync(path.join(tmpdir(), 'pdt-import-'))
   const filename = path.join(directory, 'pdt.sqlite')
   const database = new Database(filename)
-  database.exec(
-    readFileSync(
-      path.resolve(
-        'api/db/migrations-sqlite/20261223000000_init/migration.sql'
-      ),
-      'utf8'
+  const migrationsRoot = path.resolve('api/db/migrations-sqlite')
+  const migrationDirs = readdirSync(migrationsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+  for (const dir of migrationDirs) {
+    database.exec(
+      readFileSync(path.join(migrationsRoot, dir, 'migration.sql'), 'utf8')
     )
-  )
+  }
   database.close()
   const target = new PrismaClient({
     adapter: new PrismaBetterSqlite3({ url: filename }),

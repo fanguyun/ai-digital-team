@@ -512,15 +512,19 @@ export const runK8sLogAnalysis = async (
       namespace: string
       appName: string
       since?: string | null
+      tailLines?: number | null
+      previous?: boolean | null
     }
   },
   { context }: RunbookServiceContext = {}
 ) => {
   const target = await resolvePresetTarget(input)
+  const since = input.since || '1h'
+  const previous = Boolean(input.previous)
   const record = await db.runbookRun.create({
     data: {
       scenarioKey: 'k8s-log-analysis',
-      title: `日志分析 · ${target.app.name}（近 ${input.since || '1h'}）`,
+      title: `日志分析 · ${target.app.name}（近 ${since}${previous ? ' · 重启前' : ''}）`,
       presetKey: target.preset.key,
       presetName: target.preset.name,
       kubeContext: target.preset.kubeContext,
@@ -547,7 +551,9 @@ export const runK8sLogAnalysis = async (
       appName: target.app.name,
       workload: target.app.workload,
       container: target.app.container,
-      since: input.since || '1h',
+      since,
+      tailLines: input.tailLines,
+      previous,
     })
     const reportPath = saveReportToVault(record.id, result.markdown)
     const updated = await db.runbookRun.update({
@@ -707,14 +713,14 @@ export const dispatchRunbookAgentAnalysis = async ({
       agentSlug: RUNBOOK_AGENT_SLUG,
       priority: 'P1',
       readOnly: true,
-      mode: 'execute',
+      mode: 'auto',
     },
   })
 
   await dispatchTask({
     id: created.id,
     tool: normalizedTool,
-    mode: 'execute',
+    mode: 'auto',
   })
 
   return {

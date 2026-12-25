@@ -79,6 +79,7 @@ const main = () => {
   }
 
   try {
+    run('node', ['scripts/build-calendar-helper.mjs'])
     run('yarn', ['build'])
     run('./node_modules/.bin/electron-builder', [
       '--config',

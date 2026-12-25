@@ -20,6 +20,7 @@ export type DeepSeekSessionSnapshot = {
   platform: 'codex' | 'deepseek-harness' | 'antigravity'
   title: string
   cwdName?: string
+  cwdPath?: string
   primaryAgent: string
   startedAt: Date
   updatedAt: Date
@@ -65,10 +66,72 @@ export const digitalTeamAgents = (): DigitalTeamAgent[] => {
 export const digitalTeamSlugs = () =>
   new Set(digitalTeamAgents().map((agent) => agent.slug))
 
-const normalizeTeamAgent = (value: unknown, teamSlugs: Set<string>) => {
+const PRESET_AGENT_ALIASES: Record<string, string> = {
+  'digital-gm': 'main-agent',
+  'digital-team': 'main-agent',
+  'personal-digital-team': 'main-agent',
+}
+
+const normalizeTeamAgent = (
+  value: unknown,
+  teamSlugs: Set<string>,
+  teamAgents: DigitalTeamAgent[] = []
+) => {
   if (typeof value !== 'string' || !value.trim()) return undefined
-  const normalized = value.trim().split(':').at(-1)
-  return normalized && teamSlugs.has(normalized) ? normalized : undefined
+  const raw = value.trim()
+  const normalized = raw.split(':').at(-1)?.trim()
+  if (!normalized) return undefined
+  const lower = normalized.toLocaleLowerCase()
+  const alias = PRESET_AGENT_ALIASES[lower]
+  if (alias && teamSlugs.has(alias)) return alias
+  if (teamSlugs.has(normalized)) return normalized
+  const rawLower = raw.toLocaleLowerCase()
+  for (const agent of teamAgents) {
+    const aliases = [agent.slug, agent.name, agent.en].filter(
+      (candidate): candidate is string => Boolean(candidate)
+    )
+    if (
+      aliases.some((candidate) =>
+        rawLower.includes(candidate.toLocaleLowerCase())
+      )
+    ) {
+      return agent.slug
+    }
+  }
+  return undefined
+}
+
+const extractMessageText = (content: unknown): string => {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((part) => {
+      if (typeof part === 'string') return part
+      if (part && typeof part === 'object' && 'text' in part) {
+        const text = (part as { text?: unknown }).text
+        return typeof text === 'string' ? text : ''
+      }
+      return ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+const parseRouteHeader = (
+  value: unknown,
+  teamSlugs: Set<string>,
+  teamAgents: DigitalTeamAgent[]
+): { matched: boolean; agent?: string } => {
+  const text = extractMessageText(value)
+  const route = text.match(/本次使用[：:](.+?)(?:；|;|\n|$)/)?.[1]?.trim()
+  if (!route) return { matched: false }
+  if (route.includes('未使用子 Agent')) {
+    return { matched: true, agent: undefined }
+  }
+  return {
+    matched: true,
+    agent: normalizeTeamAgent(route, teamSlugs, teamAgents),
+  }
 }
 
 const skillNameFromCall = (record: {
@@ -128,19 +191,25 @@ export const summarizeDeepSeekLines = (
   lines: Iterable<string>,
   sessionId: string,
   now = Date.now(),
-  teamSlugs = digitalTeamSlugs()
+  teamSlugs = digitalTeamSlugs(),
+  teamAgents = digitalTeamAgents()
 ): DeepSeekSessionSnapshot[] => {
   let cwdName: string | undefined
+  let cwdPath: string | undefined
   let teamProject = false
   let sessionAgent: string | undefined
+  let sessionUsedTeam = false
   let current: OpenTurn | null = null
   const turns: OpenTurn[] = []
 
   const openTurn = (turn: number, timestamp?: number) => {
+    if (current && !current.ended) {
+      current.ended = true
+    }
     current = {
       turn,
       primaryAgent: sessionAgent,
-      usedSkill: Boolean(sessionAgent),
+      usedSkill: Boolean(sessionAgent || sessionUsedTeam),
       startedAt: timestamp,
       updatedAt: timestamp,
     }
@@ -160,7 +229,10 @@ export const summarizeDeepSeekLines = (
         name?: string
         arguments?: unknown
         turn?: number
-        content?: Array<{ type?: string; text?: string }>
+        content?: Array<{ type?: string; text?: string }> | string
+        message?: {
+          content?: Array<{ type?: string; text?: string }> | string
+        }
       }
     }
     try {
@@ -178,10 +250,16 @@ export const summarizeDeepSeekLines = (
 
     if (record.type === 'session') {
       if (typeof record.cwd === 'string' && record.cwd.trim()) {
-        cwdName = basename(record.cwd)
-        teamProject = isDigitalTeamProject(record.cwd)
+        cwdPath = record.cwd.trim()
+        cwdName = basename(cwdPath)
+        teamProject = isDigitalTeamProject(cwdPath)
       }
-      sessionAgent = normalizeTeamAgent(record.agentPreset, teamSlugs)
+      sessionAgent = normalizeTeamAgent(
+        record.agentPreset,
+        teamSlugs,
+        teamAgents
+      )
+      if (sessionAgent) sessionUsedTeam = true
       continue
     }
 
@@ -211,12 +289,34 @@ export const summarizeDeepSeekLines = (
     }
 
     if (record.type === 'user/message') {
-      current.title ??= userRequest(record.data)
+      current.title ??= userRequest(
+        Array.isArray(record.data?.content)
+          ? { content: record.data.content }
+          : undefined
+      )
     }
 
-    const skillName = normalizeTeamAgent(skillNameFromCall(record), teamSlugs)
+    if (record.type === 'assistant/message') {
+      const route = parseRouteHeader(
+        record.data?.message?.content ?? record.data?.content,
+        teamSlugs,
+        teamAgents
+      )
+      if (route.matched) {
+        current.usedSkill = true
+        sessionUsedTeam = true
+        if (route.agent) current.primaryAgent = route.agent
+      }
+    }
+
+    const skillName = normalizeTeamAgent(
+      skillNameFromCall(record),
+      teamSlugs,
+      teamAgents
+    )
     if (skillName) {
       current.usedSkill = true
+      sessionUsedTeam = true
       current.primaryAgent ??= skillName
     }
 
@@ -243,7 +343,7 @@ export const summarizeDeepSeekLines = (
 
   const seenTitles = new Set<string>()
   return turns
-    .filter((turn) => turn.title && (teamProject || turn.usedSkill))
+    .filter((turn) => turn.title && (teamProject || sessionUsedTeam || turn.usedSkill))
     .filter((turn) => {
       if (!turn.title) return false
       const titleKey = taskTitleKey(turn.title)
@@ -261,6 +361,7 @@ export const summarizeDeepSeekLines = (
         platform: 'deepseek-harness' as const,
         title: turn.title,
         cwdName,
+        cwdPath,
         primaryAgent: turn.primaryAgent || 'main-agent',
         startedAt: started,
         updatedAt: updated,
@@ -310,21 +411,80 @@ export const sessionRoot = () =>
   process.env.DEEPSEEK_SESSION_ROOT ||
   join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'sessions')
 
+const MAX_SESSION_CACHE = 300
+const sessionSnapshotCache = new Map<
+  string,
+  { mtimeMs: number; size: number; snapshots: DeepSeekSessionSnapshot[] }
+>()
+
+const refreshCachedStatus = (
+  snapshot: DeepSeekSessionSnapshot,
+  now: number
+): DeepSeekSessionSnapshot => {
+  if (
+    snapshot.status === 'RUNNING' &&
+    now - snapshot.updatedAt.getTime() >= ACTIVE_WINDOW_MS
+  ) {
+    return { ...snapshot, status: 'COMPLETED', stage: 'DELIVERY' }
+  }
+  return snapshot
+}
+
 export const loadDeepSeekSessions = async (
   root = sessionRoot(),
   now = Date.now()
 ) => {
+  const useCache = process.env.NODE_ENV !== 'test'
+  const teamSlugs = digitalTeamSlugs()
+  const teamAgents = digitalTeamAgents()
   const snapshots: DeepSeekSessionSnapshot[] = []
-  for (const path of await findSessionFiles(root)) {
-    const sessionId = sessionIdFromPath(path)
+  for (const filePath of await findSessionFiles(root)) {
+    const sessionId = sessionIdFromPath(filePath)
     if (!sessionId) continue
+    let info
+    if (useCache) {
+      try {
+        info = await stat(filePath)
+      } catch {
+        continue
+      }
+      const cached = sessionSnapshotCache.get(filePath)
+      if (
+        cached &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.size === info.size
+      ) {
+        for (const item of cached.snapshots) {
+          snapshots.push(refreshCachedStatus(item, now))
+        }
+        continue
+      }
+    }
     const lines: string[] = []
     try {
-      for await (const line of readZstdLines(path)) lines.push(line)
+      for await (const line of readZstdLines(filePath)) lines.push(line)
     } catch {
       continue
     }
-    snapshots.push(...summarizeDeepSeekLines(lines, sessionId, now))
+    const parsed = summarizeDeepSeekLines(
+      lines,
+      sessionId,
+      now,
+      teamSlugs,
+      teamAgents
+    )
+    if (useCache && info) {
+      if (sessionSnapshotCache.size >= MAX_SESSION_CACHE) {
+        const oldestKey = sessionSnapshotCache.keys().next().value
+        if (oldestKey) sessionSnapshotCache.delete(oldestKey)
+      }
+      sessionSnapshotCache.set(filePath, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        snapshots: parsed,
+      })
+    }
+    snapshots.push(...parsed)
   }
   return snapshots
 }

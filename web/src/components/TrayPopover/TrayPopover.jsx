@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   Activity,
@@ -49,6 +49,32 @@ const runAction = (action, payload) => {
 
 const TrayPopover = () => {
   const [trayState, setTrayState] = useState(DEFAULT_TRAY_STATE)
+  const rootRef = useRef(null)
+
+  useEffect(() => {
+    document.documentElement.classList.add('is-tray-surface')
+    return () => {
+      document.documentElement.classList.remove('is-tray-surface')
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return undefined
+    const reportHeight = () => {
+      const measured = Math.ceil(
+        Math.max(el.getBoundingClientRect().height || 0, el.scrollHeight || 0)
+      )
+      if (measured > 0) {
+        window.flockLauncher?.resizeTray?.(measured)
+      }
+    }
+    reportHeight()
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(reportHeight)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [trayState])
 
   useEffect(() => {
     let active = true
@@ -89,7 +115,11 @@ const TrayPopover = () => {
   const productName = trayState.productName || 'Flock'
 
   return (
-    <main className="tray-popover" aria-label={`${productName} 菜单栏面板`}>
+    <main
+      ref={rootRef}
+      className="tray-popover"
+      aria-label={`${productName} 菜单栏面板`}
+    >
       <header className="tray-popover-head">
         <div className="tray-popover-status">
           <span

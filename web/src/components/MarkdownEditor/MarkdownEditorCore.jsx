@@ -3,7 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import MDEditor, {
   commands as mdCommands,
 } from '@uiw/react-md-editor/nohighlight'
-import { Button, Segmented, message } from 'antd'
+import {
+  App as AntdApp,
+  Button,
+  Segmented,
+  message as staticMessage,
+} from 'antd'
 import { ImagePlus, Maximize2, Minimize2, Type } from 'lucide-react'
 import { createPortal } from 'react-dom'
 
@@ -64,6 +69,8 @@ const MarkdownEditorCore = ({
   ...formProps
 }) => {
   const { theme } = useTheme()
+  const app = AntdApp.useApp?.()
+  const message = app?.message || staticMessage
   const [mode, setMode] = useState('edit')
   const [fullscreen, setFullscreen] = useState(false)
   const [wide, setWide] = useState(false)

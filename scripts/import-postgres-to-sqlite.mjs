@@ -26,6 +26,13 @@ const models = [
   'taskWorkflow',
   'workflowStep',
   'workflowAttempt',
+  'workflowTemplate',
+  'opsPreset',
+  'runbookRun',
+  'calendarTodo',
+  'calendarEventBinding',
+  'scenario',
+  'scenarioMessage',
 ]
 const arrays = new Set([
   'agentSlugs',

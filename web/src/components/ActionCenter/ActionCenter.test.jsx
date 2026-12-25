@@ -343,4 +343,27 @@ describe('inline actions', () => {
     fireEvent.click(await screen.findByTitle('Antigravity (agy)'))
     expect(screen.getByText('当前筛选条件下没有待处理事项')).toBeInTheDocument()
   })
+
+  it('待处理中的场景快启待确认项点击后直达对应 runbookId', () => {
+    const now = new Date()
+    const onNavigate = jest.fn()
+    const model = buildActionCenterModel({
+      now,
+      taskRuns: [
+        {
+          id: 'r-rb-wait',
+          title: '部署 order → order:2.0.0',
+          platform: 'runbook',
+          externalReference: 'runbook:rb-99',
+          primaryAgent: 'platform-operations-agent',
+          status: 'WAITING_CONFIRMATION',
+          updatedAt: now,
+        },
+      ],
+    })
+
+    render(<ActionCenter model={model} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: '前往确认变更' }))
+    expect(onNavigate).toHaveBeenCalledWith('runbooks', { runbookId: 'rb-99' })
+  })
 })

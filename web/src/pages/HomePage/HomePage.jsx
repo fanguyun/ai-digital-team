@@ -7,6 +7,7 @@ import {
   BarChart3,
   Box,
   Building2,
+  CalendarDays,
   Check,
   ChevronRight,
   Copy,
@@ -40,6 +41,7 @@ import AgentOffice from 'src/components/AgentOffice/AgentOffice'
 import AgentOfficeView, {
   formatTaskStage,
 } from 'src/components/AgentOfficeView/AgentOfficeView'
+import CalendarWorkspace from 'src/components/CalendarWorkspace/CalendarWorkspace'
 import CapabilityHealthCenter from 'src/components/CapabilityHealthCenter/CapabilityHealthCenter'
 import CommandPalette from 'src/components/CommandPalette/CommandPalette'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
@@ -51,7 +53,7 @@ import {
 import QuickLauncher from 'src/components/QuickLauncher/QuickLauncher'
 import RemoteApps from 'src/components/RemoteApps/RemoteApps'
 import RoleEvaluationHistory from 'src/components/RoleEvaluationHistory/RoleEvaluationHistory'
-import RunbookCenter from 'src/components/RunbookCenter/RunbookCenter'
+import ScenarioWorkspace from 'src/components/ScenarioWorkspace/ScenarioWorkspace'
 import SkillMarket from 'src/components/SkillMarket/SkillMarket'
 import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
@@ -89,6 +91,7 @@ const AGENT_RUNTIME_STATUSES = gql`
           id
           title
           platform
+          externalReference
           primaryAgent
           status
           currentStage
@@ -150,6 +153,7 @@ const ACTION_CENTER_OVERVIEW = gql`
           id
           title
           platform
+          externalReference
           primaryAgent
           status
           summary
@@ -340,6 +344,11 @@ const initialTaskOpenRequest = () => {
   return { taskId, section: params.get('section') || 'brief' }
 }
 
+const initialRunbookOpenId = () => {
+  if (typeof window === 'undefined') return null
+  return new URLSearchParams(window.location.search).get('runbookId')
+}
+
 const surfaceMode = () => {
   if (typeof window === 'undefined') return 'workspace'
   const surface = new URLSearchParams(window.location.search).get('surface')
@@ -354,6 +363,19 @@ function WorkspaceApp() {
   const [workspaceView, setWorkspaceView] = useState(initialWorkspaceView)
   const [settingsTab, setSettingsTab] = useState(initialSettingsTab)
   const [refreshing, setRefreshing] = useState(false)
+  const [isPageVisible, setIsPageVisible] = useState(
+    () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  )
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined
+    const handleVisibility = () => {
+      setIsPageVisible(document.visibilityState !== 'hidden')
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibility)
+  }, [])
   const showRuntime =
     workspaceView === 'overview' || workspaceView === 'agent-office'
   const [runAgent, setRunAgent] = useState(initialTaskAgent)
@@ -366,6 +388,7 @@ function WorkspaceApp() {
   const [taskDraft, setTaskDraft] = useState(null)
   const [taskFilterRequest, setTaskFilterRequest] = useState(null)
   const [taskOpenRequest, setTaskOpenRequest] = useState(initialTaskOpenRequest)
+  const [runbookOpenId, setRunbookOpenId] = useState(initialRunbookOpenId)
   const [copyNotice, setCopyNotice] = useState('')
   const [copiedCommand, setCopiedCommand] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -377,6 +400,24 @@ function WorkspaceApp() {
   })
   const [pendingEvaluation, setPendingEvaluation] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('pdt-sidebar-collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const toggleSidebarCollapse = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('pdt-sidebar-collapsed', String(next))
+      } catch {
+        // Ignore storage errors in private browsing.
+      }
+      return next
+    })
+  }, [])
   const [showSkills, setShowSkills] = useState(false)
   const detailPanelRef = useRef(null)
   const documentModalRef = useRef(null)
@@ -555,9 +596,9 @@ function WorkspaceApp() {
     skip: !showRuntime,
     fetchPolicy: 'cache-and-network',
     nextFetchPolicy: 'cache-first',
-    // 后端每 20s 才会把"已结束但仍标 RUNNING"的轮次同步成 COMPLETED，
-    // 这里同频轮询，避免卡片一直停在"工作中"直到手动刷新。
-    pollInterval: 20000,
+    // 后端每 5s 同步本地 DSH/Codex/AGY 会话状态，前台同频轮询以实时点亮 Agent，
+    // 窗口不可见时降频至 20s 避免空耗。
+    pollInterval: isPageVisible ? 5_000 : 20_000,
     variables: { overviewRange },
   })
   const {
@@ -910,6 +951,24 @@ function WorkspaceApp() {
         }
         return
       }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        const target = event.target
+        if (
+          target &&
+          typeof target.closest === 'function' &&
+          target.closest('.cm-editor, textarea, [contenteditable="true"]')
+        ) {
+          return
+        }
+        event.preventDefault()
+        toggleSidebarCollapse()
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+        event.preventDefault()
+        navigateView('health', { settingsTab: 'appearance' })
+        return
+      }
       if (event.key !== 'Escape') return
       if (quickLauncherState.open) {
         event.preventDefault()
@@ -945,11 +1004,13 @@ function WorkspaceApp() {
     detailOpen,
     documentState.open,
     evaluation.open,
+    navigateView,
     openQuickLauncher,
     quickLauncherState.open,
     rememberFocus,
     restoreFocus,
     sidebarOpen,
+    toggleSidebarCollapse,
   ])
 
   // 派发后短轮询评估状态：启动失败直接给出原因，完成则提示可验收
@@ -1018,7 +1079,9 @@ function WorkspaceApp() {
   }
 
   return (
-    <div className={`app-shell view-${workspaceView}`}>
+    <div
+      className={`app-shell view-${workspaceView} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+    >
       <Metadata title={WORKSPACE_VIEW_META[workspaceView].label} />
       <button
         type="button"
@@ -1029,9 +1092,9 @@ function WorkspaceApp() {
         onClick={() => setSidebarOpen(false)}
       />
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
-        <div className="brand-lockup">
+        <div className="brand-lockup" title="Flock · 数字办公室">
           <img className="brand-mark" src="/flock.svg" alt="" />
-          <div>
+          <div className="brand-copy">
             <strong>Flock</strong>
             <small>数字办公室</small>
           </div>
@@ -1050,9 +1113,11 @@ function WorkspaceApp() {
             type="button"
             className={`nav-item ${workspaceView === 'overview' ? 'active' : ''}`}
             aria-current={workspaceView === 'overview' ? 'page' : undefined}
+            title="团队总览"
             onClick={() => navigateView('overview')}
           >
-            <LayoutGrid size={16} aria-hidden="true" /> 团队总览{' '}
+            <LayoutGrid size={16} aria-hidden="true" />
+            <span className="nav-label">团队总览</span>
             <span className="nav-count">{agents.length}</span>
           </button>
           <button
@@ -1061,41 +1126,61 @@ function WorkspaceApp() {
               workspaceView === 'agent-office' ? 'nav-item active' : 'nav-item'
             }
             aria-current={workspaceView === 'agent-office' ? 'page' : undefined}
+            title="Agent Office"
             onClick={() => navigateView('agent-office')}
           >
-            <Box size={16} aria-hidden="true" /> Agent Office
+            <Box size={16} aria-hidden="true" />
+            <span className="nav-label">Agent Office</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`}
             aria-current={workspaceView === 'tasks' ? 'page' : undefined}
+            title="任务"
             onClick={() => navigateView('tasks')}
           >
-            <ListChecks size={16} aria-hidden="true" /> 任务
+            <ListChecks size={16} aria-hidden="true" />
+            <span className="nav-label">任务</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${workspaceView === 'calendar' ? 'active' : ''}`}
+            aria-current={workspaceView === 'calendar' ? 'page' : undefined}
+            title="日程与待办"
+            onClick={() => navigateView('calendar')}
+          >
+            <CalendarDays size={16} aria-hidden="true" />
+            <span className="nav-label">日程与待办</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'runbooks' ? 'active' : ''}`}
             aria-current={workspaceView === 'runbooks' ? 'page' : undefined}
+            title="场景快启"
             onClick={() => navigateView('runbooks')}
           >
-            <Rocket size={16} aria-hidden="true" /> 场景快启
+            <Rocket size={16} aria-hidden="true" />
+            <span className="nav-label">场景快启</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'runs' ? 'active' : ''}`}
             aria-current={workspaceView === 'runs' ? 'page' : undefined}
+            title="运行记录"
             onClick={() => navigateView('runs')}
           >
-            <Activity size={16} aria-hidden="true" /> 运行记录
+            <Activity size={16} aria-hidden="true" />
+            <span className="nav-label">运行记录</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'actions' ? 'active' : ''}`}
             aria-current={workspaceView === 'actions' ? 'page' : undefined}
+            title="待处理"
             onClick={() => navigateView('actions')}
           >
-            <Inbox size={16} aria-hidden="true" /> 待处理
+            <Inbox size={16} aria-hidden="true" />
+            <span className="nav-label">待处理</span>
             {actionCenterModel.counts.total > 0 && (
               <span className="nav-count action-count">
                 {actionCenterModel.counts.total}
@@ -1106,42 +1191,50 @@ function WorkspaceApp() {
             type="button"
             className={`nav-item ${workspaceView === 'report' ? 'active' : ''}`}
             aria-current={workspaceView === 'report' ? 'page' : undefined}
+            title="工作总结"
             onClick={() => navigateView('report')}
           >
-            <BarChart3 size={16} aria-hidden="true" /> 工作总结
+            <BarChart3 size={16} aria-hidden="true" />
+            <span className="nav-label">工作总结</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'market' ? 'active' : ''}`}
             aria-current={workspaceView === 'market' ? 'page' : undefined}
+            title="插件市场"
             onClick={() => navigateView('market')}
           >
-            <Store size={16} aria-hidden="true" /> 插件市场
+            <Store size={16} aria-hidden="true" />
+            <span className="nav-label">插件市场</span>
           </button>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'apps' ? 'active' : ''}`}
             aria-current={workspaceView === 'apps' ? 'page' : undefined}
+            title="应用中心"
             onClick={() => navigateView('apps')}
           >
-            <Globe size={16} aria-hidden="true" /> 应用中心
+            <Globe size={16} aria-hidden="true" />
+            <span className="nav-label">应用中心</span>
           </button>
           <div className="nav-caption separated">管理</div>
           <button
             type="button"
             className={`nav-item ${workspaceView === 'health' ? 'active' : ''}`}
             aria-current={workspaceView === 'health' ? 'page' : undefined}
+            title="设置与健康"
             onClick={() => navigateView('health', { settingsTab: 'health' })}
           >
-            <Settings size={16} aria-hidden="true" /> 设置与健康
+            <Settings size={16} aria-hidden="true" />
+            <span className="nav-label">设置与健康</span>
           </button>
         </nav>
         <div className="sidebar-footer">
-          <div className="profile">
+          <div className="profile" title={user?.username || 'Fan'}>
             <div className="avatar" aria-hidden="true">
               {(user?.username || 'F').slice(0, 1).toUpperCase()}
             </div>
-            <div>
+            <div className="profile-copy">
               <strong>{user?.username || 'Fan'}</strong>
               <small>团队所有者</small>
             </div>
@@ -1160,6 +1253,8 @@ function WorkspaceApp() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onOpenSidebar={() => setSidebarOpen(true)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebarCollapse={toggleSidebarCollapse}
           onOpenCommandPalette={() => {
             rememberFocus()
             setCommandPaletteOpen(true)
@@ -1447,7 +1542,11 @@ function WorkspaceApp() {
             loading={actionCenterLoading}
             projects={actionCenterData?.workspaceProjects || []}
             onNavigate={(view, request) => {
-              setTaskOpenRequest(request || null)
+              if (request?.runbookId) {
+                setRunbookOpenId(request.runbookId)
+              } else {
+                setTaskOpenRequest(request || null)
+              }
               navigateView(view)
             }}
             onRefresh={() => refetchActionCenter()}
@@ -1485,12 +1584,40 @@ function WorkspaceApp() {
             onFilterRequestHandled={() => setTaskFilterRequest(null)}
             onTaskChanged={() => void refetchActionCenter()}
           />
+        ) : workspaceView === 'calendar' ? (
+          <CalendarWorkspace
+            agents={agents}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenTask={(taskId) => {
+              setTaskOpenRequest({ taskId, section: 'runs' })
+              navigateView('tasks')
+            }}
+          />
         ) : workspaceView === 'runbooks' ? (
-          <RunbookCenter
+          <ScenarioWorkspace
+            agents={agents}
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenOpsPresets={() =>
               navigateView('health', { settingsTab: 'ops-presets' })
             }
+            openRunbookId={runbookOpenId}
+            onOpenRunbookHandled={() => {
+              setRunbookOpenId(null)
+              if (typeof window === 'undefined') return
+              try {
+                const url = new URL(window.location.href)
+                if (url.searchParams.has('runbookId')) {
+                  url.searchParams.delete('runbookId')
+                  window.history.replaceState(
+                    window.history.state,
+                    '',
+                    `${url.pathname}${url.search}${url.hash}`
+                  )
+                }
+              } catch {
+                // Ignore history errors in restricted contexts.
+              }
+            }}
             onOpenTask={(taskId) => {
               setTaskOpenRequest({ taskId, section: 'runs' })
               navigateView('tasks')

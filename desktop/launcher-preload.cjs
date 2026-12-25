@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('flockLauncher', {
   openMain: (target) => ipcRenderer.send('launcher:open-main', target || {}),
   readClipboardText: () => ipcRenderer.invoke('launcher:read-clipboard'),
   getTrayState: () => ipcRenderer.invoke('tray:get-state'),
+  resizeTray: (height) => ipcRenderer.send('tray:resize', height),
   runTrayAction: (action, payload) =>
     ipcRenderer.send('tray:action', { action, payload }),
   onTrayState: (listener) => {

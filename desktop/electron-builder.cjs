@@ -21,6 +21,7 @@ module.exports = {
   npmRebuild: false,
   extraResources: [
     { from: process.execPath, to: 'pdt-runtime/bin/node' },
+    { from: 'desktop/bin', to: 'pdt-runtime/bin', filter: ['flock-calendar'] },
     {
       from: '.',
       to: 'pdt-workspace',
@@ -32,6 +33,7 @@ module.exports = {
         'scripts/agent-manifest.mjs',
         'scripts/capability-health.mjs',
         'scripts/capability-schema.mjs',
+        'scripts/codex-appserver-run.mjs',
         'scripts/runtime-telemetry.mjs',
         'scripts/task-runtime.mjs',
         'dsh/task-readonly.patch.yml',
@@ -45,7 +47,10 @@ module.exports = {
         '!{api,web,electron,electron-builder,app-builder-bin,@electron}{,/**/*}',
         '!**/.*',
         '!**/.*/**/*',
-        '!**/*.sqlite*',
+        '!**/*.sqlite',
+        '!**/*.sqlite-wal',
+        '!**/*.sqlite-shm',
+        '!**/*.sqlite-journal',
       ],
     },
     {
@@ -61,11 +66,15 @@ module.exports = {
         'web/dist/**/*',
         'web/package.json',
         'desktop/serve.cjs',
+        'scripts/codex-appserver-run.mjs',
         'scripts/runtime-telemetry.mjs',
         'scripts/sqlite-*.mjs',
         'cedar.toml',
         '!**/.env*',
-        '!**/*.sqlite*',
+        '!**/*.sqlite',
+        '!**/*.sqlite-wal',
+        '!**/*.sqlite-shm',
+        '!**/*.sqlite-journal',
       ],
     },
   ],
@@ -86,5 +95,13 @@ module.exports = {
     category: 'public.app-category.productivity',
     target: ['dir'],
     identity: '-',
+    entitlements: 'desktop/entitlements.mac.plist',
+    entitlementsInherit: 'desktop/entitlements.mac.plist',
+    extendInfo: {
+      NSCalendarsUsageDescription:
+        'Flock 需要读取和写入你的本地日历以展示日程、检测时间冲突并保存排期。',
+      NSCalendarsFullAccessUsageDescription:
+        'Flock 需要读取和写入你的本地日历以展示日程、检测时间冲突并保存排期。',
+    },
   },
 }

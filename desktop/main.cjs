@@ -10,6 +10,7 @@ const {
   dialog,
   globalShortcut,
   ipcMain,
+  Notification,
   powerMonitor,
   safeStorage,
   screen,
@@ -24,7 +25,8 @@ const {
   checkTools,
   environmentReport,
 } = require('./diagnostics.cjs')
-const { productName } = require('./package.json')
+const { createRunNotifier } = require('./notifications.cjs')
+const { productName, version: pkgVersion } = require('./package.json')
 const {
   localWorkspace,
   missingWorkspaceFiles,
@@ -36,7 +38,11 @@ const {
   resolvePorts,
   resolveRuntimeRoot,
 } = require('./paths.cjs')
-const { quitWarning, readTaskStatus } = require('./preflight.cjs')
+const {
+  quitWarning,
+  readRecentRuns,
+  readTaskStatus,
+} = require('./preflight.cjs')
 const { loadDesktopSecrets } = require('./secrets.cjs')
 const { createService } = require('./service.cjs')
 const {
@@ -48,6 +54,12 @@ const {
   saveShortcut,
 } = require('./shortcut.cjs')
 const { createTray, sectionForTaskStatus } = require('./tray.cjs')
+const {
+  checkForLocalUpdate,
+  launchMacUpdateInstaller,
+  saveReleasesDirOverride,
+  validateInstallSource,
+} = require('./updater.cjs')
 
 if (app.isPackaged && process.platform === 'darwin') {
   const appData = app.getPath('appData')
@@ -86,6 +98,30 @@ if (!gotLock) {
   let lastLauncherShownAt = 0
   let lastTrayShownAt = 0
   let runtime
+  const runNotifier = createRunNotifier()
+
+  const dispatchDesktopNotifications = (items) => {
+    if (!Array.isArray(items) || !items.length) return
+    if (
+      typeof Notification !== 'function' ||
+      (typeof Notification.isSupported === 'function' &&
+        !Notification.isSupported())
+    ) {
+      return
+    }
+    for (const item of items) {
+      try {
+        const notice = new Notification({
+          title: productName + ' · ' + item.title,
+          body: item.body,
+        })
+        notice.on('click', () => void openMainTarget(item.target))
+        notice.show()
+      } catch (error) {
+        log('系统通知发送失败 ' + error.message)
+      }
+    }
+  }
 
   const focusWindow = () => {
     if (!mainWindow || isQuitting) return
@@ -119,6 +155,7 @@ if (!gotLock) {
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        preload: path.join(__dirname, 'main-preload.cjs'),
       },
     })
 
@@ -231,6 +268,9 @@ if (!gotLock) {
     if (target.taskId) {
       nextUrl.searchParams.set('taskId', String(target.taskId))
     }
+    if (target.runbookId) {
+      nextUrl.searchParams.set('runbookId', String(target.runbookId))
+    }
     if (target.section) {
       nextUrl.searchParams.set('section', String(target.section))
     }
@@ -238,7 +278,7 @@ if (!gotLock) {
       nextUrl.searchParams.set('tab', String(target.tab))
     }
     focusWindow()
-    if (target.view || target.taskId || target.tab) {
+    if (target.view || target.taskId || target.runbookId || target.tab) {
       await mainWindow.loadURL(nextUrl.toString())
     }
   }
@@ -330,8 +370,8 @@ if (!gotLock) {
     }
     trayPopoverWindow = new BrowserWindow({
       title: productName + ' · 菜单栏面板',
-      width: 276,
-      height: 448,
+      width: 288,
+      height: 484,
       show: false,
       frame: false,
       resizable: false,
@@ -499,6 +539,117 @@ if (!gotLock) {
     })
     ipcMain.handle('launcher:read-clipboard', () => clipboard.readText())
     ipcMain.handle('tray:get-state', () => buildTrayStatePayload())
+    ipcMain.on('tray:resize', (_event, rawHeight) => {
+      if (!trayPopoverWindow || trayPopoverWindow.isDestroyed()) return
+      const parsed = Number(rawHeight)
+      if (!Number.isFinite(parsed) || parsed <= 0) return
+      let maxHeight = 680
+      try {
+        const display = screen.getDisplayMatching(trayPopoverWindow.getBounds())
+        if (display?.workArea?.height) {
+          maxHeight = Math.min(680, Math.max(320, display.workArea.height - 24))
+        }
+      } catch {
+        // Fallback to default cap when display metrics are unavailable.
+      }
+      const nextHeight = Math.ceil(Math.max(260, Math.min(maxHeight, parsed)))
+      trayPopoverWindow.setContentSize(288, nextHeight)
+    })
+    const getUpdateStatus = () =>
+      checkForLocalUpdate({
+        currentVersion: app.isPackaged ? app.getVersion() : pkgVersion,
+        isPackaged: app.isPackaged,
+        execPath: process.execPath,
+        dataRoot: runtime?.dataRoot,
+        workspace: runtime?.workspace,
+        productName,
+      })
+    const quitForUpdate = async () => {
+      isQuitting = true
+      quitInProgress = true
+      try {
+        await runtime?.backups?.stop()
+      } catch (error) {
+        log('升级退出前停止备份失败 ' + error.message)
+      }
+      try {
+        await stopApi()
+      } catch (error) {
+        log('升级退出前停止服务失败 ' + error.message)
+      }
+      app.quit()
+    }
+    ipcMain.handle('desktop:check-update', () => getUpdateStatus())
+    ipcMain.handle('desktop:pick-files', async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择本地文件',
+        properties: ['openFile', 'multiSelections'],
+        defaultPath: runtime?.workspace || undefined,
+      })
+      if (result.canceled || !Array.isArray(result.filePaths)) return []
+      return result.filePaths.map((filePath) => ({
+        path: filePath,
+        name: path.basename(filePath),
+      }))
+    })
+    ipcMain.handle('desktop:choose-releases-dir', async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择桌面端构建产物目录（dist-desktop）',
+        properties: ['openDirectory'],
+        defaultPath: runtime?.workspace || undefined,
+      })
+      if (!result.canceled && result.filePaths?.[0] && runtime?.dataRoot) {
+        saveReleasesDirOverride(runtime.dataRoot, result.filePaths[0])
+      }
+      return getUpdateStatus()
+    })
+    ipcMain.handle('desktop:reveal-release', (_event, appPath) => {
+      const status = getUpdateStatus()
+      if (!status.releasesDir || typeof appPath !== 'string') {
+        throw new Error('构建产物目录不可用')
+      }
+      const checked = validateInstallSource({
+        sourceAppPath: appPath,
+        releasesDir: status.releasesDir,
+        targetAppPath: path.join('/Applications', `${productName}.app`),
+        productName,
+      })
+      shell.showItemInFolder(checked.sourceAppPath)
+      return true
+    })
+    ipcMain.handle('desktop:install-update', (_event, options = {}) => {
+      const status = getUpdateStatus()
+      if (!status.canAutoReplace || !status.targetAppPath) {
+        throw new Error(
+          status.reason || '当前运行环境不支持一键替换安装，请在访达中手动覆盖'
+        )
+      }
+      const targetVersion = options?.version || status.latestVersion
+      const picked = status.availableVersions.find(
+        (item) => item.version === targetVersion
+      )
+      if (!picked) {
+        throw new Error(`未找到可安装的版本：${targetVersion || '未知'}`)
+      }
+      const result = launchMacUpdateInstaller({
+        pid: process.pid,
+        sourceAppPath: picked.appPath,
+        targetAppPath: status.targetAppPath,
+        releasesDir: status.releasesDir,
+        productName,
+      })
+      log(
+        `启动应用升级：${status.currentVersion} -> ${picked.version}（${result.sourceAppPath} -> ${result.targetAppPath}）`
+      )
+      setTimeout(() => {
+        void quitForUpdate()
+      }, 250)
+      return {
+        ok: true,
+        targetVersion: picked.version,
+        targetAppPath: result.targetAppPath,
+      }
+    })
     ipcMain.on('tray:action', (_event, message = {}) => {
       if (trayPopoverWindow && !trayPopoverWindow.isDestroyed()) {
         trayPopoverWindow.hide()
@@ -569,11 +720,21 @@ if (!gotLock) {
         log('任务状态查询失败 ' + error.message)
         return null
       }),
+      readRecentRuns({
+        apiUrl: 'http://127.0.0.1:' + runtime.ports.api,
+        token: runtime.runtimeToken,
+      }).catch((error) => {
+        log('近期运行记录查询失败 ' + error.message)
+        return null
+      }),
       readPendingTasks(),
-    ]).then(([tasks]) => {
+    ]).then(([tasks, recentRuns]) => {
       if (checking?.child === child) checking = undefined
       if (child !== service.current || isQuitting) return null
       lastTasks = tasks
+      if (Array.isArray(recentRuns)) {
+        dispatchDesktopNotifications(runNotifier.diff(recentRuns))
+      }
       updateTray()
       return tasks
     })
@@ -806,7 +967,10 @@ if (!gotLock) {
       log,
       onChange: (state) => {
         lastTasks = null
-        if (state !== 'ready') pendingTasks = []
+        if (state !== 'ready') {
+          pendingTasks = []
+          runNotifier.reset()
+        }
         updateTray()
         if (state === 'ready' && runtime.ready) void refresh()
       },
@@ -891,7 +1055,7 @@ if (!gotLock) {
     })
     applyLauncherShortcut(launcherShortcut)
     updateTray()
-    pollTimer = setInterval(() => void refresh(), 30000)
+    pollTimer = setInterval(() => void refresh(), 15000)
     powerMonitor.on('resume', onResume)
     void diagnose(false)
     log('桌面壳已就绪')

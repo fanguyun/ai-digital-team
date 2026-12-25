@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 
-import { ConfigProvider, theme as antdTheme } from 'antd'
+import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 
 import {
@@ -85,7 +85,6 @@ const applyAccentCssVars = (tokens) => {
   root.style.setProperty('--accent-active', tokens.accentActive)
   root.style.setProperty('--accent-soft', tokens.accentSoft)
   root.style.setProperty('--accent-line', tokens.accentLine)
-  root.style.setProperty('--focus-ring', tokens.focusRing)
   root.style.setProperty('--on-accent', tokens.onAccent)
   root.style.setProperty('--flow', tokens.accent)
 }
@@ -144,6 +143,7 @@ export const ThemeProvider = ({ children }) => {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
     try {
       localStorage.setItem(THEME_STORAGE_KEY, themePreference)
     } catch {
@@ -171,28 +171,30 @@ export const ThemeProvider = ({ children }) => {
         colorPrimaryHover: accentTokens.accentHover,
         colorPrimaryActive: accentTokens.accentActive,
         colorTextLightSolid: accentTokens.onAccent,
-        colorSuccess: isDark ? '#34c786' : '#157f59',
-        colorWarning: isDark ? '#e3bd6b' : '#8f5d00',
-        colorError: isDark ? '#e8776e' : '#b92d25',
-        colorInfo: isDark ? '#78a5e8' : '#2f64b5',
-        colorTextBase: isDark ? '#f3f3ee' : '#1c1c1a',
-        colorText: isDark ? '#f3f3ee' : '#1c1c1a',
-        colorTextSecondary: isDark ? '#b2b2aa' : '#575753',
-        colorTextTertiary: isDark ? '#94948c' : '#6e6e68',
-        colorBgBase: isDark ? '#10100e' : '#f8f8f5',
-        colorBgLayout: isDark ? '#10100e' : '#f8f8f5',
-        colorBgContainer: isDark ? '#191917' : '#ffffff',
-        colorBgElevated: isDark ? '#21211e' : '#ffffff',
-        colorFillAlter: isDark ? '#1f1f1c' : '#f4f4f0',
-        colorBorder: isDark ? '#2e2e2a' : '#e0e0da',
-        colorBorderSecondary: isDark ? '#252522' : '#ecece6',
+        colorSuccess: isDark ? '#4ade80' : '#15803d',
+        colorWarning: isDark ? '#fbbf24' : '#a16207',
+        colorError: isDark ? '#f87171' : '#dc2626',
+        colorInfo: isDark ? '#60a5fa' : '#1d4ed8',
+        colorTextBase: isDark ? '#f0f0f0' : '#0a0a0a',
+        colorText: isDark ? '#f0f0f0' : '#0a0a0a',
+        colorTextSecondary: isDark ? '#acacac' : '#696969',
+        colorTextTertiary: isDark ? '#808080' : '#8a8a8a',
+        colorBgBase: isDark ? '#0a0a0a' : '#ffffff',
+        colorBgLayout: isDark ? '#0a0a0a' : '#ffffff',
+        colorBgContainer: isDark ? '#171717' : '#ffffff',
+        colorBgElevated: isDark ? '#1e1e1e' : '#ffffff',
+        colorFillAlter: isDark ? '#262626' : '#f5f5f5',
+        colorBorder: isDark ? 'rgba(255, 255, 255, 0.09)' : '#e5e5e5',
+        colorBorderSecondary: isDark ? 'rgba(255, 255, 255, 0.07)' : '#ececec',
         borderRadius: 8,
-        borderRadiusLG: 12,
+        borderRadiusLG: 10,
         borderRadiusSM: 6,
-        controlHeight: 34,
+        controlHeight: 32,
+        controlHeightSM: 24,
+        controlHeightLG: 36,
         fontSize: 13,
         fontFamily: 'inherit',
-        motionDurationMid: '0.18s',
+        motionDurationMid: '0.16s',
         motionDurationFast: '0.12s',
       },
       components: {
@@ -201,40 +203,67 @@ export const ThemeProvider = ({ children }) => {
           defaultShadow: 'none',
           primaryShadow: 'none',
           dangerShadow: 'none',
-          defaultBg: isDark ? '#1f1f1c' : '#ffffff',
-          defaultBorderColor: isDark ? '#3a3a35' : '#d6d6cf',
+          defaultBg: isDark ? '#1e1e1e' : '#ffffff',
+          defaultBorderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e5e5e5',
         },
         Card: {
-          borderRadiusLG: 12,
-          colorBgContainer: isDark ? '#191917' : '#ffffff',
-          colorBorderSecondary: isDark ? '#2e2e2a' : '#e0e0da',
+          borderRadiusLG: 10,
+          boxShadowTertiary: 'none',
+          colorBgContainer: isDark ? '#171717' : '#ffffff',
+          colorBorderSecondary: isDark
+            ? 'rgba(255, 255, 255, 0.07)'
+            : '#e5e5e5',
         },
         Drawer: {
-          colorBgElevated: isDark ? '#191917' : '#ffffff',
+          colorBgElevated: isDark ? '#171717' : '#ffffff',
         },
         Modal: {
-          contentBg: isDark ? '#1d1d1a' : '#ffffff',
-          headerBg: isDark ? '#1d1d1a' : '#ffffff',
+          borderRadiusLG: 14,
+          contentBg: isDark ? '#171717' : '#ffffff',
+          headerBg: isDark ? '#171717' : '#ffffff',
           titleFontSize: 16,
         },
         Segmented: {
-          trackBg: isDark ? '#1f1f1c' : '#efefea',
-          itemSelectedBg: isDark ? '#2c2c28' : '#ffffff',
-          itemSelectedColor: isDark ? '#f3f3ee' : '#1c1c1a',
-          itemColor: isDark ? '#b2b2aa' : '#575753',
+          trackBg: isDark ? '#1e1e1e' : '#f5f5f5',
+          itemSelectedBg: isDark ? '#262626' : '#ffffff',
+          itemSelectedColor: isDark ? '#f0f0f0' : '#0a0a0a',
+          itemColor: isDark ? '#acacac' : '#696969',
         },
         Input: {
-          colorBgContainer: isDark ? '#161614' : '#ffffff',
-          activeShadow: accentTokens.activeShadow,
+          colorBgContainer: isDark ? '#171717' : '#ffffff',
+          activeShadow: 'none',
+          activeBorderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : '#a3a3a3',
         },
         Select: {
-          colorBgContainer: isDark ? '#161614' : '#ffffff',
+          colorBgContainer: isDark ? '#171717' : '#ffffff',
           optionSelectedBg: accentTokens.accentSoft,
+          activeOutlineColor: 'transparent',
+          activeBorderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : '#a3a3a3',
+        },
+        DatePicker: {
+          colorBgContainer: isDark ? '#171717' : '#ffffff',
+          activeShadow: 'none',
+          activeBorderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : '#a3a3a3',
         },
         Tabs: {
           inkBarColor: accentTokens.accent,
-          itemSelectedColor: isDark ? '#f3f3ee' : '#1c1c1a',
-          itemHoverColor: isDark ? '#f3f3ee' : '#1c1c1a',
+          itemSelectedColor: isDark ? '#f0f0f0' : '#0a0a0a',
+          itemHoverColor: isDark ? '#f0f0f0' : '#0a0a0a',
+        },
+        Notification: {
+          width: 320,
+          paddingMD: 12,
+          paddingContentHorizontalLG: 14,
+          borderRadiusLG: 10,
+          colorBgElevated: isDark ? '#1e1e1e' : '#ffffff',
+          colorTextHeading: isDark ? '#f0f0f0' : '#0a0a0a',
+          colorText: isDark ? '#acacac' : '#696969',
+          colorIcon: isDark ? '#808080' : '#696969',
+          colorIconHover: isDark ? '#f0f0f0' : '#0a0a0a',
+        },
+        Message: {
+          contentBg: isDark ? '#1e1e1e' : '#ffffff',
+          colorText: isDark ? '#f0f0f0' : '#0a0a0a',
         },
       },
     }
@@ -265,7 +294,17 @@ export const ThemeProvider = ({ children }) => {
   return (
     <ThemeContext.Provider value={contextValue}>
       <ConfigProvider locale={zhCN} theme={antdThemeConfig}>
-        {children}
+        <AntdApp
+          notification={{
+            placement: 'bottomRight',
+            bottom: 20,
+            maxCount: 3,
+            stack: { threshold: 2 },
+          }}
+          message={{ maxCount: 3 }}
+        >
+          {children}
+        </AntdApp>
       </ConfigProvider>
     </ThemeContext.Provider>
   )

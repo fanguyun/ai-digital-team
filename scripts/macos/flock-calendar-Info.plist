@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.fanguyun.personal-digital-team.calendar-helper</string>
+    <key>CFBundleName</key>
+    <string>Flock Calendar Helper</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Flock 需要读取和写入你的本地日历以展示日程、检测时间冲突并保存排期。</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Flock 需要读取和写入你的本地日历以展示日程、检测时间冲突并保存排期。</string>
+  </dict>
+</plist>

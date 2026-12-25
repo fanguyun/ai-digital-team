@@ -47,6 +47,8 @@ export const schema = gql`
     taskId: ID
     task: Task @requireAuth
     events: [TaskEvent!]!
+    threadTurnCount: Int
+    threadTotalTokens: Int
   }
 
   type TaskEvent {
@@ -304,9 +306,10 @@ export const schema = gql`
       after: String
       first: Int = 20
       skip: Int = 0
+      groupByThread: Boolean
     ): TaskRunConnection! @requireSessionOrRuntimeWriter
     taskRun(id: ID!): TaskRun @requireSessionOrRuntimeWriter
-    taskRunTrace(runId: ID!): TaskRunTrace! @requireAuth
+    taskRunTrace(runId: ID!, fullThread: Boolean): TaskRunTrace! @requireAuth
     runtimeHealth: RuntimeHealth! @requireAuth
     teamRuntimeOverview(range: RuntimeTimeRange): TeamRuntimeOverview!
       @requireSessionOrTeamReader
@@ -320,5 +323,7 @@ export const schema = gql`
       taskRunId: ID!
       input: AppendTaskEventInput!
     ): AppendTaskEventResult! @requireRuntimeWriter
+    continueRunSession(runId: ID!, prompt: String!, readOnly: Boolean): Task!
+      @requireAuth
   }
 `

@@ -1,13 +1,38 @@
 export const THEME_STORAGE_KEY = 'pdt-theme'
 export const ACCENT_STORAGE_KEY = 'pdt-accent'
-export const DEFAULT_ACCENT = 'emerald'
+export const DEFAULT_ACCENT = 'slate'
 export const THEME_PREFERENCES = ['light', 'dark', 'system']
 
 export const ACCENT_PRESETS = [
   {
+    id: 'slate',
+    label: '极简单色',
+    description: '默认黑白灰单色强调（DESIGN.md）',
+    light: {
+      accent: '#171717',
+      accentHover: '#262626',
+      accentActive: '#0a0a0a',
+      accentSoft: '#f5f5f5',
+      accentLine: '#d4d4d4',
+      focusRing: 'rgba(37, 99, 235, 0.32)',
+      activeShadow: '0 0 0 2px rgba(37, 99, 235, 0.22)',
+      onAccent: '#fafafa',
+    },
+    dark: {
+      accent: '#e5e5e5',
+      accentHover: '#ffffff',
+      accentActive: '#d4d4d4',
+      accentSoft: '#262626',
+      accentLine: '#404040',
+      focusRing: 'rgba(96, 165, 250, 0.42)',
+      activeShadow: '0 0 0 2px rgba(96, 165, 250, 0.28)',
+      onAccent: '#171717',
+    },
+  },
+  {
     id: 'emerald',
     label: '松石绿',
-    description: '默认工作台配色',
+    description: '克制的深松石绿强调',
     light: {
       accent: '#157f59',
       accentHover: '#116949',
@@ -127,31 +152,6 @@ export const ACCENT_PRESETS = [
       focusRing: 'rgba(240, 122, 136, 0.38)',
       activeShadow: '0 0 0 2px rgba(240, 122, 136, 0.24)',
       onAccent: '#24090d',
-    },
-  },
-  {
-    id: 'slate',
-    label: '石墨',
-    description: '极简中性单色强调',
-    light: {
-      accent: '#3f454d',
-      accentHover: '#2e3339',
-      accentActive: '#1f2328',
-      accentSoft: '#f0f1f3',
-      accentLine: '#b8bec7',
-      focusRing: 'rgba(63, 69, 77, 0.28)',
-      activeShadow: '0 0 0 2px rgba(63, 69, 77, 0.16)',
-      onAccent: '#ffffff',
-    },
-    dark: {
-      accent: '#b4bcc6',
-      accentHover: '#c7ced6',
-      accentActive: '#98a1ad',
-      accentSoft: '#25282c',
-      accentLine: '#565d66',
-      focusRing: 'rgba(180, 188, 198, 0.36)',
-      activeShadow: '0 0 0 2px rgba(180, 188, 198, 0.22)',
-      onAccent: '#121417',
     },
   },
 ]

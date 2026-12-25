@@ -5,8 +5,8 @@ import {
 } from './agentDispatch'
 
 describe('buildTaskCommand', () => {
-  it('passes each image with -i for codex', () => {
-    const { args } = buildTaskCommand({
+  it('uses codex-appserver-run.mjs with -i images by default for codex', () => {
+    const { command, args } = buildTaskCommand({
       tool: 'codex',
       bin: '/opt/codex',
       projectRoot: '/repo',
@@ -15,9 +15,38 @@ describe('buildTaskCommand', () => {
       images: ['/repo/a.png', '/repo/b.png'],
     })
 
+    expect(command).toBe(process.execPath)
+    expect(args[0]).toMatch(/scripts\/codex-appserver-run\.mjs$/)
+    expect(args).toContain('--codex-bin')
+    expect(args).toContain('/opt/codex')
+    expect(args).toContain('--sandbox')
+    expect(args).toContain('workspace-write')
     expect(args.filter((arg) => arg === '-i')).toHaveLength(2)
     expect(args).toContain('/repo/a.png')
     expect(args[args.length - 1]).toBe('do it')
+  })
+
+  it('falls back to codex exec when PDT_CODEX_DISPATCH_MODE=exec', () => {
+    const prev = process.env.PDT_CODEX_DISPATCH_MODE
+    process.env.PDT_CODEX_DISPATCH_MODE = 'exec'
+    try {
+      const { command, args } = buildTaskCommand({
+        tool: 'codex',
+        bin: '/opt/codex',
+        projectRoot: '/repo',
+        prompt: 'do it',
+        readOnly: true,
+        images: ['/repo/a.png'],
+      })
+      expect(command).toBe('/opt/codex')
+      expect(args[0]).toBe('exec')
+      expect(args).toContain('read-only')
+      expect(args).toContain('/repo/a.png')
+      expect(args[args.length - 1]).toBe('do it')
+    } finally {
+      if (prev === undefined) delete process.env.PDT_CODEX_DISPATCH_MODE
+      else process.env.PDT_CODEX_DISPATCH_MODE = prev
+    }
   })
 
   it('pins dsh read-only tasks to the task-specific sandbox overlay', () => {
@@ -228,5 +257,39 @@ describe('antigravity dispatch command', () => {
       '--json-schema',
       '/work/team/schema.json',
     ])
+  })
+
+  it('passes resume flags for codex and antigravity and ignores for dsh', () => {
+    const codexCmd = buildTaskCommand({
+      tool: 'codex',
+      bin: '/opt/codex',
+      projectRoot: '/repo',
+      prompt: '继续',
+      readOnly: true,
+      resumeSessionId: 'thread-123',
+    })
+    expect(codexCmd.args).toContain('--resume-thread')
+    expect(codexCmd.args).toContain('thread-123')
+
+    const agyCmd = buildTaskCommand({
+      tool: 'antigravity',
+      bin: '/opt/agy',
+      projectRoot: '/repo',
+      prompt: '继续',
+      readOnly: true,
+      resumeSessionId: 'conv-456',
+    })
+    expect(agyCmd.args).toContain('--resume')
+    expect(agyCmd.args).toContain('conv-456')
+
+    const dshCmd = buildTaskCommand({
+      tool: 'deepseek-harness',
+      bin: '/opt/dsh',
+      projectRoot: '/repo',
+      prompt: '继续',
+      readOnly: false,
+      resumeSessionId: 'session-789',
+    })
+    expect(dshCmd.args).toEqual(['--profile', 'headless', '--json', '继续'])
   })
 })

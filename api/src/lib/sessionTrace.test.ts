@@ -7,6 +7,7 @@ import {
   describeToolCall,
   isInjectedUserMessage,
   parseAntigravityTrace,
+  parseCodexTrace,
   parseDshTrace,
   parseSessionReference,
   stripSystemReminders,
@@ -227,6 +228,75 @@ describe('dsh trace parsing', () => {
       describeToolCall('read', JSON.stringify({ path: 'api/src/lib/db.ts' }))
     ).toBe('api/src/lib/db.ts')
     expect(describeToolCall('grep', 'not-json')).toBe('')
+  })
+})
+
+describe('codex trace parsing', () => {
+  it('parses user/assistant messages and pairs function_call with output while skipping injected AGENTS.md', () => {
+    const lines = [
+      record({
+        type: 'response_item',
+        timestamp: '2026-12-25T05:00:00Z',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_text', text: '# AGENTS.md instructions\n规则' },
+          ],
+        },
+      }),
+      record({
+        type: 'response_item',
+        timestamp: '2026-12-25T05:00:01Z',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '检查测试' }],
+        },
+      }),
+      record({
+        type: 'response_item',
+        timestamp: '2026-12-25T05:00:02Z',
+        payload: {
+          type: 'function_call',
+          call_id: 'call-1',
+          name: 'shell',
+          arguments: JSON.stringify({ command: 'git status' }),
+        },
+      }),
+      record({
+        type: 'response_item',
+        timestamp: '2026-12-25T05:00:03Z',
+        payload: {
+          type: 'function_call_output',
+          call_id: 'call-1',
+          output: 'On branch main\nnothing to commit',
+        },
+      }),
+      record({
+        type: 'response_item',
+        timestamp: '2026-12-25T05:00:04Z',
+        payload: {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: '工作区干净。' }],
+        },
+      }),
+    ]
+
+    const trace = parseCodexTrace(lines)
+    expect(trace.source).toBe('codex')
+    expect(trace.messages.map((m) => m.content)).toEqual([
+      '检查测试',
+      '工作区干净。',
+    ])
+    expect(trace.tools).toHaveLength(1)
+    expect(trace.tools[0]).toMatchObject({
+      name: 'shell',
+      detail: 'git status',
+      result: 'On branch main',
+      redacted: false,
+    })
   })
 })
 

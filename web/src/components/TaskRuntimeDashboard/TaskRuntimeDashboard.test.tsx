@@ -31,6 +31,8 @@ const baseResponse = {
           currentStage: 'EXECUTION',
           summary: '正在排查',
           version: 1,
+          threadTurnCount: 3,
+          threadTotalTokens: 1200,
           startedAt: '2026-12-24T04:00:00Z',
           updatedAt: '2026-12-24T04:10:00Z',
           completedAt: null,
@@ -138,5 +140,81 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
         skip: 0,
       })
     })
+  })
+
+  it('默认按线程向服务端请求分页，切换按轮次时重置页码并关闭 groupByThread', async () => {
+    render(<TaskRuntimeDashboard />)
+
+    expect(screen.getByText('共 3 轮')).toBeInTheDocument()
+    expect(screen.getByText('1.2K tokens')).toBeInTheDocument()
+    const initialCalls = (useQuery as jest.Mock).mock.calls
+    expect(initialCalls[0][1].variables).toMatchObject({
+      groupByThread: true,
+      skip: 0,
+    })
+
+    fireEvent.click(screen.getByText('按轮次'))
+
+    await waitFor(() => {
+      const calls = (useQuery as jest.Mock).mock.calls
+      const lastOptions = calls[calls.length - 1][1]
+      expect(lastOptions.variables).toMatchObject({
+        groupByThread: false,
+        skip: 0,
+      })
+    })
+  })
+
+  it('宽屏展示左侧分面筛选栏，支持点击切换工具与工作区并可收起回退下拉框', async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth'
+    )
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1400,
+    })
+
+    try {
+      render(<TaskRuntimeDashboard />)
+
+      expect(screen.getByLabelText('快速筛选')).toBeInTheDocument()
+      expect(
+        screen.queryByLabelText('筛选本地 Agent 工具')
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+      await waitFor(() => {
+        const calls = (useQuery as jest.Mock).mock.calls
+        const lastOptions = calls[calls.length - 1][1]
+        expect(lastOptions.variables).toMatchObject({
+          filter: { platform: 'codex' },
+          skip: 0,
+        })
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: '个人数字团队' }))
+      await waitFor(() => {
+        const calls = (useQuery as jest.Mock).mock.calls
+        const lastOptions = calls[calls.length - 1][1]
+        expect(lastOptions.variables).toMatchObject({
+          filter: { platform: 'codex', projectKey: 'digital-team' },
+          skip: 0,
+        })
+      })
+
+      fireEvent.click(screen.getByLabelText('收起左侧筛选栏'))
+      expect(screen.queryByLabelText('快速筛选')).not.toBeInTheDocument()
+      expect(screen.getByLabelText('筛选本地 Agent 工具')).toBeInTheDocument()
+      expect(screen.getByLabelText('展开左侧筛选栏')).toBeInTheDocument()
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'clientWidth',
+          originalDescriptor
+        )
+      }
+    }
   })
 })

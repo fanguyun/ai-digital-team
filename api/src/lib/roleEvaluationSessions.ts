@@ -99,6 +99,15 @@ const listCodexSessionFiles = async (): Promise<
   return files.sort((left, right) => right.mtimeMs - left.mtimeMs)
 }
 
+export const findCodexSessionFile = async (
+  sessionId: string
+): Promise<string | null> => {
+  const target = sessionId.trim()
+  if (!target) return null
+  const files = await listCodexSessionFiles()
+  return files.find((file) => file.filePath.includes(target))?.filePath ?? null
+}
+
 const readCodexMeta = async (filePath: string) => {
   const stream = createReadStream(filePath, { encoding: 'utf8' })
   const reader = createInterface({ input: stream, crlfDelay: Infinity })
@@ -350,7 +359,10 @@ export const readThreadMessages = async ({
       resolved = sessionFileExists(agyTranscript) ? agyTranscript : undefined
     } else {
       const dirs = await listDshSessionDirsIn(projectRoot)
-      resolved = dirs.find((dir) => dir.sessionId === sessionId)?.filePath
+      resolved =
+        dirs.find((dir) => dir.sessionId === sessionId)?.filePath ||
+        (await findDshSessionFile(sessionId)) ||
+        undefined
     }
   }
   if (!resolved) return []

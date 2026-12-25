@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { Pagination, Select } from 'antd'
+import { Pagination, Segmented, Select } from 'antd'
 import {
   AlertCircle,
   CheckCircle2,
   CircleDashed,
   Clock3,
   Database,
+  Folder,
+  Layers,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   RotateCcw,
   ServerCrash,
@@ -18,6 +22,9 @@ import {
 
 import { useQuery, useSubscription } from '@cedarjs/web'
 
+import AgentToolIcon, {
+  formatToolLabel,
+} from 'src/components/AgentToolIcon/AgentToolIcon'
 import {
   TaskDetail,
   type TaskDetailTask,
@@ -27,12 +34,23 @@ import { groupTaskRuns } from './activityGroups'
 import { describeWorkflowStage, WORKFLOW_STAGES } from './workflowFlow'
 
 export const QUERY = gql`
-  query TaskRuntimeDashboard($filter: TaskRunFilter, $first: Int, $skip: Int) {
-    taskRuns(filter: $filter, first: $first, skip: $skip) {
+  query TaskRuntimeDashboard(
+    $filter: TaskRunFilter
+    $first: Int
+    $skip: Int
+    $groupByThread: Boolean
+  ) {
+    taskRuns(
+      filter: $filter
+      first: $first
+      skip: $skip
+      groupByThread: $groupByThread
+    ) {
       edges {
         cursor
         node {
           id
+          taskId
           title
           platform
           externalReference
@@ -42,6 +60,11 @@ export const QUERY = gql`
           status
           currentStage
           summary
+          inputTokens
+          outputTokens
+          cachedTokens
+          threadTurnCount
+          threadTotalTokens
           version
           startedAt
           updatedAt
@@ -137,6 +160,7 @@ type TaskEvent = {
 
 type TaskRun = {
   id: string
+  taskId?: string | null
   title: string
   platform: string
   externalReference?: string | null
@@ -146,6 +170,11 @@ type TaskRun = {
   status: TaskStatus
   currentStage: TaskStage
   summary?: string | null
+  inputTokens?: number | null
+  outputTokens?: number | null
+  cachedTokens?: number | null
+  threadTurnCount?: number | null
+  threadTotalTokens?: number | null
   version: number
   startedAt: string
   updatedAt: string
@@ -180,6 +209,7 @@ type DashboardVariables = {
   } | null
   first: number
   skip: number
+  groupByThread: boolean
 }
 
 const PLATFORM_OPTIONS = [
@@ -212,6 +242,7 @@ type DashboardData = {
 }
 
 const PAGE_SIZE = 20
+const FACET_RAIL_THRESHOLD = 1160
 const SEARCH_DEBOUNCE_MS = 300
 const SUBSCRIPTION_DEBOUNCE_MS = 700
 
@@ -318,6 +349,7 @@ const ActivityView = ({
   projects,
   projectKey,
   platform,
+  viewMode,
   page,
   pendingPage,
   totalCount,
@@ -325,6 +357,7 @@ const ActivityView = ({
   pageLoading,
   status,
   searchInput,
+  onViewModeChange,
   onStatusChange,
   onSearchInputChange,
   onProjectKeyChange,
@@ -336,6 +369,7 @@ const ActivityView = ({
   projects: WorkspaceProjectOption[]
   projectKey: string | null
   platform: string | null
+  viewMode: 'thread' | 'run'
   page: number
   pendingPage: number | null
   totalCount: number
@@ -343,6 +377,7 @@ const ActivityView = ({
   pageLoading: boolean
   status: TaskStatus | 'ALL'
   searchInput: string
+  onViewModeChange: (mode: 'thread' | 'run') => void
   onStatusChange: (status: TaskStatus | 'ALL') => void
   onSearchInputChange: (value: string) => void
   onProjectKeyChange: (projectKey: string | null) => void
@@ -351,13 +386,66 @@ const ActivityView = ({
   onRefresh?: () => void
 }) => {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-  // 分组只在当前页内进行；筛选/搜索已由服务端完成。
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  const prevWideRef = useRef<boolean | null>(null)
+  const [isWideShell, setIsWideShell] = useState(false)
+  const [railUserCollapsed, setRailUserCollapsed] = useState(false)
+  const showFacetRail = isWideShell && !railUserCollapsed
+  // 线程模式已由服务端完成聚合与分页，直接使用服务端返回的节点，避免本页收缩闪动。
   const groupedTasks = useMemo(() => groupTaskRuns(taskRuns), [taskRuns])
+  const displayRows = useMemo(() => {
+    if (viewMode === 'thread') {
+      return taskRuns.map((task) => {
+        const turnCount = task.threadTurnCount ?? 1
+        const totalTokens =
+          task.threadTotalTokens ??
+          (task.inputTokens ?? 0) + (task.outputTokens ?? 0)
+        return {
+          key: task.id,
+          task,
+          count: turnCount,
+          countLabel: `共 ${turnCount} 轮`,
+          totalTokens,
+        }
+      })
+    }
+    return groupedTasks.map((g) => ({
+      key: g.key,
+      task: g.task,
+      count: g.items.length,
+      countLabel: `共 ${g.items.length} 次`,
+      totalTokens: 0,
+    }))
+  }, [groupedTasks, taskRuns, viewMode])
 
   const countFor = (option: TaskStatus | 'ALL') =>
     option === 'ALL' ? totalCount : (statusCounts[option] ?? 0)
 
   const selectedTask = taskRuns.find((task) => task.id === selectedTaskId)
+  const hasSelectedTask = Boolean(selectedTask)
+
+  useEffect(() => {
+    if (hasSelectedTask) return
+    const el = shellRef.current
+    if (!el) return
+
+    const updateWidth = () => {
+      const nextWide = el.clientWidth >= FACET_RAIL_THRESHOLD
+      if (nextWide !== prevWideRef.current) {
+        setIsWideShell(nextWide)
+        if (prevWideRef.current !== null) {
+          setRailUserCollapsed(false)
+        }
+        prevWideRef.current = nextWide
+      }
+    }
+
+    updateWidth()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasSelectedTask])
 
   if (selectedTask) {
     return (
@@ -369,98 +457,244 @@ const ActivityView = ({
     )
   }
 
+  const hasFacetFilter = Boolean(platform || projectKey)
+  const facetToolLabel = (option: { value: string; label: string }) => {
+    if (option.value === 'deepseek-harness') return 'DeepSeek Harness'
+    if (option.value === 'runbook') return '场景快启'
+    return option.label
+  }
+
   return (
-    <>
-      <div className="runtime-toolbar">
-        <label className="runtime-search">
-          <input
-            aria-label="搜索运行记录"
-            placeholder="搜索任务、岗位或阶段"
-            value={searchInput}
-            onChange={(event) => onSearchInputChange(event.target.value)}
-          />
-        </label>
-        {projects.length > 0 && (
-          <Select
-            allowClear
-            aria-label="筛选工作区项目"
-            placeholder="全部项目"
-            style={{ minWidth: 168 }}
-            value={projectKey}
-            onChange={(value) => onProjectKeyChange(value || null)}
-            options={projects.map((project) => ({
-              value: project.key,
-              label: project.name,
-            }))}
-          />
-        )}
-        <Select
-          allowClear
-          aria-label="筛选本地 Agent 工具"
-          placeholder="全部工具"
-          style={{ minWidth: 168 }}
-          value={platform}
-          onChange={(value) => onPlatformChange(value || null)}
-          options={PLATFORM_OPTIONS}
-        />
-      </div>
-      <div className="runtime-filter" aria-label="运行状态筛选">
-        {STATUS_OPTIONS.map((option) => (
-          <button
-            type="button"
-            key={option.value}
-            className={status === option.value ? 'active' : ''}
-            onClick={() => onStatusChange(option.value)}
-          >
-            {option.label}
-            <span>{countFor(option.value)}</span>
-          </button>
-        ))}
-      </div>
-      {groupedTasks.length ? (
-        <div className="runtime-list">
-          {groupedTasks.map((group) => {
-            const task = group.task
-            const statusMeta = STATUS_META[task.status]
-            const StatusIcon = statusMeta.icon
-            const latestEvent = task.events.at(-1)
-            const evidence = evidenceLabel(latestEvent?.evidence)
-            return (
-              <article className="runtime-row" key={group.key}>
+    <div
+      className={`runtime-activity-shell${showFacetRail ? ' has-facet-rail' : ''}`}
+      ref={shellRef}
+    >
+      {showFacetRail && (
+        <aside className="runtime-facet-rail" aria-label="快速筛选">
+          <div className="runtime-facet-header">
+            <span>快速筛选</span>
+            <div className="runtime-facet-actions">
+              {hasFacetFilter && (
                 <button
                   type="button"
-                  className="runtime-row-main"
-                  onClick={() => setSelectedTaskId(task.id)}
-                  aria-label={`查看任务详情：${task.title}`}
+                  className="runtime-facet-action-btn"
+                  onClick={() => {
+                    onPlatformChange(null)
+                    onProjectKeyChange(null)
+                  }}
                 >
-                  <span className={`runtime-status-icon ${statusMeta.tone}`}>
-                    <StatusIcon size={17} />
-                  </span>
-                  <span className="runtime-row-copy">
-                    <span className="runtime-row-title">
-                      {task.title}
-                      {group.items.length > 1 && (
-                        <span className="runtime-repeat-count">
-                          共 {group.items.length} 次
-                        </span>
-                      )}
+                  重置
+                </button>
+              )}
+              <button
+                type="button"
+                className="runtime-facet-action-btn"
+                aria-label="收起左侧筛选栏"
+                onClick={() => setRailUserCollapsed(true)}
+              >
+                <PanelLeftClose size={13} aria-hidden="true" />
+                <span>收起</span>
+              </button>
+            </div>
+          </div>
+
+          <section className="runtime-facet-group">
+            <h3 className="runtime-facet-heading">本地 Agent 工具</h3>
+            <div className="runtime-facet-list">
+              <button
+                type="button"
+                className={`runtime-facet-item${!platform ? ' active' : ''}`}
+                onClick={() => onPlatformChange(null)}
+              >
+                <Layers size={13} aria-hidden="true" />
+                <span>全部工具</span>
+              </button>
+              {PLATFORM_OPTIONS.map((option) => (
+                <button
+                  type="button"
+                  key={option.value}
+                  className={`runtime-facet-item${platform === option.value ? ' active' : ''}`}
+                  title={option.label}
+                  onClick={() => onPlatformChange(option.value)}
+                >
+                  <AgentToolIcon tool={option.value} size={13} />
+                  <span>{facetToolLabel(option)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {projects.length > 0 && (
+            <section className="runtime-facet-group">
+              <h3 className="runtime-facet-heading">工作区</h3>
+              <div className="runtime-facet-list">
+                <button
+                  type="button"
+                  className={`runtime-facet-item${!projectKey ? ' active' : ''}`}
+                  onClick={() => onProjectKeyChange(null)}
+                >
+                  <Layers size={13} aria-hidden="true" />
+                  <span>全部项目</span>
+                </button>
+                {projects.map((project) => (
+                  <button
+                    type="button"
+                    key={project.key}
+                    className={`runtime-facet-item${projectKey === project.key ? ' active' : ''}`}
+                    title={project.name}
+                    onClick={() => onProjectKeyChange(project.key)}
+                  >
+                    <Folder size={13} aria-hidden="true" />
+                    <span>{project.name}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </aside>
+      )}
+
+      <div className="runtime-activity-main">
+        <div className="runtime-toolbar">
+          {isWideShell && railUserCollapsed && (
+            <button
+              type="button"
+              className="runtime-facet-expand"
+              aria-label="展开左侧筛选栏"
+              onClick={() => setRailUserCollapsed(false)}
+            >
+              <PanelLeftOpen size={14} aria-hidden="true" />
+              <span>筛选栏</span>
+            </button>
+          )}
+          <Segmented
+            aria-label="运行记录视图"
+            value={viewMode}
+            onChange={(value) => onViewModeChange(value as 'thread' | 'run')}
+            options={[
+              { label: '按线程', value: 'thread' },
+              { label: '按轮次', value: 'run' },
+            ]}
+          />
+          <label className="runtime-search">
+            <input
+              aria-label="搜索运行记录"
+              placeholder="搜索任务、岗位或阶段"
+              value={searchInput}
+              onChange={(event) => onSearchInputChange(event.target.value)}
+            />
+          </label>
+          {!showFacetRail && projects.length > 0 && (
+            <Select
+              allowClear
+              aria-label="筛选工作区项目"
+              placeholder="全部项目"
+              style={{ minWidth: 168 }}
+              value={projectKey}
+              onChange={(value) => onProjectKeyChange(value || null)}
+              options={projects.map((project) => ({
+                value: project.key,
+                label: project.name,
+              }))}
+            />
+          )}
+          {!showFacetRail && (
+            <Select
+              allowClear
+              aria-label="筛选本地 Agent 工具"
+              placeholder="全部工具"
+              style={{ minWidth: 168 }}
+              value={platform}
+              onChange={(value) => onPlatformChange(value || null)}
+              options={PLATFORM_OPTIONS}
+            />
+          )}
+        </div>
+        <div className="runtime-filter" aria-label="运行状态筛选">
+          {STATUS_OPTIONS.map((option) => (
+            <button
+              type="button"
+              key={option.value}
+              className={status === option.value ? 'active' : ''}
+              onClick={() => onStatusChange(option.value)}
+            >
+              {option.label}
+              <span>{countFor(option.value)}</span>
+            </button>
+          ))}
+        </div>
+        {displayRows.length ? (
+          <div className="runtime-list">
+            {displayRows.map((group) => {
+              const task = group.task
+              const statusMeta = STATUS_META[task.status]
+              const StatusIcon = statusMeta.icon
+              const latestEvent = task.events.at(-1)
+              const evidence = evidenceLabel(latestEvent?.evidence)
+              return (
+                <article className="runtime-row" key={group.key}>
+                  <button
+                    type="button"
+                    className="runtime-row-main"
+                    onClick={() => setSelectedTaskId(task.id)}
+                    aria-label={`查看任务详情：${task.title}`}
+                  >
+                    <span className={`runtime-status-icon ${statusMeta.tone}`}>
+                      <StatusIcon size={17} />
                     </span>
-                    <span className="runtime-row-summary">
-                      {task.summary || '暂无摘要'}
-                    </span>
-                    <span className="runtime-row-meta">
-                      <b>{task.platform}</b>
-                      <span>{task.primaryAgent}</span>
-                      {task.projectName && (
-                        <span className="runtime-project-tag">
-                          {task.projectName}
-                        </span>
-                      )}
-                      <span>{stageLabel(task.currentStage)}</span>
-                      <span
-                        className="runtime-stage-track"
-                        aria-label={`阶段进度：${WORKFLOW_STAGES.map(
-                          (stage, index) => {
+                    <span className="runtime-row-copy">
+                      <span className="runtime-row-title">
+                        {task.title}
+                        {group.count > 1 && (
+                          <span className="runtime-repeat-count">
+                            {group.countLabel}
+                          </span>
+                        )}
+                      </span>
+                      <span className="runtime-row-summary">
+                        {task.summary || '暂无摘要'}
+                      </span>
+                      <span className="runtime-row-meta">
+                        <b className="runtime-tool-pill">
+                          <AgentToolIcon tool={task.platform} size={12} />
+                          <span>{formatToolLabel(task.platform, true)}</span>
+                        </b>
+                        <span>{task.primaryAgent}</span>
+                        {group.totalTokens > 0 && (
+                          <span>
+                            {group.totalTokens >= 1000
+                              ? `${(group.totalTokens / 1000).toFixed(1)}K tokens`
+                              : `${group.totalTokens} tokens`}
+                          </span>
+                        )}
+                        {task.projectName && (
+                          <span className="runtime-project-tag">
+                            {task.projectName}
+                          </span>
+                        )}
+                        <span>{stageLabel(task.currentStage)}</span>
+                        <span
+                          className="runtime-stage-track"
+                          aria-label={`阶段进度：${WORKFLOW_STAGES.map(
+                            (stage, index) => {
+                              const described = describeWorkflowStage(
+                                task,
+                                stage.value,
+                                index
+                              )
+                              const status = {
+                                done: '已完成',
+                                active: '进行中',
+                                waiting: '待确认',
+                                failed: '异常',
+                                next: '未开始',
+                              }[described.state]
+                              return `${stage.label}${status}`
+                            }
+                          ).join('，')}`}
+                        >
+                          <span className="runtime-stage-label">阶段进度</span>
+                          {WORKFLOW_STAGES.map((stage, index) => {
                             const described = describeWorkflowStage(
                               task,
                               stage.value,
@@ -473,89 +707,76 @@ const ActivityView = ({
                               failed: '异常',
                               next: '未开始',
                             }[described.state]
-                            return `${stage.label}${status}`
-                          }
-                        ).join('，')}`}
-                      >
-                        <span className="runtime-stage-label">阶段进度</span>
-                        {WORKFLOW_STAGES.map((stage, index) => {
-                          const described = describeWorkflowStage(
-                            task,
-                            stage.value,
-                            index
-                          )
-                          const status = {
-                            done: '已完成',
-                            active: '进行中',
-                            waiting: '待确认',
-                            failed: '异常',
-                            next: '未开始',
-                          }[described.state]
-                          const tooltip = `${stage.label}：${status}`
-                          return (
-                            <i
-                              key={stage.value}
-                              className={described.state}
-                              role="img"
-                              aria-label={tooltip}
-                              data-tooltip={tooltip}
-                              title={tooltip}
-                            />
-                          )
-                        })}
+                            const tooltip = `${stage.label}：${status}`
+                            return (
+                              <i
+                                key={stage.value}
+                                className={described.state}
+                                role="img"
+                                aria-label={tooltip}
+                                data-tooltip={tooltip}
+                                title={tooltip}
+                              />
+                            )
+                          })}
+                        </span>
+                        {latestEvent?.skills.map((skill) => (
+                          <em key={skill}>{skill}</em>
+                        ))}
                       </span>
-                      {latestEvent?.skills.map((skill) => (
-                        <em key={skill}>{skill}</em>
-                      ))}
+                      {evidence && (
+                        <span className="runtime-evidence">
+                          证据：{evidence}
+                        </span>
+                      )}
                     </span>
-                    {evidence && (
-                      <span className="runtime-evidence">证据：{evidence}</span>
-                    )}
-                  </span>
-                  <span className="runtime-row-side">
-                    <span className={`runtime-status ${statusMeta.tone}`}>
-                      {statusMeta.label}
+                    <span className="runtime-row-side">
+                      <span className={`runtime-status ${statusMeta.tone}`}>
+                        {statusMeta.label}
+                      </span>
+                      <time
+                        dateTime={task.startedAt}
+                        title={`开始时间 ${formatDate(task.startedAt)}`}
+                      >
+                        {formatDate(task.startedAt)}
+                      </time>
                     </span>
-                    <time
-                      dateTime={task.startedAt}
-                      title={`开始时间 ${formatDate(task.startedAt)}`}
-                    >
-                      {formatDate(task.startedAt)}
-                    </time>
-                  </span>
-                </button>
-              </article>
-            )
-          })}
-        </div>
-      ) : (
-        <div className="runtime-empty-inline">
-          <Database size={22} />
-          <strong>暂无匹配记录</strong>
-          <span>换个关键词，或切换状态筛选。</span>
-        </div>
-      )}
-      {totalCount > PAGE_SIZE && (
-        <nav className="runtime-pagination" aria-label="运行记录分页">
-          <span className="runtime-pagination-summary">
-            {pendingPage === null
-              ? `共 ${totalCount} 条 · 每页 ${PAGE_SIZE} 条`
-              : `正在加载第 ${pendingPage + 1} 页…`}
-          </span>
-          <Pagination
-            current={page + 1}
-            pageSize={PAGE_SIZE}
-            total={totalCount}
-            disabled={pageLoading}
-            responsive
-            showLessItems
-            showSizeChanger={false}
-            showTitle={false}
-            onChange={onPageChange}
-          />
-        </nav>
-      )}
-    </>
+                  </button>
+                </article>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="runtime-empty-inline">
+            <Database size={22} />
+            <strong>暂无匹配记录</strong>
+            <span>换个关键词，或切换状态筛选。</span>
+          </div>
+        )}
+        {totalCount > PAGE_SIZE && (
+          <nav className="runtime-pagination" aria-label="运行记录分页">
+            <span className="runtime-pagination-summary">
+              {pendingPage === null
+                ? viewMode === 'thread'
+                  ? `共 ${totalCount} 个线程 · 每页 ${PAGE_SIZE} 个`
+                  : `共 ${totalCount} 条 · 每页 ${PAGE_SIZE} 条`
+                : `正在加载第 ${pendingPage + 1} 页…`}
+            </span>
+            <Pagination
+              current={page + 1}
+              pageSize={PAGE_SIZE}
+              total={totalCount}
+              disabled={pageLoading}
+              responsive
+              showLessItems
+              showSizeChanger={false}
+              showTitle={false}
+              onChange={onPageChange}
+            />
+          </nav>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -564,6 +785,7 @@ const TaskRuntimeDashboard = ({
   onOpenSidebar,
   initialAgentFilter = null,
 }: TaskRuntimeDashboardProps) => {
+  const [viewMode, setViewMode] = useState<'thread' | 'run'>('thread')
   const [requestedPage, setRequestedPage] = useState(0)
   const [displayedPage, setDisplayedPage] = useState(0)
   const [view, setView] = useState<DashboardData | null>(null)
@@ -598,6 +820,7 @@ const TaskRuntimeDashboard = ({
       filter: Object.keys(filter).length ? filter : null,
       first: PAGE_SIZE,
       skip: requestedPage * PAGE_SIZE,
+      groupByThread: viewMode === 'thread',
     }
   }, [
     initialAgentFilter,
@@ -606,6 +829,7 @@ const TaskRuntimeDashboard = ({
     requestedPage,
     searchKeyword,
     status,
+    viewMode,
   ])
 
   const { data, error, loading, refetch } = useQuery<
@@ -710,6 +934,11 @@ const TaskRuntimeDashboard = ({
     onSystemState?.({ label: systemState.label, tone: systemState.tone })
   }, [onSystemState, systemState.label, systemState.tone])
 
+  const changeViewMode = (nextMode: 'thread' | 'run') => {
+    setViewMode(nextMode)
+    setRequestedPage(0)
+  }
+
   const changeStatus = (nextStatus: TaskStatus | 'ALL') => {
     setStatus(nextStatus)
     setRequestedPage(0)
@@ -793,6 +1022,7 @@ const TaskRuntimeDashboard = ({
         projects={view?.workspaceProjects ?? []}
         projectKey={projectKey}
         platform={platform}
+        viewMode={viewMode}
         page={displayedPage}
         pendingPage={
           loading && requestedPage !== displayedPage ? requestedPage : null
@@ -802,6 +1032,7 @@ const TaskRuntimeDashboard = ({
         pageLoading={loading}
         status={status}
         searchInput={searchInput}
+        onViewModeChange={changeViewMode}
         onStatusChange={changeStatus}
         onSearchInputChange={changeSearchInput}
         onProjectKeyChange={changeProjectKey}

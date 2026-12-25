@@ -23,6 +23,7 @@ api/db/generated/
 web/dist/
 api/dist/
 dist-desktop/
+desktop/bin/
 data/*.sqlite*
 data/backups/
 data/artifacts/

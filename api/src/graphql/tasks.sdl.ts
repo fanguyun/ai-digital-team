@@ -97,6 +97,7 @@ export const schema = gql`
     completedAt: DateTime
     reviewNote: String
     reviewedAt: DateTime
+    archivedAt: DateTime
     confirmation: TaskConfirmation
     blocker: TaskEnvironmentBlock
     runs: [TaskRun!]!
@@ -201,6 +202,8 @@ export const schema = gql`
       statuses: [String!]
       agentSlug: String
       projectId: ID
+      includeArchived: Boolean
+      archivedOnly: Boolean
       from: DateTime
       to: DateTime
     ): [Task!]! @requireAuth
@@ -236,6 +239,11 @@ export const schema = gql`
       @requireAuth
     deleteTaskTemplate(id: ID!): TaskTemplate! @requireAuth
     cancelTask(id: ID!, version: Int): Task! @requireAuth
+    archiveTask(id: ID!): Task! @requireAuth
+    unarchiveTask(id: ID!): Task! @requireAuth
+    archiveTasks(ids: [ID!]!): [Task!]! @requireAuth
+    deleteTask(id: ID!, cleanupWorktree: Boolean): Boolean! @requireAuth
+    deleteTasks(ids: [ID!]!, cleanupWorktree: Boolean): Int! @requireAuth
     reviewTask(
       id: ID!
       decision: String!

@@ -453,7 +453,9 @@ function ActionCenter({
                               item.action,
                               item.taskId
                                 ? { taskId: item.taskId, section: item.section }
-                                : null
+                                : item.runbookId
+                                  ? { runbookId: item.runbookId }
+                                  : null
                             )
                       }
                     >

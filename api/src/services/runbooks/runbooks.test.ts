@@ -287,6 +287,7 @@ describe('runbooks service', () => {
     })
     const createInput = (createTask as jest.Mock).mock.calls[0][0].input
     expect(createInput.readOnly).toBe(true)
+    expect(createInput.mode).toBe('auto')
     expect(createInput.agentSlug).toBe('platform-operations-agent')
     expect(createInput.brief.length).toBeLessThanOrEqual(4000)
     expect(createInput.brief).toContain('重点关注数据库连接池')
@@ -294,7 +295,7 @@ describe('runbooks service', () => {
     expect(dispatchTask).toHaveBeenCalledWith({
       id: 'task-99',
       tool: 'deepseek-harness',
-      mode: 'execute',
+      mode: 'auto',
     })
   })
 })

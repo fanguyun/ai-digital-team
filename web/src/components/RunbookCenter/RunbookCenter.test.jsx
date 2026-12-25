@@ -235,4 +235,128 @@ describe('RunbookCenter', () => {
     fireEvent.click(await screen.findByRole('button', { name: '前往任务查看' }))
     expect(onOpenTask).toHaveBeenCalledWith('task-deep-1')
   })
+
+  it('passes extended log options, extraPrompt, and auto-opens confirmation for openRunbookId', async () => {
+    const waitingRun = {
+      id: 'rb-wait-1',
+      scenarioKey: 'k8s-deploy-image',
+      title: '部署 order-service → order:2.0.0',
+      presetKey: 'staging-cluster',
+      presetName: '测试集群',
+      kubeContext: 'k8s-staging',
+      env: 'staging',
+      namespace: 'trade',
+      appName: 'order-service',
+      workload: 'deployment/order-service',
+      container: 'order-service',
+      status: 'AWAITING_CONFIRM',
+      previousImage: 'order:1.0.0',
+      targetImage: 'order:2.0.0',
+      commandPreview: 'kubectl set image ...',
+      summary: '待确认',
+    }
+    const logRun = {
+      ...waitingRun,
+      id: 'rb-log-2',
+      scenarioKey: 'k8s-log-analysis',
+      title: '日志分析 · order-service（近 72h · 重启前）',
+      status: 'COMPLETED',
+      reportPath: 'vault://reports/runbooks/rb-log-2.md',
+    }
+    const runLogMock = jest.fn().mockResolvedValue({
+      data: { runK8sLogAnalysis: logRun },
+    })
+    const dispatchMock = jest.fn().mockResolvedValue({
+      data: {
+        dispatchRunbookAgentAnalysis: {
+          taskId: 'task-deep-2',
+          taskTitle: '[深度分析] 日志分析',
+          tool: 'codex',
+          agentSlug: 'platform-operations-agent',
+        },
+      },
+    })
+    const mutations = {
+      PrepareK8sImageDeploy: jest.fn().mockResolvedValue({ data: {} }),
+      ConfirmK8sImageDeploy: jest.fn().mockResolvedValue({ data: {} }),
+      CancelK8sImageDeploy: jest.fn().mockResolvedValue({ data: {} }),
+      VerifyK8sDeployment: jest.fn().mockResolvedValue({ data: {} }),
+      RunK8sLogAnalysis: runLogMock,
+      RunK8sHealthReport: jest.fn().mockResolvedValue({ data: {} }),
+      DispatchRunbookAgentAnalysis: dispatchMock,
+    }
+    useQuery.mockImplementation((query, options) => {
+      const op = query.definitions[0].name.value
+      if (op === 'RunbookReportContent') {
+        return {
+          data: options?.skip
+            ? undefined
+            : { runbookReportContent: '# 日志简报' },
+          loading: false,
+        }
+      }
+      return {
+        data: { opsPresets: [preset], runbookRuns: [waitingRun, logRun] },
+        loading: false,
+        refetch: jest.fn().mockResolvedValue({ data: {} }),
+      }
+    })
+    useMutation.mockImplementation((query) => [
+      mutations[query.definitions[0].name.value],
+      { loading: false },
+    ])
+
+    const onOpenRunbookHandled = jest.fn()
+    render(
+      <RunbookCenter
+        openRunbookId="rb-wait-1"
+        onOpenRunbookHandled={onOpenRunbookHandled}
+      />
+    )
+
+    expect(
+      await screen.findByText('二次确认：仅更新容器镜像')
+    ).toBeInTheDocument()
+    expect(onOpenRunbookHandled).toHaveBeenCalled()
+
+    // 关闭弹窗后测试日志分析新参数与 extraPrompt
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /只读日志分析/ }))
+
+    fireEvent.mouseDown(screen.getByLabelText('日志时间窗口'))
+    fireEvent.click(await screen.findByTitle('近 72 小时（低频）'))
+    fireEvent.mouseDown(screen.getByLabelText('日志尾部行数'))
+    fireEvent.click(await screen.findByTitle('500 行'))
+    fireEvent.click(screen.getByLabelText(/查看重启前日志/))
+    fireEvent.click(screen.getByRole('button', { name: '运行只读日志分析' }))
+
+    await waitFor(() =>
+      expect(runLogMock).toHaveBeenCalledWith({
+        variables: {
+          input: {
+            presetKey: 'staging-cluster',
+            namespace: 'trade',
+            appName: 'order-service',
+            since: '72h',
+            tailLines: 500,
+            previous: true,
+          },
+        },
+      })
+    )
+
+    fireEvent.change(screen.getByLabelText('补充深度分析要求'), {
+      target: { value: '重点查邮箱绑定' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '交给 Agent 深度分析' }))
+    await waitFor(() =>
+      expect(dispatchMock).toHaveBeenCalledWith({
+        variables: {
+          id: 'rb-log-2',
+          tool: 'codex',
+          extraPrompt: '重点查邮箱绑定',
+        },
+      })
+    )
+  })
 })

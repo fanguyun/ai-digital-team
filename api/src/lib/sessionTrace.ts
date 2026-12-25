@@ -6,6 +6,7 @@ import {
   unquoteAntigravityArg,
 } from './antigravitySessions'
 import {
+  findCodexSessionFile,
   findDshSessionFile,
   readThreadMessages,
 } from './roleEvaluationSessions'
@@ -500,7 +501,112 @@ const traceSource = (tool: string | null | undefined): SessionTraceSource =>
         ? 'antigravity'
         : 'none'
 
-/** 按一条运行记录读取它所属轮次的会话轨迹（读不到时返回空轨迹，不抛错） */
+const FULL_THREAD_MESSAGE_LIMIT = 120
+const FULL_THREAD_TOOL_LIMIT = 160
+
+/**
+ * 解析 Codex `rollout-*.jsonl` 会话记录：消息 + 工具调用与结果摘要。
+ */
+export const parseCodexTrace = (
+  lines: Iterable<string>,
+  limits: TraceLimits = {}
+): SessionTurnTrace => {
+  const messageLimit = limits.messages ?? FULL_THREAD_MESSAGE_LIMIT
+  const toolLimit = limits.tools ?? FULL_THREAD_TOOL_LIMIT
+  const messageChars = limits.messageChars ?? MESSAGE_MAX
+  const toolChars = limits.toolChars ?? TOOL_TEXT_MAX
+
+  const messages: SessionTraceMessage[] = []
+  const tools: SessionTraceTool[] = []
+  const calls = new Map<string, SessionTraceTool>()
+  let truncated = false
+
+  for (const line of lines) {
+    if (!line.trim()) continue
+    let record: Record<string, unknown>
+    try {
+      record = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (!record || record.type !== 'response_item') continue
+    const payload = (record.payload || {}) as Record<string, unknown>
+    const payloadType = typeof payload.type === 'string' ? payload.type : ''
+    const createdAt = recordTime(record)
+
+    if (payloadType === 'message') {
+      const role = payload.role
+      if (role !== 'user' && role !== 'assistant') continue
+      const content = stripSystemReminders(
+        textBlocks(payload.content, ['input_text', 'output_text', 'text'])
+      )
+      if (!content || isInjectedUserMessage(role, content)) continue
+      if (messages.length >= messageLimit) {
+        truncated = true
+        continue
+      }
+      messages.push({
+        role,
+        content: clip(content, messageChars),
+        createdAt,
+      })
+      continue
+    }
+
+    if (payloadType === 'function_call' || payloadType === 'custom_tool_call') {
+      const name = typeof payload.name === 'string' ? payload.name : 'tool'
+      const rawArgs = payload.arguments ?? payload.input
+      const detail = describeToolCall(name, rawArgs)
+      const redacted = looksSensitive(
+        typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs ?? '')
+      )
+      if (tools.length >= toolLimit) {
+        truncated = true
+        continue
+      }
+      const entry: SessionTraceTool = {
+        name,
+        detail: redacted ? '已隐藏内容' : clip(detail, toolChars),
+        result: '',
+        resultTruncated: false,
+        redacted,
+        createdAt,
+      }
+      tools.push(entry)
+      const callId =
+        typeof payload.call_id === 'string' ? payload.call_id : undefined
+      if (callId) calls.set(callId, entry)
+      continue
+    }
+
+    if (
+      payloadType === 'function_call_output' ||
+      payloadType === 'custom_tool_call_output'
+    ) {
+      const callId =
+        typeof payload.call_id === 'string' ? payload.call_id : undefined
+      const entry = callId ? calls.get(callId) : undefined
+      if (!entry) continue
+      const output =
+        typeof payload.output === 'string'
+          ? payload.output
+          : textBlocks(payload.output, ['output_text', 'text'])
+      const summary = firstLine(output)
+      if (!summary) continue
+      entry.result = entry.redacted ? '已隐藏内容' : clip(summary, toolChars)
+      entry.resultTruncated = summary.length > toolChars
+    }
+  }
+
+  return {
+    source: 'codex',
+    messages,
+    tools,
+    truncated,
+  }
+}
+
+/** 按一条运行记录读取它所属轮次（或全线程）的会话轨迹（读不到时返回空轨迹，不抛错） */
 export const readSessionTurnTrace = async ({
   tool,
   sessionId,
@@ -517,27 +623,42 @@ export const readSessionTurnTrace = async ({
   const source = traceSource(tool)
   if (!sessionId || source === 'none') return emptyTrace(source)
 
+  const resolvedLimits: TraceLimits | undefined =
+    limits ??
+    (turn === undefined
+      ? {
+          messages: FULL_THREAD_MESSAGE_LIMIT,
+          tools: FULL_THREAD_TOOL_LIMIT,
+        }
+      : undefined)
+
   try {
     if (source === 'dsh') {
       const filePath = await findDshSessionFile(sessionId)
       if (!filePath) return emptyTrace('dsh')
       const text = await readZstdText(filePath)
-      return parseDshTrace(text.split(/\r?\n/), turn, limits)
+      return parseDshTrace(text.split(/\r?\n/), turn, resolvedLimits)
     }
 
     if (source === 'antigravity') {
       const filePath = findAntigravityTranscriptFile(sessionId)
       if (!filePath) return emptyTrace('antigravity')
       const text = await readFile(filePath, 'utf8')
-      return parseAntigravityTrace(text.split(/\r?\n/), turn, limits)
+      return parseAntigravityTrace(text.split(/\r?\n/), turn, resolvedLimits)
     }
 
-    // Codex 会话没有按轮次打标，按会话线程返回消息（工具轨迹暂不解析）
+    const codexFile = await findCodexSessionFile(sessionId)
+    if (codexFile) {
+      const text = await readFile(codexFile, 'utf8')
+      return parseCodexTrace(text.split(/\r?\n/), resolvedLimits)
+    }
+
+    // Fallback when rollout file cannot be located directly
     const messages = await readThreadMessages({
       tool: 'codex',
       sessionId,
       projectRoot,
-      messageChars: limits?.messageChars,
+      messageChars: resolvedLimits?.messageChars,
     })
     return {
       turn,
@@ -548,7 +669,10 @@ export const readSessionTurnTrace = async ({
         )
         .map((message) => ({
           role: message.role,
-          content: clip(message.content, limits?.messageChars ?? MESSAGE_MAX),
+          content: clip(
+            message.content,
+            resolvedLimits?.messageChars ?? MESSAGE_MAX
+          ),
           createdAt: message.createdAt,
         })),
       tools: [],

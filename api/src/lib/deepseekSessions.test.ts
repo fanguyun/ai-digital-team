@@ -161,4 +161,92 @@ describe('DeepSeek task summary', () => {
 
     expect(tasks.map((task) => task.title)).toEqual(['修复运行记录标题'])
   })
+
+  it('recognizes digital-gm preset outside the team repo and marks unfinished latest turn RUNNING', () => {
+    const tasks = summarizeDeepSeekLines(
+      [
+        {
+          ...sessionLine,
+          cwd: '/Users/fan/account',
+          agentPreset: 'digital-gm',
+        },
+        turn(1, '2026-10-15T01:01:00.000Z'),
+        user('核查配置', '2026-10-15T01:01:01.000Z'),
+        {
+          type: 'turn/end',
+          time: Date.parse('2026-10-15T01:02:00.000Z'),
+          data: { turn: 1 },
+        },
+        turn(2, '2026-10-15T01:19:00.000Z'),
+        user('继续排查 Pod', '2026-10-15T01:19:05.000Z'),
+      ].map((line) => JSON.stringify(line)),
+      sessionLine.id,
+      Date.parse('2026-10-15T01:19:30.000Z'),
+      teamSlugs
+    )
+
+    expect(tasks).toHaveLength(2)
+    expect(tasks[0]).toMatchObject({
+      primaryAgent: 'main-agent',
+      status: 'COMPLETED',
+    })
+    expect(tasks[1]).toMatchObject({
+      primaryAgent: 'main-agent',
+      status: 'RUNNING',
+    })
+  })
+
+  it('detects team role from assistant route header and carries sessionUsedTeam across turns', () => {
+    const multiSlugs = new Set(['main-agent', 'software-engineer-agent'])
+    const multiAgents = [
+      { slug: 'main-agent', name: '数字总经理', en: 'Main Agent' },
+      {
+        slug: 'software-engineer-agent',
+        name: '软件工程师',
+        en: 'Software Engineer Agent',
+      },
+    ]
+    const tasks = summarizeDeepSeekLines(
+      [
+        { ...sessionLine, cwd: '/Users/fan/account', agentPreset: undefined },
+        turn(1, '2026-10-15T01:01:00.000Z'),
+        user('修复接口', '2026-10-15T01:01:01.000Z'),
+        {
+          type: 'assistant/message',
+          time: Date.parse('2026-10-15T01:01:30.000Z'),
+          data: {
+            message: {
+              content: [
+                {
+                  type: 'text',
+                  text: '本次使用：软件工程师（Software Engineer Agent）；Skill：base-guidelines；原因：修复接口。',
+                },
+              ],
+            },
+          },
+        },
+        {
+          type: 'turn/end',
+          time: Date.parse('2026-10-15T01:02:00.000Z'),
+          data: { turn: 1 },
+        },
+        turn(2, '2026-10-15T01:19:00.000Z'),
+        user('补充单元测试', '2026-10-15T01:19:05.000Z'),
+      ].map((line) => JSON.stringify(line)),
+      sessionLine.id,
+      Date.parse('2026-10-15T01:19:30.000Z'),
+      multiSlugs,
+      multiAgents
+    )
+
+    expect(tasks).toHaveLength(2)
+    expect(tasks[0]).toMatchObject({
+      primaryAgent: 'software-engineer-agent',
+      status: 'COMPLETED',
+    })
+    expect(tasks[1]).toMatchObject({
+      primaryAgent: 'main-agent',
+      status: 'RUNNING',
+    })
+  })
 })

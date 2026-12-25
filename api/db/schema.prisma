@@ -224,6 +224,7 @@ model Task {
   completedAt DateTime?      @db.Timestamptz(3)
   reviewNote  String?        @db.VarChar(2000)
   reviewedAt  DateTime?      @db.Timestamptz(3)
+  archivedAt  DateTime?      @db.Timestamptz(3)
   project     WorkspaceProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   runs        TaskRun[]
   artifacts   TaskArtifact[]
@@ -233,6 +234,7 @@ model Task {
   @@index([status, updatedAt(sort: Desc)])
   @@index([agentSlug, updatedAt(sort: Desc)])
   @@index([projectId, status])
+  @@index([archivedAt, updatedAt(sort: Desc)])
 }
 
 model TaskArtifact {
@@ -423,4 +425,91 @@ model RunbookRun {
 
   @@index([scenarioKey, createdAt(sort: Desc)])
   @@index([presetKey, createdAt(sort: Desc)])
+}
+
+model CalendarTodo {
+  id               String    @id @default(uuid()) @db.Uuid
+  title            String    @db.VarChar(200)
+  notes            String    @default("")
+  category         String    @default("工作") @db.VarChar(40)
+  status           String    @default("TODO") @db.VarChar(24)
+  priority         String    @default("P1") @db.VarChar(8)
+  estimatedMinutes Int       @default(30)
+  dueAt            DateTime? @db.Timestamptz(3)
+  projectId        String?   @db.Uuid
+  calendarEventId  String?   @db.VarChar(200)
+  calendarId       String?   @db.VarChar(200)
+  calendarTitle    String?   @db.VarChar(200)
+  scheduledStartAt DateTime? @db.Timestamptz(3)
+  scheduledEndAt   DateTime? @db.Timestamptz(3)
+  linkedTaskId     String?   @db.Uuid
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([category, status])
+  @@index([dueAt])
+}
+
+model CalendarEventBinding {
+  id                   String    @id @default(uuid()) @db.Uuid
+  eventId              String    @db.VarChar(200)
+  calendarId           String?   @db.VarChar(200)
+  calendarTitle        String?   @db.VarChar(200)
+  eventTitle           String    @db.VarChar(200)
+  eventStartAt         DateTime  @db.Timestamptz(3)
+  eventEndAt           DateTime  @db.Timestamptz(3)
+  bindingMode          String    @default("DELEGATE_TASK") @db.VarChar(32)
+  triggerOffsetMinutes Int?
+  agentSlug            String    @default("personal-executive-assistant-agent") @db.VarChar(120)
+  tool                 String    @default("codex") @db.VarChar(40)
+  prompt               String    @default("")
+  linkedTaskId         String?   @db.Uuid
+  lastTriggeredAt      DateTime? @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([eventId])
+  @@index([eventStartAt])
+}
+
+model Scenario {
+  id                  String            @id @default(uuid()) @db.Uuid
+  key                 String            @unique @db.VarChar(80)
+  name                String            @db.VarChar(120)
+  description         String            @default("") @db.VarChar(300)
+  greeting            String            @default("")
+  placeholder         String            @default("") @db.VarChar(300)
+  icon                String            @default("sparkles") @db.VarChar(32)
+  kind                String            @default("CHAT_AGENT") @db.VarChar(32)
+  agentSlug           String            @default("main-agent") @db.VarChar(120)
+  defaultTool         String            @default("codex") @db.VarChar(40)
+  defaultProjectId    String?           @db.Uuid
+  workflowTemplateKey String?           @db.VarChar(80)
+  systemPrompt        String            @default("")
+  quickActionsJson    String            @default("[]")
+  readOnly            Boolean           @default(false)
+  builtin             Boolean           @default(false)
+  sortOrder           Int               @default(100)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+  messages            ScenarioMessage[]
+
+  @@index([sortOrder, updatedAt(sort: Desc)])
+}
+
+model ScenarioMessage {
+  id           String    @id @default(uuid()) @db.Uuid
+  threadKey    String    @db.VarChar(160)
+  scenarioId   String?   @db.Uuid
+  role         String    @db.VarChar(24)
+  content      String
+  taskId       String?   @db.Uuid
+  runbookRunId String?   @db.Uuid
+  metaJson     String    @default("{}")
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  scenario     Scenario? @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+
+  @@index([threadKey, createdAt])
+  @@index([scenarioId, createdAt])
 }

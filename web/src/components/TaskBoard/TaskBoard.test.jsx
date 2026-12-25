@@ -691,3 +691,61 @@ it('filters tasks by status, focuses the matching column, and restores all colum
     1
   )
 })
+
+it('switches between active and archived views and supports archiving and deleting a task', async () => {
+  const capturedVariables = []
+  const archiveMutate = jest.fn().mockResolvedValue({ data: { archiveTask: { id: 'draft-1', archivedAt: '2026-12-25T06:00:00Z' } } })
+  const deleteMutate = jest.fn().mockResolvedValue({ data: { deleteTask: true } })
+  const sampleTasks = [
+    {
+      ...selectedTask,
+      id: 'draft-1',
+      title: '可归档示例',
+      status: 'DRAFT',
+      archivedAt: null,
+    },
+  ]
+
+  useMutation.mockImplementation((mutation) => {
+    const operation = mutation.definitions[0].name.value
+    if (operation === 'ArchiveTask') return [archiveMutate, { loading: false }]
+    if (operation === 'DeleteTask') return [deleteMutate, { loading: false }]
+    return [jest.fn().mockResolvedValue({ data: {} }), { loading: false }]
+  })
+
+  useQuery.mockImplementation((query, options) => {
+    const operation = query.definitions[0].name.value
+    const refetch = jest.fn().mockResolvedValue({ data: {} })
+    if (operation === 'Tasks') {
+      capturedVariables.push(options?.variables || {})
+      return { data: { tasks: sampleTasks }, refetch }
+    }
+    return { data: {}, refetch }
+  })
+
+  render(<TaskBoard />)
+  expect(await screen.findByText('可归档示例')).toBeInTheDocument()
+
+  // Archive button on card
+  fireEvent.click(screen.getByRole('button', { name: '归档 可归档示例' }))
+  await waitFor(() => {
+    expect(archiveMutate).toHaveBeenCalledWith({
+      variables: { id: 'draft-1' },
+    })
+  })
+
+  // Delete button with Popconfirm
+  fireEvent.click(screen.getByRole('button', { name: '删除 可归档示例' }))
+  fireEvent.click(await screen.findByRole('button', { name: '删 除' }))
+  await waitFor(() => {
+    expect(deleteMutate).toHaveBeenCalledWith({
+      variables: { id: 'draft-1', cleanupWorktree: true },
+    })
+  })
+
+  // Switch to archived tab
+  fireEvent.click(screen.getByText('已归档'))
+  await waitFor(() => {
+    expect(capturedVariables.at(-1)).toMatchObject({ archivedOnly: true })
+  })
+})

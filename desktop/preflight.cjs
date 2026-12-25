@@ -9,6 +9,25 @@ const ACTIVE_RUNS_QUERY = [
   '}',
 ].join('\n')
 
+const RECENT_RUNS_QUERY = [
+  'query DesktopRecentRuns {',
+  '  taskRuns(first: 15) {',
+  '    edges {',
+  '      node {',
+  '        id',
+  '        title',
+  '        status',
+  '        platform',
+  '        taskId',
+  '        externalReference',
+  '        summary',
+  '        updatedAt',
+  '      }',
+  '    }',
+  '  }',
+  '}',
+].join('\n')
+
 const graphqlEndpoint = (apiUrl) => {
   const normalized = String(apiUrl || '').replace(/\/$/, '')
   return normalized.endsWith('/graphql') ? normalized : normalized + '/graphql'
@@ -58,6 +77,35 @@ const readTaskStatus = async ({
   }
 }
 
+const readRecentRuns = async ({
+  apiUrl,
+  token,
+  fetchImpl = globalThis.fetch,
+} = {}) => {
+  if (!token || typeof fetchImpl !== 'function') return null
+  const response = await fetchImpl(graphqlEndpoint(apiUrl), {
+    method: 'POST',
+    signal: AbortSignal.timeout(4000),
+    redirect: 'error',
+    headers: {
+      authorization: 'Bearer ' + token,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ query: RECENT_RUNS_QUERY }),
+  })
+  if (!response.ok) return null
+  const payload = await response.json()
+  if (Array.isArray(payload && payload.errors) && payload.errors.length) {
+    return null
+  }
+  const edges =
+    payload && payload.data && payload.data.taskRuns
+      ? payload.data.taskRuns.edges
+      : null
+  if (!Array.isArray(edges)) return null
+  return edges.map((edge) => edge && edge.node).filter(Boolean)
+}
+
 const readActiveRunCount = async (options) =>
   (await readTaskStatus(options))?.total ?? null
 
@@ -76,9 +124,11 @@ const quitWarning = (count) => {
 
 module.exports = {
   ACTIVE_RUNS_QUERY,
+  RECENT_RUNS_QUERY,
   graphqlEndpoint,
   parseActiveRunCount,
   quitWarning,
   readActiveRunCount,
+  readRecentRuns,
   readTaskStatus,
 }

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { toVaultPath } from 'src/lib/artifactVault'
 import {
   probeBinary,
+  resolveCodexRunnerScript,
   type RoleEvaluationToolId,
 } from 'src/lib/roleEvaluationDispatch'
 
@@ -208,6 +209,7 @@ export const buildTaskCommand = ({
   readOnly,
   images = [],
   outputSchema,
+  resumeSessionId,
 }: {
   tool: AgentToolId
   bin: string
@@ -217,10 +219,35 @@ export const buildTaskCommand = ({
   readOnly: boolean
   images?: string[]
   outputSchema?: string
+  resumeSessionId?: string | null
 }): { command: string; args: string[] } => {
   const resolvedTeamRoot = teamRoot || projectRoot
+  const cleanResumeId =
+    typeof resumeSessionId === 'string' && resumeSessionId.trim()
+      ? resumeSessionId.trim()
+      : null
   if (tool === 'codex') {
     const imageArgs = images.flatMap((file) => ['-i', file])
+    const runnerScript = resolveCodexRunnerScript(resolvedTeamRoot)
+    if (runnerScript) {
+      return {
+        command: process.execPath,
+        args: [
+          runnerScript,
+          '--codex-bin',
+          bin,
+          '--cwd',
+          projectRoot,
+          '--sandbox',
+          readOnly ? 'read-only' : 'workspace-write',
+          ...(cleanResumeId ? ['--resume-thread', cleanResumeId] : []),
+          ...imageArgs,
+          ...(outputSchema ? ['--output-schema', outputSchema] : []),
+          '--',
+          prompt,
+        ],
+      }
+    }
     return {
       command: bin,
       args: [
@@ -258,6 +285,7 @@ export const buildTaskCommand = ({
         '--sandbox',
         '--output-format',
         'stream-json',
+        ...(cleanResumeId ? ['--resume', cleanResumeId] : []),
         ...extraDirArgs,
         ...(outputSchema ? ['--json-schema', outputSchema] : []),
         ...(model ? ['--model', model] : []),
@@ -299,6 +327,7 @@ export const spawnTaskAgent = ({
   readOnly,
   images = [],
   managedWorkflow = false,
+  resumeSessionId,
 }: {
   tool: AgentToolId
   projectRoot: string
@@ -308,6 +337,7 @@ export const spawnTaskAgent = ({
   readOnly: boolean
   images?: string[]
   managedWorkflow?: boolean
+  resumeSessionId?: string | null
 }): SpawnedAgent => {
   const resolvedTeamRoot = teamRoot || projectRoot
   const probe = probeBinary(tool)
@@ -329,6 +359,7 @@ export const spawnTaskAgent = ({
     prompt,
     readOnly,
     images,
+    resumeSessionId,
     ...(managedWorkflow
       ? {
           outputSchema: path.join(

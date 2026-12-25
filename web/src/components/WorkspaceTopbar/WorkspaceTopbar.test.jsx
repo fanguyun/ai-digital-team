@@ -10,6 +10,7 @@ describe('WorkspaceTopbar', () => {
     const onToggleTheme = jest.fn()
     const onRefresh = jest.fn()
     const onOpenSettings = jest.fn()
+    const onToggleSidebarCollapse = jest.fn()
 
     render(
       <WorkspaceTopbar
@@ -19,6 +20,8 @@ describe('WorkspaceTopbar', () => {
         theme="light"
         onToggleTheme={onToggleTheme}
         onOpenSidebar={jest.fn()}
+        sidebarCollapsed={false}
+        onToggleSidebarCollapse={onToggleSidebarCollapse}
         onOpenCommandPalette={onOpenCommandPalette}
         onOpenQuickLauncher={onOpenQuickLauncher}
         onNavigate={onNavigate}
@@ -28,6 +31,9 @@ describe('WorkspaceTopbar', () => {
     )
 
     expect(screen.getByText('任务')).toHaveAttribute('aria-current', 'page')
+
+    fireEvent.click(screen.getByRole('button', { name: /折叠侧边栏/ }))
+    expect(onToggleSidebarCollapse).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: /快速指令/ }))
     expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1)

@@ -23,8 +23,80 @@ import { findDshSessionFile, sessionIdFromLog } from './roleEvaluationSessions'
 import { parseSessionReference } from './sessionTrace'
 import { readZstdLines } from './zstdLines'
 
-const SYNC_INTERVAL_MS = 20_000
+const SYNC_INTERVAL_MS = 5_000
 const TOKEN_LIMIT = 2_147_483_647
+
+export type WorkspaceProjectMatchCandidate = {
+  key: string
+  name: string
+  repoPath?: string | null
+  rootPath?: string | null
+  isBuiltin?: boolean
+}
+
+const normalizeMatchPath = (value: string) =>
+  path.resolve(value.trim()).replace(/[/\\]+$/, '')
+
+export const resolveWorkspaceProjectForSnapshot = (
+  snapshot: Pick<DeepSeekSessionSnapshot, 'cwdPath' | 'cwdName'>,
+  projects: WorkspaceProjectMatchCandidate[]
+): { projectKey: string; projectName: string } | null => {
+  if (!projects.length) return null
+  const normalizedProjects = projects
+    .filter(
+      (project) => project.key && (project.repoPath || project.rootPath)?.trim()
+    )
+    .map((project) => ({
+      ...project,
+      normalizedRoot: normalizeMatchPath(
+        (project.repoPath || project.rootPath) as string
+      ),
+    }))
+  if (!normalizedProjects.length) return null
+
+  const rawCwd = snapshot.cwdPath?.trim()
+  if (rawCwd) {
+    const cwd = normalizeMatchPath(rawCwd)
+    const prefixMatches = normalizedProjects
+      .filter(
+        (project) =>
+          cwd === project.normalizedRoot ||
+          cwd.startsWith(project.normalizedRoot + path.sep)
+      )
+      .sort((a, b) => b.normalizedRoot.length - a.normalizedRoot.length)
+    if (prefixMatches[0]) {
+      return {
+        projectKey: prefixMatches[0].key,
+        projectName: prefixMatches[0].name,
+      }
+    }
+
+    const worktreeMatch = rawCwd.match(/[/\\]\.pdt-worktrees[/\\]([^/\\]+)/)
+    if (worktreeMatch?.[1]) {
+      const byKey = normalizedProjects.find(
+        (project) => project.key === worktreeMatch[1]
+      )
+      if (byKey) {
+        return { projectKey: byKey.key, projectName: byKey.name }
+      }
+    }
+  }
+
+  const cwdBase = snapshot.cwdName?.trim()
+  if (cwdBase) {
+    const byBasename = normalizedProjects.filter(
+      (project) => path.basename(project.normalizedRoot) === cwdBase
+    )
+    if (byBasename.length === 1) {
+      return {
+        projectKey: byBasename[0].key,
+        projectName: byBasename[0].name,
+      }
+    }
+  }
+
+  return null
+}
 
 let syncedAt = 0
 let pending: Promise<void> | null = null
@@ -115,7 +187,8 @@ const findDispatchedRun = async (
 
 const syncSession = async (
   snapshot: DeepSeekSessionSnapshot,
-  transaction: Prisma.TransactionClient
+  transaction: Prisma.TransactionClient,
+  projects: WorkspaceProjectMatchCandidate[] = []
 ) => {
   // 工作流的所有岗位会话都归入已有顶层运行；由编排器统一记录状态和用量。
   if (transaction.workflowAttempt) {
@@ -338,6 +411,13 @@ const syncSession = async (
     return { taskRun: current, changed }
   }
 
+  const matchedProject = resolveWorkspaceProjectForSnapshot(snapshot, projects)
+  const projectFields = matchedProject
+    ? {
+        projectKey: matchedProject.projectKey,
+        projectName: matchedProject.projectName,
+      }
+    : {}
   let taskRun
   let taskRunChanged = false
   if (!existingEvent) {
@@ -345,6 +425,7 @@ const syncSession = async (
       data: {
         ...taskRunData,
         ...tokenFields,
+        ...projectFields,
         platform: snapshot.platform,
         externalReference,
         primaryAgent: snapshot.primaryAgent,
@@ -369,8 +450,14 @@ const syncSession = async (
     // 只有快照字段真的变化时才 update；否则 @updatedAt 会被每 20 秒的同步
     // 刷新一次，导致 updatedAt 排序漂移和订阅风暴。
     const tokensChanged = tokenFieldsChanged(current)
+    const projectChanged = Boolean(
+      matchedProject &&
+      (current.projectKey !== matchedProject.projectKey ||
+        current.projectName !== matchedProject.projectName)
+    )
     taskRunChanged =
       tokensChanged ||
+      projectChanged ||
       current.title !== taskRunData.title ||
       current.status !== taskRunData.status ||
       current.currentStage !== taskRunData.currentStage ||
@@ -379,7 +466,7 @@ const syncSession = async (
     taskRun = taskRunChanged
       ? await transaction.taskRun.update({
           where: { id: current.id },
-          data: { ...taskRunData, ...tokenFields },
+          data: { ...taskRunData, ...tokenFields, ...projectFields },
         })
       : current
   }
@@ -435,11 +522,18 @@ const syncSession = async (
 
 export const upsertDeepSeekSession = async (
   snapshot: DeepSeekSessionSnapshot,
-  pubSub?: TaskRuntimePubSub
+  pubSub?: TaskRuntimePubSub,
+  projects?: WorkspaceProjectMatchCandidate[]
 ) => {
+  const workspaceProjects =
+    projects ??
+    (await db.workspaceProject?.findMany?.({
+      select: { key: true, name: true, repoPath: true, isBuiltin: true },
+    })) ??
+    []
   const result = await db.$transaction(async (transaction) => {
     await acquireMutationLock(transaction, referenceFor(snapshot))
-    return syncSession(snapshot, transaction)
+    return syncSession(snapshot, transaction, workspaceProjects)
   })
   if (result.changed) await publishTaskRun(pubSub, result.taskRun)
   return result.taskRun
@@ -509,13 +603,17 @@ export const syncDeepSeekSessions = async ({
   if (!force && Date.now() - syncedAt < SYNC_INTERVAL_MS) return
 
   pending = (async () => {
+    const workspaceProjects =
+      (await db.workspaceProject?.findMany?.({
+        select: { key: true, name: true, repoPath: true, isBuiltin: true },
+      })) ?? []
     const snapshots = [
       ...(await loadDeepSeekSessions()),
       ...(await loadCodexSessions()),
       ...(await loadAntigravitySessions()),
     ]
     for (const snapshot of snapshots) {
-      await upsertDeepSeekSession(snapshot, pubSub)
+      await upsertDeepSeekSession(snapshot, pubSub, workspaceProjects)
     }
     const keep = new Set(snapshots.map((snapshot) => referenceFor(snapshot)))
     const imported = await db.taskRun.findMany({

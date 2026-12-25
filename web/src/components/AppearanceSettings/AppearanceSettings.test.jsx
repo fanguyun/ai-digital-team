@@ -23,8 +23,8 @@ describe('AppearanceSettings', () => {
       </ThemeProvider>
     )
 
-    const emeraldRadio = screen.getByRole('radio', { name: /松石绿/ })
-    expect(emeraldRadio).toBeChecked()
+    const defaultRadio = screen.getByRole('radio', { name: /极简单色/ })
+    expect(defaultRadio).toBeChecked()
     expect(document.documentElement.dataset.accent).toBe(DEFAULT_ACCENT)
 
     fireEvent.click(screen.getByText('深色'))
@@ -34,7 +34,7 @@ describe('AppearanceSettings', () => {
     const blueRadio = screen.getByRole('radio', { name: /钴蓝/ })
     fireEvent.click(blueRadio)
     expect(blueRadio).toBeChecked()
-    expect(emeraldRadio).not.toBeChecked()
+    expect(defaultRadio).not.toBeChecked()
     expect(document.documentElement.dataset.accent).toBe('blue')
     expect(window.localStorage.getItem(ACCENT_STORAGE_KEY)).toBe('blue')
 

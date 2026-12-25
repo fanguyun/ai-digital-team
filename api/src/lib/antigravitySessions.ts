@@ -112,22 +112,24 @@ const parseRouteHeader = (
   return { matched: true, agent: normalizedAgentSlug(route, teamAgents) }
 }
 
-const extractWorkspaceName = (rawPath: string): string | undefined => {
+const extractWorkspaceLocation = (
+  rawPath: string
+): { cwdName?: string; cwdPath?: string } => {
   const normalized = rawPath.replace(/\\/g, '/').trim()
-  if (!normalized.startsWith('/')) return undefined
+  if (!normalized.startsWith('/')) return {}
   if (
     normalized.includes('/.gemini/') ||
     normalized.includes('/.codex/') ||
     normalized.includes('/.dsh/') ||
     normalized.startsWith('/tmp/')
   ) {
-    return undefined
+    return {}
   }
-  const userProject = normalized.match(/^\/(?:Users|home)\/[^/]+\/([^/]+)/)
-  if (userProject?.[1] && !userProject[1].startsWith('.')) {
-    return userProject[1]
+  const userProject = normalized.match(/^(\/(?:Users|home)\/[^/]+\/([^/]+))/)
+  if (userProject?.[1] && userProject?.[2] && !userProject[2].startsWith('.')) {
+    return { cwdPath: userProject[1], cwdName: userProject[2] }
   }
-  return undefined
+  return {}
 }
 
 type AntigravityToolCall = {
@@ -169,6 +171,7 @@ const inspectToolCalls = (
   usedTeam: boolean
   agent?: string
   cwdName?: string
+  cwdPath?: string
   teamProject: boolean
 } => {
   if (!Array.isArray(toolCalls)) {
@@ -177,6 +180,7 @@ const inspectToolCalls = (
   let usedTeam = false
   let agent: string | undefined
   let cwdName: string | undefined
+  let cwdPath: string | undefined
   let teamProject = false
 
   for (const rawCall of toolCalls) {
@@ -202,15 +206,16 @@ const inspectToolCalls = (
         agent ??= normalizedAgentSlug(agentDocMatch[1], teamAgents)
       }
 
-      const workspace = extractWorkspaceName(value)
-      if (workspace) {
-        cwdName ??= workspace
-        if (isDigitalTeamProject(workspace)) teamProject = true
+      const workspace = extractWorkspaceLocation(value)
+      if (workspace.cwdName) {
+        cwdName ??= workspace.cwdName
+        cwdPath ??= workspace.cwdPath
+        if (isDigitalTeamProject(workspace.cwdName)) teamProject = true
       }
     }
   }
 
-  return { usedTeam, agent, cwdName, teamProject }
+  return { usedTeam, agent, cwdName, cwdPath, teamProject }
 }
 
 export const summarizeAntigravityLines = (
@@ -220,6 +225,7 @@ export const summarizeAntigravityLines = (
   teamAgents = digitalTeamAgents()
 ): DeepSeekSessionSnapshot[] => {
   let cwdName: string | undefined
+  let cwdPath: string | undefined
   let teamProject = false
   let sessionUsedTeam = false
   let current: AntigravityTurn | null = null
@@ -290,6 +296,7 @@ export const summarizeAntigravityLines = (
 
     const toolInfo = inspectToolCalls(record.tool_calls, teamAgents)
     if (toolInfo.cwdName) cwdName ??= toolInfo.cwdName
+    if (toolInfo.cwdPath) cwdPath ??= toolInfo.cwdPath
     if (toolInfo.teamProject) teamProject = true
     if (toolInfo.usedTeam) {
       current.usedTeam = true
@@ -336,6 +343,7 @@ export const summarizeAntigravityLines = (
       platform: 'antigravity',
       title: turn.title,
       cwdName,
+      cwdPath,
       primaryAgent: turn.primaryAgent || 'main-agent',
       startedAt: started,
       updatedAt: updated,

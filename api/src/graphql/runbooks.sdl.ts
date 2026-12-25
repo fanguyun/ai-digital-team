@@ -89,6 +89,8 @@ export const schema = gql`
     namespace: String!
     appName: String!
     since: String
+    tailLines: Int
+    previous: Boolean
   }
 
   type Query {

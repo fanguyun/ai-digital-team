@@ -352,4 +352,47 @@ describe('action center model', () => {
 
     expect(filterActionCenterModel(model, null, null)).toBe(model)
   })
+
+  it('routes runbook taskRun items directly to RunbookCenter with runbookId', () => {
+    const model = buildActionCenterModel({
+      now,
+      taskRuns: [
+        {
+          id: 'r-rb-wait',
+          title: '部署 accounts → accounts:2.0.0',
+          platform: 'runbook',
+          externalReference: 'runbook:rb-123',
+          primaryAgent: 'platform-operations-agent',
+          status: 'WAITING_CONFIRMATION',
+          updatedAt: now,
+        },
+        {
+          id: 'r-rb-fail',
+          title: '日志分析 · accounts',
+          platform: 'runbook',
+          externalReference: 'runbook:rb-456',
+          primaryAgent: 'platform-operations-agent',
+          status: 'FAILED',
+          updatedAt: now,
+        },
+      ],
+    })
+
+    expect(
+      model.items.find((item) => item.id === 'waiting-r-rb-wait')
+    ).toMatchObject({
+      action: 'runbooks',
+      runbookId: 'rb-123',
+      actionLabel: '前往确认变更',
+      tool: 'runbook',
+    })
+    expect(
+      model.items.find((item) => item.id === 'failed-r-rb-fail')
+    ).toMatchObject({
+      action: 'runbooks',
+      runbookId: 'rb-456',
+      actionLabel: '查看运维简报',
+      tool: 'runbook',
+    })
+  })
 })

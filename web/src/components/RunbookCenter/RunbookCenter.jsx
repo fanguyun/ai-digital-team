@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Flex,
   Form,
   Input,
@@ -24,6 +25,7 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 
 export const RUNBOOK_DATA_QUERY = gql`
@@ -200,9 +202,33 @@ const DISPATCH_AGENT_ANALYSIS = gql`
 `
 
 const AGENT_TOOL_OPTIONS = [
-  { value: 'codex', label: 'Codex' },
-  { value: 'deepseek-harness', label: 'DeepSeek Harness (dsh)' },
-  { value: 'antigravity', label: 'Antigravity (agy)' },
+  {
+    value: 'codex',
+    label: (
+      <Flex align="center" gap={6}>
+        <AgentToolIcon tool="codex" size={14} />
+        <span>Codex</span>
+      </Flex>
+    ),
+  },
+  {
+    value: 'deepseek-harness',
+    label: (
+      <Flex align="center" gap={6}>
+        <AgentToolIcon tool="deepseek-harness" size={14} />
+        <span>DeepSeek Harness (dsh)</span>
+      </Flex>
+    ),
+  },
+  {
+    value: 'antigravity',
+    label: (
+      <Flex align="center" gap={6}>
+        <AgentToolIcon tool="antigravity" size={14} />
+        <span>Antigravity (agy)</span>
+      </Flex>
+    ),
+  },
 ]
 
 const SCENARIOS = [
@@ -249,6 +275,8 @@ export default function RunbookCenter({
   onOpenSidebar,
   onOpenOpsPresets,
   onOpenTask,
+  openRunbookId = null,
+  onOpenRunbookHandled,
 }) {
   const { data, loading, error, refetch } = useQuery(RUNBOOK_DATA_QUERY, {
     fetchPolicy: 'cache-and-network',
@@ -273,10 +301,13 @@ export default function RunbookCenter({
   const [appName, setAppName] = useState(null)
   const [targetImage, setTargetImage] = useState('')
   const [since, setSince] = useState('1h')
+  const [tailLines, setTailLines] = useState(200)
+  const [previous, setPrevious] = useState(false)
   const [confirmRun, setConfirmRun] = useState(null)
   const [selectedRunId, setSelectedRunId] = useState(null)
   const [notice, setNotice] = useState(null)
   const [agentTool, setAgentTool] = useState('codex')
+  const [extraPrompt, setExtraPrompt] = useState('')
   const [dispatchedTask, setDispatchedTask] = useState(null)
 
   const activePreset = useMemo(
@@ -316,6 +347,23 @@ export default function RunbookCenter({
       setAppName(apps[0]?.name || null)
     }
   }, [activeNamespace, appName, apps])
+
+  const handledOpenIdRef = useRef(null)
+  useEffect(() => {
+    if (!openRunbookId) {
+      handledOpenIdRef.current = null
+      return
+    }
+    if (!runs.length || handledOpenIdRef.current === openRunbookId) return
+    const targetRun = runs.find((item) => item.id === openRunbookId)
+    if (!targetRun) return
+    handledOpenIdRef.current = openRunbookId
+    setSelectedRunId(targetRun.id)
+    if (targetRun.status === 'AWAITING_CONFIRM') {
+      setConfirmRun(targetRun)
+    }
+    onOpenRunbookHandled?.()
+  }, [onOpenRunbookHandled, openRunbookId, runs])
 
   const selectedRun = useMemo(() => {
     if (selectedRunId) {
@@ -365,6 +413,8 @@ export default function RunbookCenter({
               namespace: activeNamespace.name,
               appName: activeApp.name,
               since,
+              tailLines,
+              previous,
             },
           },
         })
@@ -476,8 +526,13 @@ export default function RunbookCenter({
     setNotice(null)
     setDispatchedTask(null)
     try {
+      const trimmedExtra = extraPrompt.trim()
       const res = await dispatchAgentAnalysis({
-        variables: { id: run.id, tool: agentTool },
+        variables: {
+          id: run.id,
+          tool: agentTool,
+          ...(trimmedExtra ? { extraPrompt: trimmedExtra } : {}),
+        },
       })
       const created = res.data.dispatchRunbookAgentAnalysis
       setDispatchedTask(created)
@@ -676,22 +731,49 @@ export default function RunbookCenter({
               )}
 
               {scenarioKey === 'k8s-log-analysis' && (
-                <Form.Item
-                  label="时间窗口"
-                  style={{ minWidth: 130, marginBottom: 8 }}
-                >
-                  <Select
-                    aria-label="日志时间窗口"
-                    value={since}
-                    onChange={setSince}
-                    options={[
-                      { value: '15m', label: '近 15 分钟' },
-                      { value: '1h', label: '近 1 小时' },
-                      { value: '6h', label: '近 6 小时' },
-                      { value: '24h', label: '近 24 小时' },
-                    ]}
-                  />
-                </Form.Item>
+                <>
+                  <Form.Item
+                    label="时间窗口"
+                    style={{ minWidth: 160, marginBottom: 8 }}
+                  >
+                    <Select
+                      aria-label="日志时间窗口"
+                      value={since}
+                      onChange={setSince}
+                      options={[
+                        { value: '15m', label: '近 15 分钟' },
+                        { value: '1h', label: '近 1 小时' },
+                        { value: '6h', label: '近 6 小时' },
+                        { value: '24h', label: '近 24 小时' },
+                        { value: '72h', label: '近 72 小时（低频）' },
+                        { value: '168h', label: '近 7 天（低频）' },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label="尾部行数"
+                    style={{ minWidth: 112, marginBottom: 8 }}
+                  >
+                    <Select
+                      aria-label="日志尾部行数"
+                      value={tailLines}
+                      onChange={setTailLines}
+                      options={[
+                        { value: 200, label: '200 行' },
+                        { value: 500, label: '500 行' },
+                        { value: 1000, label: '1000 行' },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item style={{ marginBottom: 12 }}>
+                    <Checkbox
+                      checked={previous}
+                      onChange={(e) => setPrevious(e.target.checked)}
+                    >
+                      查看重启前日志 (--previous)
+                    </Checkbox>
+                  </Form.Item>
+                </>
               )}
 
               <Form.Item style={{ marginBottom: 8 }}>
@@ -772,6 +854,15 @@ export default function RunbookCenter({
               <Flex gap={6} wrap="wrap" align="center">
                 {selectedRun.reportPath && (
                   <>
+                    <Input
+                      size="small"
+                      allowClear
+                      aria-label="补充深度分析要求"
+                      placeholder="可选：补充排查重点（如邮箱、接口或错误码）"
+                      style={{ width: 220 }}
+                      value={extraPrompt}
+                      onChange={(e) => setExtraPrompt(e.target.value)}
+                    />
                     <Select
                       size="small"
                       aria-label="选择深度分析本地 Agent"

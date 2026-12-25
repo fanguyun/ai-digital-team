@@ -1,4 +1,8 @@
-import { groupTaskRuns, normalizedActivityTitle } from './activityGroups'
+import {
+  groupTaskRuns,
+  groupTaskRunsByThread,
+  normalizedActivityTitle,
+} from './activityGroups'
 
 const task = (
   id: string,
@@ -124,5 +128,54 @@ describe('activity groups', () => {
 
     expect(groups).toHaveLength(1)
     expect(groups[0].items.map((item) => item.id)).toEqual(['agy-2', 'agy-1'])
+  })
+
+  it('groups multi-turn runs by session thread and sums tokens', () => {
+    const groups = groupTaskRunsByThread([
+      {
+        ...task(
+          'r1',
+          '首轮',
+          'COMPLETED',
+          '2026-12-25T01:00:00Z',
+          'dsh-task:sess-abc:1'
+        ),
+        platform: 'deepseek-harness',
+        startedAt: '2026-12-25T01:00:00Z',
+        inputTokens: 100,
+        outputTokens: 50,
+      },
+      {
+        ...task(
+          'r2',
+          '追问',
+          'RUNNING',
+          '2026-12-25T01:05:00Z',
+          'dsh-task:sess-abc:2'
+        ),
+        platform: 'deepseek-harness',
+        startedAt: '2026-12-25T01:05:00Z',
+        inputTokens: 200,
+        outputTokens: 80,
+      },
+      {
+        ...task(
+          'r3',
+          '独立任务',
+          'COMPLETED',
+          '2026-12-25T02:00:00Z',
+          'codex-task:sess-xyz:1'
+        ),
+        taskId: 't-1',
+        startedAt: '2026-12-25T02:00:00Z',
+      },
+    ])
+
+    expect(groups).toHaveLength(2)
+    expect(groups[0].turnCount).toBe(2)
+    expect(groups[0].latestTask.id).toBe('r2')
+    expect(groups[0].totalTokens).toBe(430)
+    expect(groups[0].items.map((item) => item.id)).toEqual(['r1', 'r2'])
+    expect(groups[1].key).toBe('task:t-1')
   })
 })

@@ -240,4 +240,181 @@ describe('k8sRunbook validation and security guardrails', () => {
     expect(health.summary).toContain('🔴 严重异常')
     expect(health.markdown).toContain('api-0 120m 256Mi')
   })
+
+  it('supports extended since windows, clamped tailLines, and --previous flag', async () => {
+    const logCalls: string[][] = []
+    const runner: KubectlRunner = jest.fn(async (args) => {
+      if (args.includes('deployment/api') && args.includes('-o')) {
+        return {
+          stdout: JSON.stringify({
+            spec: {
+              replicas: 1,
+              selector: { matchLabels: { app: 'api' } },
+              template: {
+                spec: { containers: [{ name: 'api', image: 'api:1.0.0' }] },
+              },
+            },
+            status: { readyReplicas: 1, availableReplicas: 1 },
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('pods') && args.includes('-o')) {
+        return {
+          stdout: JSON.stringify({
+            items: [
+              {
+                metadata: { name: 'api-0' },
+                status: {
+                  phase: 'Running',
+                  containerStatuses: [
+                    { name: 'api', ready: true, restartCount: 1 },
+                  ],
+                },
+              },
+            ],
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('logs')) {
+        logCalls.push(args)
+        return { stdout: 'previous crash log\n', stderr: '' }
+      }
+      return { stdout: '{}', stderr: '' }
+    })
+
+    const report = await analyzeK8sLogs(
+      {
+        presetName: '测试集群',
+        kubeContext: 'k8s-staging',
+        env: 'staging',
+        namespace: 'core',
+        appName: 'api',
+        workload: 'deployment/api',
+        container: 'api',
+        since: '168h',
+        tailLines: 2000,
+        previous: true,
+      },
+      runner
+    )
+
+    expect(logCalls[0]).toContain('--since=168h')
+    expect(logCalls[0]).toContain('--tail=1000')
+    expect(logCalls[0]).toContain('--previous')
+    expect(report.markdown).toContain('`--previous`')
+  })
+
+  it('includes pod uptime, live cpu/memory, last exit reason, and normal+warning events in health report', async () => {
+    const startedAt = new Date(
+      Date.now() - (50 * 60 + 15) * 60_000
+    ).toISOString()
+    const runner: KubectlRunner = jest.fn(async (args) => {
+      if (args.includes('deployment/api') && args.includes('-o')) {
+        return {
+          stdout: JSON.stringify({
+            metadata: { creationTimestamp: '2026-12-20T01:00:00Z' },
+            spec: {
+              replicas: 1,
+              selector: { matchLabels: { app: 'api' } },
+              template: {
+                spec: { containers: [{ name: 'api', image: 'api:2.0.0' }] },
+              },
+            },
+            status: {
+              readyReplicas: 1,
+              availableReplicas: 1,
+              conditions: [
+                {
+                  type: 'Progressing',
+                  lastUpdateTime: '2026-12-23T08:00:00Z',
+                },
+              ],
+            },
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('pods') && args.includes('-o')) {
+        return {
+          stdout: JSON.stringify({
+            items: [
+              {
+                metadata: {
+                  name: 'api-0',
+                  creationTimestamp: '2026-12-23T08:00:00Z',
+                },
+                status: {
+                  phase: 'Running',
+                  startTime: startedAt,
+                  containerStatuses: [
+                    {
+                      name: 'api',
+                      ready: true,
+                      restartCount: 1,
+                      state: { running: { startedAt } },
+                      lastState: { terminated: { reason: 'Error' } },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('events')) {
+        return {
+          stdout: JSON.stringify({
+            items: [
+              {
+                type: 'Normal',
+                reason: 'Pulled',
+                message: 'Successfully pulled image api:2.0.0',
+                count: 1,
+                lastTimestamp: '2026-12-23T08:00:05Z',
+                involvedObject: { kind: 'Pod', name: 'api-0' },
+              },
+              {
+                type: 'Warning',
+                reason: 'Unhealthy',
+                message: 'Readiness probe timed out',
+                count: 2,
+                lastTimestamp: '2026-12-23T09:00:00Z',
+                involvedObject: { kind: 'Pod', name: 'api-0' },
+              },
+            ],
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('top')) {
+        return { stdout: 'api-0 85m 192Mi\n', stderr: '' }
+      }
+      return { stdout: '{}', stderr: '' }
+    })
+
+    const health = await buildK8sHealthReport(
+      {
+        presetName: '测试集群',
+        kubeContext: 'k8s-staging',
+        env: 'staging',
+        namespace: 'core',
+        appName: 'api',
+        workload: 'deployment/api',
+        container: 'api',
+      },
+      runner
+    )
+
+    expect(health.summary).toContain('Warning 1')
+    expect(health.markdown).toContain('2026-12-23 08:00:00Z')
+    expect(health.markdown).toContain('2天 2小时')
+    expect(health.markdown).toContain('85m / 192Mi')
+    expect(health.markdown).toContain('上次退出:Error')
+    expect(health.markdown).toContain('## Pod 近期完整事件（最近 20 条）')
+    expect(health.markdown).toContain('`Normal` **Pulled**')
+    expect(health.markdown).toContain('`Warning` **Unhealthy**')
+  })
 })

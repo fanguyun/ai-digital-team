@@ -3,6 +3,8 @@ import {
   Inbox,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   Search,
   Settings,
@@ -23,9 +25,13 @@ export const WORKSPACE_VIEW_META = {
     label: '任务',
     description: '创建、派发与验收本地 Agent 任务',
   },
+  calendar: {
+    label: '日程与待办',
+    description: '读写本地 macOS 日历、管理待办排期，并一键指派数字员工协办',
+  },
   runbooks: {
     label: '场景快启',
-    description: '按预设集群执行镜像部署校验、只读日志分析与健康简报',
+    description: '按场景与项目对话式持续执行任务、运维快启与 AI 工作流',
   },
   runs: {
     label: '运行记录',
@@ -60,6 +66,8 @@ const WorkspaceTopbar = ({
   theme,
   onToggleTheme,
   onOpenSidebar,
+  sidebarCollapsed = false,
+  onToggleSidebarCollapse,
   onOpenCommandPalette,
   onOpenQuickLauncher,
   onNavigate,
@@ -81,6 +89,26 @@ const WorkspaceTopbar = ({
         >
           <Menu size={20} aria-hidden="true" />
         </button>
+        {onToggleSidebarCollapse && (
+          <button
+            type="button"
+            className="round-action sidebar-collapse-toggle"
+            onClick={onToggleSidebarCollapse}
+            aria-label={
+              sidebarCollapsed
+                ? '展开侧边栏（快捷键 ⌘B）'
+                : '折叠侧边栏（快捷键 ⌘B）'
+            }
+            aria-pressed={sidebarCollapsed}
+            title={sidebarCollapsed ? '展开侧边栏 (⌘B)' : '折叠侧边栏 (⌘B)'}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen size={15} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={15} aria-hidden="true" />
+            )}
+          </button>
+        )}
         <nav className="breadcrumbs" aria-label="当前位置">
           <FolderGit2 size={15} aria-hidden="true" />
           <button

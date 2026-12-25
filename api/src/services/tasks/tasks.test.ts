@@ -16,8 +16,12 @@ import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 
 import {
   addTaskArtifact,
+  archiveTask,
+  archiveTasks,
   cancelTask,
   createTask,
+  deleteTask,
+  deleteTasks,
   dispatchTask,
   dispatchTasks,
   executeTaskPlan,
@@ -33,6 +37,7 @@ import {
   removeTaskArtifact,
   reviewTask,
   task,
+  unarchiveTask,
   taskArtifactContent,
   tasks,
   updateTask,
@@ -1458,5 +1463,122 @@ describe('task precheck service', () => {
 
     const result = await taskPrecheck({ id: task.id })
     expect(result.warnings.join()).toContain('镜像记录')
+  })
+})
+
+describe('task archive and delete', () => {
+  beforeEach(async () => {
+    await db.taskArtifact.deleteMany()
+    await db.taskEvent.deleteMany()
+    await db.taskRun.deleteMany()
+    await db.calendarTodo.deleteMany()
+    await db.calendarEventBinding.deleteMany()
+    await db.scenarioMessage.deleteMany()
+    await db.roleEvaluation.deleteMany()
+    await db.task.deleteMany()
+  })
+
+  it('archives, hides by default, shows in archivedOnly, and unarchives a task', async () => {
+    const created = await createTask({
+      input: {
+        title: '待归档任务',
+        brief: '需求内容',
+        acceptance: '验收内容',
+        agentSlug: 'main-agent',
+      },
+    })
+
+    const archived = await archiveTask({ id: created.id })
+    expect(archived.archivedAt).toBeTruthy()
+    expect(archived.status).toBe('DRAFT')
+
+    const defaultList = await tasks()
+    expect(defaultList.some((item) => item.id === created.id)).toBe(false)
+
+    const archivedList = await tasks({ archivedOnly: true })
+    expect(archivedList.some((item) => item.id === created.id)).toBe(true)
+
+    const restored = await unarchiveTask({ id: created.id })
+    expect(restored.archivedAt).toBeNull()
+
+    const afterRestore = await tasks()
+    expect(afterRestore.some((item) => item.id === created.id)).toBe(true)
+  })
+
+  it('blocks archiving and deleting running tasks', async () => {
+    const running = await db.task.create({
+      data: {
+        title: '执行中任务',
+        brief: '正在跑',
+        acceptance: '验收',
+        agentSlug: 'main-agent',
+        status: 'RUNNING',
+      },
+    })
+
+    await expect(archiveTask({ id: running.id })).rejects.toThrow(
+      '任务正在执行中'
+    )
+    await expect(archiveTasks({ ids: [running.id] })).rejects.toThrow(
+      '正在执行中'
+    )
+    await expect(deleteTask({ id: running.id })).rejects.toThrow(
+      '任务正在执行中'
+    )
+    await expect(deleteTasks({ ids: [running.id] })).rejects.toThrow(
+      '正在执行中'
+    )
+  })
+
+  it('deletes a task while clearing soft references and keeping TaskRun history', async () => {
+    const created = await createTask({
+      input: {
+        title: '待删除任务',
+        brief: '需求内容',
+        acceptance: '验收内容',
+        agentSlug: 'main-agent',
+      },
+    })
+    const run = await db.taskRun.create({
+      data: {
+        title: created.title,
+        platform: 'codex',
+        primaryAgent: created.agentSlug,
+        status: 'COMPLETED',
+        currentStage: 'DELIVERY',
+        taskId: created.id,
+      },
+    })
+    const msg = await db.scenarioMessage.create({
+      data: {
+        threadKey: 'scenario:main-chat',
+        role: 'assistant',
+        content: '已创建',
+        taskId: created.id,
+      },
+    })
+    const todo = await db.calendarTodo.create({
+      data: {
+        title: '关联待办',
+        linkedTaskId: created.id,
+      },
+    })
+
+    await expect(deleteTask({ id: created.id })).resolves.toBe(true)
+    expect(await db.task.findUnique({ where: { id: created.id } })).toBeNull()
+
+    const preservedRun = await db.taskRun.findUnique({ where: { id: run.id } })
+    expect(preservedRun).not.toBeNull()
+    expect(preservedRun?.taskId).toBeNull()
+
+    const afterMsg = await db.scenarioMessage.findUnique({
+      where: { id: msg.id },
+    })
+    expect(afterMsg?.taskId).toBeNull()
+
+    const afterTodo = await db.calendarTodo.findUnique({
+      where: { id: todo.id },
+    })
+    expect(afterTodo?.linkedTaskId).toBeNull()
   })
 })

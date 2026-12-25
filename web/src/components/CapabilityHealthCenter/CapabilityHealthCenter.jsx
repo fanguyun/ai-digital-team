@@ -27,6 +27,7 @@ import { useMutation, useQuery } from '@cedarjs/web'
 
 import ActionRegistrySettings from 'src/components/ActionRegistrySettings/ActionRegistrySettings'
 import AppearanceSettings from 'src/components/AppearanceSettings/AppearanceSettings'
+import AppUpdateSettings from 'src/components/AppUpdateSettings/AppUpdateSettings'
 import KnowledgeSettings from 'src/components/KnowledgeSettings/KnowledgeSettings'
 import OpsPresetsSettings from 'src/components/OpsPresetsSettings/OpsPresetsSettings'
 import WorkflowTemplateEditor from 'src/components/WorkflowTemplateEditor/WorkflowTemplateEditor'
@@ -40,6 +41,7 @@ const SETTINGS_TAB_KEYS = new Set([
   'ops-presets',
   'projects',
   'knowledge',
+  'updates',
 ])
 
 const normalizeSettingsTab = (tab) =>
@@ -506,6 +508,11 @@ const CapabilityHealthCenter = ({
             key: 'knowledge',
             label: '知识库检索',
             children: <KnowledgeSettings />,
+          },
+          {
+            key: 'updates',
+            label: '版本与更新',
+            children: <AppUpdateSettings />,
           },
         ]}
       />

@@ -53,7 +53,13 @@ const WORKLOAD_RE =
 const IMAGE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{2,255}$/
 const PRESET_KEY_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/
 const ALLOWED_ENVS = new Set<OpsEnv>(['dev', 'staging', 'prod'])
-const ALLOWED_SINCE = new Set(['15m', '1h', '6h', '24h'])
+const ALLOWED_SINCE = new Set(['15m', '1h', '6h', '24h', '72h', '168h'])
+
+export const assertSafeTailLines = (value?: number | null): number => {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return 200
+  return Math.min(Math.max(Math.round(n), 50), 1000)
+}
 
 export const assertSafeContext = (value: string): string => {
   const trimmed = String(value || '').trim()
@@ -256,10 +262,25 @@ export type PodSummary = {
   restarts: number
   waitingReasons: string[]
   images: string[]
+  createdAt: string | null
+  startedAt: string | null
+  lastTerminatedReason: string | null
+  cpu?: string | null
+  memory?: string | null
+}
+
+export type K8sEventItem = {
+  type: string
+  reason: string
+  message: string
+  object: string
+  count: number
+  lastTimestamp: string
 }
 
 export type WorkloadSnapshot = {
   currentImage: string | null
+  lastDeployedAt: string | null
   desiredReplicas: number
   readyReplicas: number
   updatedReplicas: number
@@ -272,6 +293,27 @@ export type WorkloadSnapshot = {
     count: number
     lastTimestamp: string
   }>
+  recentEvents: K8sEventItem[]
+}
+
+export const formatDuration = (ms: number): string => {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const totalMinutes = Math.floor(ms / 60_000)
+  if (totalMinutes < 1) return '< 1分钟'
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return hours > 0 ? `${days}天 ${hours}小时` : `${days}天`
+  if (hours > 0)
+    return minutes > 0 ? `${hours}小时 ${minutes}分` : `${hours}小时`
+  return `${minutes}分钟`
+}
+
+const formatIsoLocal = (iso?: string | null): string => {
+  if (!iso) return '—'
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return iso
+  return new Date(ts).toISOString().replace('T', ' ').slice(0, 19) + 'Z'
 }
 
 const parseJsonSafe = <T>(raw: string, fallback: T): T => {
@@ -328,6 +370,19 @@ export const inspectWorkloadSnapshot = async (
     containers.find((item) => item.name === ct) || containers[0]
   const currentImage = matchedContainer?.image || null
 
+  const wlMeta = (wlJson.metadata || {}) as { creationTimestamp?: string }
+  const wlConditions = Array.isArray(status.conditions)
+    ? (status.conditions as Array<{
+        type?: string
+        lastUpdateTime?: string
+      }>)
+    : []
+  const progressingCondition = wlConditions.find(
+    (c) => c.type === 'Progressing' && c.lastUpdateTime
+  )
+  const lastDeployedAt =
+    progressingCondition?.lastUpdateTime || wlMeta.creationTimestamp || null
+
   const selector = labelSelectorFromWorkload(wlJson)
   const podArgs = ['--context', ctx, '-n', ns, 'get', 'pods', '-o', 'json']
   if (selector) podArgs.push('-l', selector)
@@ -343,15 +398,22 @@ export const inspectWorkloadSnapshot = async (
       return String(meta.name || '').startsWith(workloadName)
     })
     .map((item) => {
-      const meta = (item.metadata || {}) as { name?: string }
+      const meta = (item.metadata || {}) as {
+        name?: string
+        creationTimestamp?: string
+      }
       const pStatus = (item.status || {}) as {
         phase?: string
+        startTime?: string
         containerStatuses?: Array<{
           name?: string
           ready?: boolean
           restartCount?: number
           image?: string
-          state?: { waiting?: { reason?: string } }
+          state?: {
+            waiting?: { reason?: string }
+            running?: { startedAt?: string }
+          }
           lastState?: { terminated?: { reason?: string } }
         }>
       }
@@ -359,16 +421,26 @@ export const inspectWorkloadSnapshot = async (
       const waitingReasons: string[] = []
       let restarts = 0
       let ready = statuses.length > 0
+      let runningStartedAt: string | null = null
+      let lastTerminatedReason: string | null = null
       for (const cs of statuses) {
         restarts += cs.restartCount || 0
         if (!cs.ready) ready = false
         if (cs.state?.waiting?.reason) {
           waitingReasons.push(cs.state.waiting.reason)
         }
-        if (cs.lastState?.terminated?.reason === 'OOMKilled') {
-          waitingReasons.push('OOMKilled')
+        if (cs.state?.running?.startedAt && !runningStartedAt) {
+          runningStartedAt = cs.state.running.startedAt
+        }
+        if (cs.lastState?.terminated?.reason) {
+          lastTerminatedReason ??= cs.lastState.terminated.reason
+          if (cs.lastState.terminated.reason === 'OOMKilled') {
+            waitingReasons.push('OOMKilled')
+          }
         }
       }
+      const createdAt = meta.creationTimestamp || null
+      const startedAt = runningStartedAt || pStatus.startTime || createdAt
       return {
         name: String(meta.name || 'unknown'),
         phase: String(pStatus.phase || 'Unknown'),
@@ -376,6 +448,9 @@ export const inspectWorkloadSnapshot = async (
         restarts,
         waitingReasons: [...new Set(waitingReasons)],
         images: statuses.map((cs) => String(cs.image || '')).filter(Boolean),
+        createdAt,
+        startedAt,
+        lastTerminatedReason,
       }
     })
 
@@ -386,22 +461,22 @@ export const inspectWorkloadSnapshot = async (
     ns,
     'get',
     'events',
-    '--field-selector',
-    'type=Warning',
     '-o',
     'json',
   ]).catch(() => ({ stdout: '{}' }))
   const eventsJson = parseJsonSafe<{
     items?: Array<{
+      type?: string
       reason?: string
       message?: string
       count?: number
       lastTimestamp?: string
       eventTime?: string
+      firstTimestamp?: string
       involvedObject?: { name?: string; kind?: string }
     }>
   }>(eventsResult.stdout, {})
-  const warningEvents = (eventsJson.items || [])
+  const matchedEvents: K8sEventItem[] = (eventsJson.items || [])
     .filter((item) => {
       const objName = String(item.involvedObject?.name || '')
       return (
@@ -410,16 +485,35 @@ export const inspectWorkloadSnapshot = async (
         pods.some((pod) => pod.name === objName)
       )
     })
-    .slice(-15)
-    .reverse()
     .map((item) => ({
-      reason: String(item.reason || 'Warning'),
+      type: String(item.type || 'Normal'),
+      reason: String(item.reason || 'Event'),
       message: String(item.message || ''),
       object: String(
         `${item.involvedObject?.kind || ''}/${item.involvedObject?.name || ''}`
       ),
       count: Number(item.count || 1),
-      lastTimestamp: String(item.lastTimestamp || item.eventTime || ''),
+      lastTimestamp: String(
+        item.lastTimestamp || item.eventTime || item.firstTimestamp || ''
+      ),
+    }))
+    .sort((a, b) => {
+      const ta = a.lastTimestamp ? Date.parse(a.lastTimestamp) : 0
+      const tb = b.lastTimestamp ? Date.parse(b.lastTimestamp) : 0
+      return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0)
+    })
+
+  const recentEvents = matchedEvents.slice(-20).reverse()
+  const warningEvents = matchedEvents
+    .filter((item) => item.type === 'Warning')
+    .slice(-15)
+    .reverse()
+    .map(({ reason, message, object, count, lastTimestamp }) => ({
+      reason,
+      message,
+      object,
+      count,
+      lastTimestamp,
     }))
 
   const desiredReplicas = Number(
@@ -435,12 +529,14 @@ export const inspectWorkloadSnapshot = async (
 
   return {
     currentImage,
+    lastDeployedAt,
     desiredReplicas,
     readyReplicas,
     updatedReplicas,
     availableReplicas,
     pods,
     warningEvents,
+    recentEvents,
   }
 }
 
@@ -483,17 +579,40 @@ export const buildDeployConfirmPlan = ({
   return { commandPreview, rollbackCommand, verifyCommand }
 }
 
-const renderPodsTable = (pods: PodSummary[]) => {
+const renderPodsTable = (pods: PodSummary[], now = Date.now()) => {
   if (!pods.length) return '_未发现匹配的 Pod。_'
   const lines = [
-    '| Pod | 状态 | 就绪 | 重启次数 | 异常原因 | 当前镜像 |',
-    '| :--- | :--- | :--- | :--- | :--- | :--- |',
-    ...pods.map(
-      (pod) =>
-        `| \`${pod.name}\` | ${pod.phase} | ${pod.ready ? '✅' : '❌'} | ${pod.restarts} | ${pod.waitingReasons.join(', ') || '—'} | ${pod.images[0] ? `\`${pod.images[0]}\`` : '—'} |`
-    ),
+    '| Pod | 状态 | 就绪 | 重启 | 部署/启动时间 | 已持续运行 | CPU / 内存 | 异常 / 上次退出 |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+    ...pods.map((pod) => {
+      const startRef = pod.startedAt || pod.createdAt
+      const startTs = startRef ? Date.parse(startRef) : NaN
+      const uptime = Number.isFinite(startTs)
+        ? formatDuration(now - startTs)
+        : '—'
+      const resources =
+        pod.cpu || pod.memory ? `${pod.cpu || '—'} / ${pod.memory || '—'}` : '—'
+      const issues = [
+        ...pod.waitingReasons,
+        ...(pod.lastTerminatedReason &&
+        !pod.waitingReasons.includes(pod.lastTerminatedReason)
+          ? [`上次退出:${pod.lastTerminatedReason}`]
+          : []),
+      ]
+      return `| \`${pod.name}\` | ${pod.phase} | ${pod.ready ? '✅' : '❌'} | ${pod.restarts} | ${formatIsoLocal(startRef)} | ${uptime} | ${resources} | ${issues.join(', ') || '—'} |`
+    }),
   ]
   return lines.join('\n')
+}
+
+const renderRecentEventsList = (events: K8sEventItem[]) => {
+  if (!events.length) return '_近期无 Pod 事件记录。_'
+  return events
+    .map(
+      (ev) =>
+        `- \`${ev.type}\` **${ev.reason}**（${ev.object} ×${ev.count}${ev.lastTimestamp ? `，${formatIsoLocal(ev.lastTimestamp)}` : ''}）：${ev.message}`
+    )
+    .join('\n')
 }
 
 const renderEventsList = (events: WorkloadSnapshot['warningEvents']) => {
@@ -693,12 +812,14 @@ export const analyzeK8sLogs = async (
     workload: string
     container: string
     since?: string | null
-    tailLines?: number
+    tailLines?: number | null
+    previous?: boolean | null
   },
   runner: KubectlRunner = defaultKubectlRunner
 ): Promise<{ summary: string; markdown: string }> => {
   const since = assertSafeSince(params.since)
-  const tailLines = Math.min(Math.max(Number(params.tailLines || 200), 20), 500)
+  const tailLines = assertSafeTailLines(params.tailLines)
+  const previous = Boolean(params.previous)
   const snapshot = await inspectWorkloadSnapshot(params, runner)
 
   const orderedPods = [...snapshot.pods]
@@ -724,6 +845,7 @@ export const analyzeK8sLogs = async (
       `--since=${since}`,
       `--tail=${tailLines}`,
       '--timestamps',
+      ...(previous ? ['--previous'] : []),
     ]).catch((error) => ({
       stdout: '',
       stderr: error instanceof Error ? error.message : '读取日志失败',
@@ -773,7 +895,7 @@ export const analyzeK8sLogs = async (
     '',
     `- **集群**：${params.presetName}（\`${params.kubeContext}\` · \`${params.env}\`）`,
     `- **目标**：\`${params.namespace}\` / \`${params.workload}\`（容器 \`${params.container}\`）`,
-    `- **采样范围**：近 \`${since}\`，每 Pod 尾部 \`${tailLines}\` 行（**纯只读，无变更**）`,
+    `- **采样范围**：近 \`${since}\`，每 Pod 尾部 \`${tailLines}\` 行${previous ? '，已启用 `--previous`（查看重启前崩溃容器日志）' : ''}（**纯只读，无变更**）`,
     `- **结论摘要**：${summary}`,
     '',
     '## 异常聚类',
@@ -819,13 +941,29 @@ export const buildK8sHealthReport = async (
     '--no-headers',
   ]).catch(() => null)
 
+  const topByPod = new Map<string, { cpu: string; memory: string }>()
   const metricsLines = topResult?.stdout
     ? topResult.stdout
         .split(/\r?\n/)
-        .filter((line) =>
-          snapshot.pods.some((pod) => line.startsWith(`${pod.name} `))
-        )
+        .map((line) => line.trim())
+        .filter((line) => {
+          const matched = snapshot.pods.some((pod) =>
+            line.startsWith(`${pod.name} `)
+          )
+          if (matched) {
+            const parts = line.split(/\s+/)
+            if (parts.length >= 3) {
+              topByPod.set(parts[0], { cpu: parts[1], memory: parts[2] })
+            }
+          }
+          return matched
+        })
     : []
+
+  const enrichedPods: PodSummary[] = snapshot.pods.map((pod) => {
+    const metric = topByPod.get(pod.name)
+    return metric ? { ...pod, cpu: metric.cpu, memory: metric.memory } : pod
+  })
 
   const totalRestarts = snapshot.pods.reduce((sum, p) => sum + p.restarts, 0)
   const hasSevereReason = snapshot.pods.some((p) =>
@@ -862,12 +1000,13 @@ export const buildK8sHealthReport = async (
     `- **集群**：${params.presetName}（\`${params.kubeContext}\` · \`${params.env}\`）`,
     `- **目标**：\`${params.namespace}\` / \`${params.workload}\`（容器 \`${params.container}\`）`,
     `- **当前镜像**：${snapshot.currentImage ? `\`${snapshot.currentImage}\`` : '未知'}`,
+    `- **最近部署/更新时间**：${formatIsoLocal(snapshot.lastDeployedAt)}`,
     `- **副本状态**：期望 ${snapshot.desiredReplicas} / Ready ${snapshot.readyReplicas} / Updated ${snapshot.updatedReplicas} / Available ${snapshot.availableReplicas}`,
     `- **操作性质**：**纯只读巡检，无任何变更**`,
     '',
     '## Pod 明细',
     '',
-    renderPodsTable(snapshot.pods),
+    renderPodsTable(enrichedPods),
     '',
     '## 资源占用（kubectl top）',
     '',
@@ -878,6 +1017,10 @@ export const buildK8sHealthReport = async (
     '## 近期 Warning 事件',
     '',
     renderEventsList(snapshot.warningEvents),
+    '',
+    '## Pod 近期完整事件（最近 20 条）',
+    '',
+    renderRecentEventsList(snapshot.recentEvents),
   ].join('\n')
 
   return { summary, markdown }

@@ -69,7 +69,7 @@ describe('roleEvaluationDispatch', () => {
     )
   })
 
-  it('keeps the codex argv fixed and the prompt last', () => {
+  it('keeps the codex argv fixed via app-server runner and the prompt last', () => {
     const prompt = 'hello'
     const codex = buildDispatchCommand({
       tool: 'codex',
@@ -79,15 +79,41 @@ describe('roleEvaluationDispatch', () => {
       resultPath: '/tmp/out.txt',
     })
 
-    expect(codex.command).toBe('/opt/codex')
-    expect(codex.args.slice(0, 4)).toEqual([
-      'exec',
-      '-C',
-      repoRoot,
-      '--skip-git-repo-check',
-    ])
+    expect(codex.command).toBe(process.execPath)
+    expect(codex.args[0]).toMatch(/scripts\/codex-appserver-run\.mjs$/)
+    expect(codex.args).toContain('--codex-bin')
+    expect(codex.args).toContain('/opt/codex')
     expect(codex.args).toContain('workspace-write')
+    expect(codex.args).toContain('--output-file')
+    expect(codex.args).toContain('/tmp/out.txt')
     expect(codex.args[codex.args.length - 1]).toBe(prompt)
+  })
+
+  it('supports codex exec fallback when PDT_CODEX_DISPATCH_MODE=exec', () => {
+    const prev = process.env.PDT_CODEX_DISPATCH_MODE
+    process.env.PDT_CODEX_DISPATCH_MODE = 'exec'
+    try {
+      const prompt = 'hello'
+      const codex = buildDispatchCommand({
+        tool: 'codex',
+        bin: '/opt/codex',
+        repoRoot,
+        prompt,
+        resultPath: '/tmp/out.txt',
+      })
+      expect(codex.command).toBe('/opt/codex')
+      expect(codex.args.slice(0, 4)).toEqual([
+        'exec',
+        '-C',
+        repoRoot,
+        '--skip-git-repo-check',
+      ])
+      expect(codex.args).toContain('workspace-write')
+      expect(codex.args[codex.args.length - 1]).toBe(prompt)
+    } finally {
+      if (prev === undefined) delete process.env.PDT_CODEX_DISPATCH_MODE
+      else process.env.PDT_CODEX_DISPATCH_MODE = prev
+    }
   })
 
   it('keeps the dsh argv fixed and the prompt last', () => {

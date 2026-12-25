@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   Alert,
+  App as AntdApp,
   Button,
   Card,
   Drawer,
@@ -15,12 +16,17 @@ import {
   Select,
   Tabs,
   Tag,
-  notification,
 } from 'antd'
 import dayjs from 'dayjs'
 import {
+  AlertCircle,
+  Archive,
+  ArchiveRestore,
   Bell,
   BellOff,
+  CheckCircle2,
+  Clock3,
+  Copy,
   Menu,
   Play,
   Plus,
@@ -32,6 +38,9 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import AgentToolIcon, {
+  buildResumeCommand,
+} from 'src/components/AgentToolIcon/AgentToolIcon'
 import ArtifactExplorer from 'src/components/ArtifactExplorer/ArtifactExplorer'
 import {
   isMarkdownPath,
@@ -43,6 +52,7 @@ import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 import MarkdownEditor from 'src/components/MarkdownEditor/MarkdownEditor'
 import TaskDiffViewer from 'src/components/TaskDiffViewer/TaskDiffViewer'
 import TaskKnowledge from 'src/components/TaskKnowledge/TaskKnowledge'
+import ThreadConversationView from 'src/components/ThreadConversation/ThreadConversationView'
 import WorkflowCreator from 'src/components/Workflow/WorkflowCreator'
 import WorkflowPanel from 'src/components/Workflow/WorkflowPanel'
 
@@ -53,6 +63,7 @@ const TASKS_QUERY = gql`
     $status: String
     $agentSlug: String
     $projectId: ID
+    $archivedOnly: Boolean
     $from: DateTime
     $to: DateTime
   ) {
@@ -60,6 +71,7 @@ const TASKS_QUERY = gql`
       status: $status
       agentSlug: $agentSlug
       projectId: $projectId
+      archivedOnly: $archivedOnly
       from: $from
       to: $to
     ) {
@@ -97,6 +109,7 @@ const TASKS_QUERY = gql`
       completedAt
       reviewNote
       reviewedAt
+      archivedAt
       blocker {
         prompt
       }
@@ -216,6 +229,7 @@ const TASK_BY_ID = gql`
       completedAt
       reviewNote
       reviewedAt
+      archivedAt
       blocker {
         prompt
       }
@@ -374,6 +388,16 @@ const DISPATCH_TOOLS = [
   { value: 'antigravity', label: 'Antigravity' },
 ]
 
+const DISPATCH_TOOL_SELECT_OPTIONS = DISPATCH_TOOLS.map((tool) => ({
+  value: tool.value,
+  label: (
+    <Flex align="center" gap={6}>
+      <AgentToolIcon tool={tool.value} size={14} />
+      <span>{tool.label}</span>
+    </Flex>
+  ),
+}))
+
 const DISPATCH_TOOL_STORAGE_KEY = 'pdt.taskDispatch.tool'
 
 const readStoredTool = () => {
@@ -429,6 +453,45 @@ const CLEANUP_TASK_WORKTREE = gql`
       id
       worktreeStatus
     }
+  }
+`
+
+const ARCHIVE_TASK = gql`
+  mutation ArchiveTask($id: ID!) {
+    archiveTask(id: $id) {
+      id
+      archivedAt
+    }
+  }
+`
+
+const UNARCHIVE_TASK = gql`
+  mutation UnarchiveTask($id: ID!) {
+    unarchiveTask(id: $id) {
+      id
+      archivedAt
+    }
+  }
+`
+
+const ARCHIVE_TASKS = gql`
+  mutation ArchiveTasks($ids: [ID!]!) {
+    archiveTasks(ids: $ids) {
+      id
+      archivedAt
+    }
+  }
+`
+
+const DELETE_TASK = gql`
+  mutation DeleteTask($id: ID!, $cleanupWorktree: Boolean) {
+    deleteTask(id: $id, cleanupWorktree: $cleanupWorktree)
+  }
+`
+
+const DELETE_TASKS = gql`
+  mutation DeleteTasks($ids: [ID!]!, $cleanupWorktree: Boolean) {
+    deleteTasks(ids: $ids, cleanupWorktree: $cleanupWorktree)
   }
 `
 
@@ -657,7 +720,10 @@ const TaskBoard = ({
   onFilterRequestHandled,
   onTaskChanged,
 }) => {
+  const app = AntdApp.useApp?.()
+  const appNotification = app?.notification
   const [timeTab, setTimeTab] = useState('all')
+  const [archiveView, setArchiveView] = useState('active')
   const [columnFilter, setColumnFilter] = useState(null)
   const [customRange, setCustomRange] = useState(null)
   const [projectFilter, setProjectFilter] = useState(null)
@@ -670,9 +736,10 @@ const TaskBoard = ({
       ...(range.to ? { to: range.to.toISOString() } : {}),
       ...(projectFilter ? { projectId: projectFilter } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
+      ...(archiveView === 'archived' ? { archivedOnly: true } : {}),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeTab, customRange, projectFilter, statusFilter])
+  }, [timeTab, customRange, projectFilter, statusFilter, archiveView])
 
   const { data, loading, error, refetch } = useQuery(TASKS_QUERY, {
     variables: timeVars,
@@ -706,6 +773,11 @@ const TaskBoard = ({
   })
   const [reviewTask] = useMutation(REVIEW_TASK)
   const [cleanupTaskWorktree] = useMutation(CLEANUP_TASK_WORKTREE)
+  const [archiveTaskMutation] = useMutation(ARCHIVE_TASK)
+  const [unarchiveTaskMutation] = useMutation(UNARCHIVE_TASK)
+  const [archiveTasksMutation] = useMutation(ARCHIVE_TASKS)
+  const [deleteTaskMutation] = useMutation(DELETE_TASK)
+  const [deleteTasksMutation] = useMutation(DELETE_TASKS)
   const { data: projectsData } = useQuery(BOARD_WORKSPACE_PROJECTS, {
     fetchPolicy: 'cache-first',
   })
@@ -799,10 +871,39 @@ const TaskBoard = ({
 
       const label = STATUS_LABELS[task.status] || task.status
       const title = `任务${label}：${task.title}`
-      notification.info({
+      const toastKey = `task-status-${task.id}`
+      const icon =
+        task.status === 'DONE' ? (
+          <CheckCircle2
+            size={14}
+            aria-hidden="true"
+            style={{ color: 'var(--success)' }}
+          />
+        ) : task.status === 'FAILED' ? (
+          <AlertCircle
+            size={14}
+            aria-hidden="true"
+            style={{ color: 'var(--error)' }}
+          />
+        ) : (
+          <Clock3
+            size={14}
+            aria-hidden="true"
+            style={{ color: 'var(--warning)' }}
+          />
+        )
+      appNotification?.open?.({
+        key: toastKey,
+        title,
         message: title,
         description: agentName(task.agentSlug),
-        duration: 6,
+        icon,
+        duration: 4.5,
+        className: 'pdt-toast-clickable',
+        onClick: () => {
+          setOpenId(task.id)
+          appNotification?.destroy?.(toastKey)
+        },
       })
       if (
         typeof Notification !== 'undefined' &&
@@ -813,7 +914,7 @@ const TaskBoard = ({
       }
     }
     prevStatus.current = next
-  }, [data])
+  }, [data, appNotification])
 
   const tasks = useMemo(() => {
     const all = data?.tasks || []
@@ -1197,6 +1298,78 @@ const TaskBoard = ({
     }
   }
 
+  const handleArchiveTask = async (task) => {
+    setNotice(null)
+    try {
+      await archiveTaskMutation({ variables: { id: task.id } })
+      setSelectedIds((prev) => prev.filter((item) => item !== task.id))
+      if (openId === task.id) setOpenId(null)
+      setNotice({ type: 'success', message: `已归档「${task.title}」` })
+      await refreshTasks()
+    } catch (archiveError) {
+      setNotice({ type: 'error', message: archiveError.message })
+    }
+  }
+
+  const handleUnarchiveTask = async (task) => {
+    setNotice(null)
+    try {
+      await unarchiveTaskMutation({ variables: { id: task.id } })
+      setSelectedIds((prev) => prev.filter((item) => item !== task.id))
+      if (openId === task.id) setOpenId(null)
+      setNotice({ type: 'success', message: `已恢复「${task.title}」` })
+      await refreshTasks()
+    } catch (unarchiveError) {
+      setNotice({ type: 'error', message: unarchiveError.message })
+    }
+  }
+
+  const handleDeleteTask = async (task) => {
+    setNotice(null)
+    try {
+      await deleteTaskMutation({
+        variables: { id: task.id, cleanupWorktree: true },
+      })
+      setSelectedIds((prev) => prev.filter((item) => item !== task.id))
+      if (openId === task.id) setOpenId(null)
+      setNotice({ type: 'success', message: `已删除「${task.title}」` })
+      await refreshTasks()
+    } catch (deleteError) {
+      setNotice({ type: 'error', message: deleteError.message })
+    }
+  }
+
+  const batchArchive = async () => {
+    if (!selectedIds.length) return
+    setNotice(null)
+    try {
+      await archiveTasksMutation({ variables: { ids: selectedIds } })
+      const count = selectedIds.length
+      setSelectedIds([])
+      setNotice({ type: 'success', message: `已归档 ${count} 个任务` })
+      await refreshTasks()
+    } catch (archiveError) {
+      setNotice({ type: 'error', message: archiveError.message })
+    }
+  }
+
+  const batchDelete = async () => {
+    if (!selectedIds.length) return
+    setNotice(null)
+    try {
+      const result = await deleteTasksMutation({
+        variables: { ids: selectedIds, cleanupWorktree: true },
+      })
+      const count = result?.data?.deleteTasks ?? selectedIds.length
+      setSelectedIds([])
+      if (openId && selectedIds.includes(openId)) setOpenId(null)
+      setNotice({ type: 'success', message: `已删除 ${count} 个任务` })
+      await refreshTasks()
+    } catch (deleteError) {
+      setNotice({ type: 'error', message: deleteError.message })
+    }
+  }
+
   return (
     <section className="workspace-view task-board">
       <div className="page-intro">
@@ -1220,8 +1393,8 @@ const TaskBoard = ({
               aria-label="派发平台"
               value={dispatchTool}
               onChange={selectDispatchTool}
-              style={{ minWidth: 150 }}
-              options={DISPATCH_TOOLS}
+              style={{ minWidth: 168 }}
+              options={DISPATCH_TOOL_SELECT_OPTIONS}
             />
           </label>
           <Select
@@ -1275,13 +1448,35 @@ const TaskBoard = ({
             title={notifyEnabled ? '桌面通知已开启' : '开启桌面通知'}
             onClick={() => void toggleNotify()}
           />
-          {selectedIds.length > 0 && (
+          {selectedIds.length > 0 && archiveView === 'active' && (
             <Button
               icon={<Play size={16} />}
               onClick={() => void batchDispatch()}
             >
               派发 {selectedIds.length} 个
             </Button>
+          )}
+          {selectedIds.length > 0 && archiveView === 'active' && (
+            <Button
+              icon={<Archive size={16} />}
+              onClick={() => void batchArchive()}
+            >
+              归档 {selectedIds.length} 个
+            </Button>
+          )}
+          {selectedIds.length > 0 && (
+            <Popconfirm
+              title={`删除选中的 ${selectedIds.length} 个任务？`}
+              description="删除后无法恢复；关联产物和工作流记录会被一并清理，历史执行记录保留。"
+              okText="删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => void batchDelete()}
+            >
+              <Button danger icon={<Trash2 size={16} />}>
+                删除 {selectedIds.length} 个
+              </Button>
+            </Popconfirm>
           )}
           <Button type="primary" icon={<Plus size={16} />} onClick={openCreate}>
             新建任务
@@ -1290,6 +1485,18 @@ const TaskBoard = ({
       </div>
 
       <div className="task-board-toolbar">
+        <Segmented
+          aria-label="任务视图"
+          options={[
+            { label: '活跃', value: 'active' },
+            { label: '已归档', value: 'archived' },
+          ]}
+          value={archiveView}
+          onChange={(value) => {
+            setArchiveView(value)
+            setSelectedIds([])
+          }}
+        />
         <Segmented
           options={TIME_TABS}
           value={timeTab}
@@ -1548,6 +1755,54 @@ const TaskBoard = ({
                             通过
                           </Button>
                         )}
+                      {!['DISPATCHED', 'RUNNING', 'QUEUED'].includes(
+                        task.status
+                      ) &&
+                        (archiveView === 'archived' ? (
+                          <Button
+                            size="small"
+                            icon={<ArchiveRestore size={13} />}
+                            aria-label={`恢复 ${task.title}`}
+                            title="取消归档"
+                            onClick={() => void handleUnarchiveTask(task)}
+                          />
+                        ) : (
+                          <Button
+                            size="small"
+                            icon={<Archive size={13} />}
+                            aria-label={`归档 ${task.title}`}
+                            title="归档"
+                            onClick={() => void handleArchiveTask(task)}
+                          />
+                        ))}
+                      {!['DISPATCHED', 'RUNNING', 'QUEUED'].includes(
+                        task.status
+                      ) && (
+                        <Popconfirm
+                          title="删除这个任务？"
+                          description={
+                            task.worktreePath &&
+                            !['MERGED_CLEANED', 'CLEANED'].includes(
+                              task.worktreeStatus
+                            ) &&
+                            task.status !== 'DONE'
+                              ? '将清理未合并的 Worktree 目录与临时分支，历史执行记录保留，操作不可恢复。'
+                              : '删除后不可恢复，关联产物和工作流记录会被一并清理，历史执行记录保留。'
+                          }
+                          okText="删除"
+                          okButtonProps={{ danger: true }}
+                          cancelText="取消"
+                          onConfirm={() => void handleDeleteTask(task)}
+                        >
+                          <Button
+                            size="small"
+                            danger
+                            icon={<Trash2 size={13} />}
+                            aria-label={`删除 ${task.title}`}
+                            title="删除"
+                          />
+                        </Popconfirm>
+                      )}
                     </div>
                   </Card>
                 ))}
@@ -1606,6 +1861,9 @@ const TaskBoard = ({
               })
             }}
             onCleanupWorktree={cleanupWorktree}
+            onArchive={handleArchiveTask}
+            onUnarchive={handleUnarchiveTask}
+            onDelete={handleDeleteTask}
             onChanged={refreshTasks}
             setNotice={setNotice}
           />
@@ -1904,21 +2162,23 @@ const TaskDetail = ({
   onReview,
   onRequestQaReview,
   onCleanupWorktree,
+  onArchive,
+  onUnarchive,
+  onDelete,
   onChanged,
   setNotice,
   initialSection = 'brief',
   approving = false,
 }) => {
   const hasWorktree = Boolean(task.worktreePath && task.branchName)
-  const [tab, setTab] = useState(
-    initialSection === 'runs'
-      ? 'runs'
-      : initialSection === 'review'
-        ? hasWorktree
-          ? 'diff'
-          : 'artifacts'
-        : 'brief'
-  )
+  const hasRuns = task.runs.length > 0
+  const resolveInitialTab = () => {
+    if (initialSection === 'runs') return 'runs'
+    if (initialSection === 'review') return hasWorktree ? 'diff' : 'artifacts'
+    if (initialSection === 'plan') return 'brief'
+    return hasRuns ? 'chat' : 'brief'
+  }
+  const [tab, setTab] = useState(resolveInitialTab)
   const latestRunId = task.runs[0]?.id
   const latestPlatform = task.runs[0]?.platform || 'codex'
   const [reworkNote, setReworkNote] = useState('')
@@ -1938,9 +2198,13 @@ const TaskDetail = ({
           ? hasWorktree
             ? 'diff'
             : 'artifacts'
-          : 'brief'
+          : initialSection === 'plan'
+            ? 'brief'
+            : hasRuns
+              ? 'chat'
+              : 'brief'
     )
-  }, [hasWorktree, initialSection])
+  }, [hasRuns, hasWorktree, initialSection])
   const {
     data: planData,
     loading: planLoading,
@@ -2033,12 +2297,48 @@ const TaskDetail = ({
         activeKey={tab}
         onChange={setTab}
         items={[
+          { key: 'chat', label: '对话' },
           { key: 'brief', label: '需求' },
           ...(hasWorktree ? [{ key: 'diff', label: '代码变更 (Diff)' }] : []),
           { key: 'runs', label: '执行记录' },
           { key: 'artifacts', label: `产物 ${task.artifacts.length}` },
         ]}
       />
+
+      {tab === 'chat' && (
+        <div className="task-detail-chat">
+          {task.runs[0] ? (
+            <ThreadConversationView
+              runId={task.runs[0].id}
+              platform={task.runs[0].platform}
+              agentName={agentName(task.agentSlug)}
+              isRunning={['DISPATCHED', 'RUNNING', 'QUEUED'].includes(
+                task.status
+              )}
+              onSendFollowUp={
+                !task.workflow &&
+                !task.confirmation &&
+                !task.blocker &&
+                ['AWAITING_REVIEW', 'FAILED', 'DONE', 'CANCELLED'].includes(
+                  task.status
+                )
+                  ? async (text) => {
+                      await onRedispatch?.(text)
+                    }
+                  : undefined
+              }
+              onOpenLog={
+                task.runs[0].logPath ? () => setLogRun(task.runs[0]) : undefined
+              }
+              onOpenArtifacts={() => setTab('artifacts')}
+            />
+          ) : (
+            <p className="task-board-empty">
+              任务尚未派发，点击下方「派发执行」后将在此实时显示对话。
+            </p>
+          )}
+        </div>
+      )}
 
       {tab === 'diff' && hasWorktree && (
         <TaskDiffViewer
@@ -2049,7 +2349,7 @@ const TaskDetail = ({
       )}
 
       {task.workflow && <WorkflowPanel task={task} onChanged={onChanged} />}
-      {!task.workflow && (
+      {!task.workflow && (tab !== 'chat' || task.blocker) && (
         <TaskEnvironmentPanel
           task={task}
           onChanged={onChanged}
@@ -2093,11 +2393,7 @@ const TaskDetail = ({
             aria-label="方案执行平台"
             value={planTool}
             onChange={setPlanTool}
-            options={[
-              { value: 'codex', label: 'Codex' },
-              { value: 'deepseek-harness', label: 'DeepSeek Harness' },
-              { value: 'antigravity', label: 'Antigravity' },
-            ]}
+            options={DISPATCH_TOOL_SELECT_OPTIONS}
           />
           {task.planNote && (
             <p className="task-plan-last">上一版修正意见：{task.planNote}</p>
@@ -2190,13 +2486,46 @@ const TaskDetail = ({
                   </span>
                 )}
               </div>
-              {run.externalReference?.includes(':') && (
-                <p className="task-muted">
-                  会话：
-                  {run.externalReference.split(':').slice(2).join(':') ||
-                    '未关联'}
-                </p>
-              )}
+              {(() => {
+                const resumeInfo = buildResumeCommand(
+                  run.platform,
+                  run.externalReference
+                )
+                if (!resumeInfo) return null
+                return (
+                  <div className="task-run-session-row">
+                    <span className="task-muted">
+                      会话：{resumeInfo.sessionId}
+                    </span>
+                    {resumeInfo.command && (
+                      <button
+                        type="button"
+                        className="task-run-copy-cmd"
+                        title={`复制：${resumeInfo.command}`}
+                        onClick={() => {
+                          navigator.clipboard
+                            ?.writeText(resumeInfo.command)
+                            .then(() =>
+                              setNotice?.({
+                                type: 'success',
+                                message: `已复制续接命令：${resumeInfo.command}`,
+                              })
+                            )
+                            .catch(() =>
+                              setNotice?.({
+                                type: 'info',
+                                message: `续接命令：${resumeInfo.command}`,
+                              })
+                            )
+                        }}
+                      >
+                        <Copy size={11} aria-hidden="true" />
+                        <span>复制续接命令</span>
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
               <ol className="task-run-events">
                 {run.events.map((event) => (
                   <li key={event.id}>
@@ -2328,6 +2657,42 @@ const TaskDetail = ({
               <Button danger>清理 Worktree</Button>
             </Popconfirm>
           )}
+        {!['DISPATCHED', 'RUNNING', 'QUEUED'].includes(task.status) &&
+          (task.archivedAt ? (
+            <Button
+              icon={<ArchiveRestore size={14} />}
+              onClick={() => onUnarchive?.(task)}
+            >
+              取消归档
+            </Button>
+          ) : (
+            <Button
+              icon={<Archive size={14} />}
+              onClick={() => onArchive?.(task)}
+            >
+              归档
+            </Button>
+          ))}
+        {!['DISPATCHED', 'RUNNING', 'QUEUED'].includes(task.status) && (
+          <Popconfirm
+            title="删除这个任务？"
+            description={
+              hasWorktree &&
+              !['MERGED_CLEANED', 'CLEANED'].includes(task.worktreeStatus) &&
+              task.status !== 'DONE'
+                ? '将清理未合并的 Worktree 目录与临时分支，历史执行记录保留，操作不可恢复。'
+                : '删除后不可恢复，关联产物和工作流记录会被一并清理，历史执行记录保留。'
+            }
+            okText="删除"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => onDelete?.(task)}
+          >
+            <Button danger icon={<Trash2 size={14} />}>
+              删除任务
+            </Button>
+          </Popconfirm>
+        )}
       </div>
 
       {!task.workflow &&

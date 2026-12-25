@@ -181,6 +181,17 @@ const dshProfile = (explicit?: string) =>
   (explicit ?? process.env.ROLE_EVAL_DSH_PROFILE ?? 'headless').trim() ||
   'headless'
 
+export const resolveCodexRunnerScript = (teamRoot?: string) => {
+  if (process.env.PDT_CODEX_DISPATCH_MODE === 'exec') return null
+  const candidates = [
+    ...(teamRoot
+      ? [path.join(teamRoot, 'scripts', 'codex-appserver-run.mjs')]
+      : []),
+    path.resolve(__dirname, '../../../scripts/codex-appserver-run.mjs'),
+  ]
+  return candidates.find((candidate) => existsSync(candidate)) || null
+}
+
 /** 固定 argv：不接受用户拼接参数，shell 一律为 false。 */
 export const buildDispatchCommand = ({
   tool,
@@ -198,6 +209,25 @@ export const buildDispatchCommand = ({
   profile?: string
 }): DispatchCommand => {
   if (tool === 'codex') {
+    const runnerScript = resolveCodexRunnerScript(repoRoot)
+    if (runnerScript) {
+      return {
+        command: process.execPath,
+        args: [
+          runnerScript,
+          '--codex-bin',
+          bin,
+          '--cwd',
+          repoRoot,
+          '--sandbox',
+          'workspace-write',
+          '--output-file',
+          resultPath,
+          '--',
+          prompt,
+        ],
+      }
+    }
     return {
       command: bin,
       args: [

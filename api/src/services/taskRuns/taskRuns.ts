@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { Prisma } from 'api/db/generated/prisma/client.mts'
 import type {
   AppendTaskEventInput,
@@ -7,9 +9,11 @@ import type {
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
+import { isVaultPath, resolveVaultFile } from 'src/lib/artifactVault'
 import { db, lockTaskRun, storageProvider } from 'src/lib/db'
 import { syncDeepSeekSessions } from 'src/lib/deepseekSessionSync'
-import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
+import { readTeamAgent, resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
+import { sessionIdFromLog } from 'src/lib/roleEvaluationSessions'
 import { publishTaskRun, type TaskRuntimePubSub } from 'src/lib/runtimeEvents'
 import {
   parseSessionReference,
@@ -24,6 +28,7 @@ import {
   type TaskRunStatusValue,
 } from 'src/lib/taskState'
 import { mergeRunDiffStats, type RunDiffStat } from 'src/lib/taskWorkspace'
+import { createTask, dispatchTask } from 'src/services/tasks/tasks'
 
 const DEFAULT_PAGE_SIZE = 20
 const MAX_PAGE_SIZE = 100
@@ -47,6 +52,57 @@ const TASK_RUN_STATUSES: TaskRunStatusValue[] = [
   'FAILED',
   'CANCELLED',
 ]
+
+const THREAD_STATUS_PRIORITY: Record<string, number> = {
+  RUNNING: 0,
+  WAITING_CONFIRMATION: 1,
+  QUEUED: 2,
+  FAILED: 3,
+  COMPLETED: 4,
+  CANCELLED: 5,
+}
+
+type ThreadSummaryRow = {
+  id: string
+  taskId: string | null
+  platform: string
+  externalReference: string | null
+  status: string
+  startedAt: Date
+  updatedAt: Date
+  inputTokens: number | null
+  outputTokens: number | null
+}
+
+const extractServerThreadKey = (row: {
+  id: string
+  taskId?: string | null
+  platform: string
+  externalReference?: string | null
+}) => {
+  if (row.taskId) return `task:${row.taskId}`
+  const reference = row.externalReference?.trim()
+  if (reference) {
+    const imported = reference.match(/^((?:codex|dsh|agy)-task:[^:]+)(?::|$)/)
+    if (imported) return imported[1]
+    const teamTask = reference.match(/^task:[^:]+:(.+)$/)
+    if (teamTask?.[1]) return `session:${row.platform}:${teamTask[1]}`
+  }
+  return `run:${row.id}`
+}
+
+const compareThreadRepresentatives = (
+  left: ThreadSummaryRow,
+  right: ThreadSummaryRow
+) => {
+  const priority =
+    (THREAD_STATUS_PRIORITY[left.status] ?? 99) -
+    (THREAD_STATUS_PRIORITY[right.status] ?? 99)
+  if (priority !== 0) return priority
+  const updatedDiff = right.updatedAt.getTime() - left.updatedAt.getTime()
+  if (updatedDiff !== 0) return updatedDiff
+  return right.id.localeCompare(left.id)
+}
 
 const encodeCursor = (cursor: TaskRunCursor) =>
   Buffer.from(JSON.stringify(cursor)).toString('base64url')
@@ -102,11 +158,13 @@ export const taskRuns = async (
     after,
     first = DEFAULT_PAGE_SIZE,
     skip = 0,
+    groupByThread = false,
   }: {
     filter?: (TaskRunFilter & { projectKey?: string | null }) | null
     after?: string | null
     first?: number | null
     skip?: number | null
+    groupByThread?: boolean | null
   },
   { context }: ServiceContext = {}
 ) => {
@@ -185,6 +243,142 @@ export const taskRuns = async (
     : filteredWhere
   // after 与 skip 同时传时，以 after 为准。
   const offset = cursor ? 0 : Math.max(skip ?? 0, 0)
+
+  if (groupByThread) {
+    const lightweightRows = (await db.taskRun.findMany({
+      where: facetWhere,
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        taskId: true,
+        platform: true,
+        externalReference: true,
+        status: true,
+        startedAt: true,
+        updatedAt: true,
+        inputTokens: true,
+        outputTokens: true,
+      },
+    })) as ThreadSummaryRow[]
+
+    type ServerThreadGroup = {
+      key: string
+      representative: ThreadSummaryRow
+      latestStartedAt: Date
+      turnCount: number
+      totalTokens: number
+    }
+
+    const threadMap = new Map<string, ServerThreadGroup>()
+    for (const row of lightweightRows) {
+      const key = extractServerThreadKey(row)
+      const tokens =
+        (typeof row.inputTokens === 'number' ? row.inputTokens : 0) +
+        (typeof row.outputTokens === 'number' ? row.outputTokens : 0)
+      const existing = threadMap.get(key)
+      if (!existing) {
+        threadMap.set(key, {
+          key,
+          representative: row,
+          latestStartedAt: row.startedAt,
+          turnCount: 1,
+          totalTokens: tokens,
+        })
+      } else {
+        existing.turnCount += 1
+        existing.totalTokens += tokens
+        if (row.startedAt.getTime() > existing.latestStartedAt.getTime()) {
+          existing.latestStartedAt = row.startedAt
+        }
+        if (compareThreadRepresentatives(row, existing.representative) < 0) {
+          existing.representative = row
+        }
+      }
+    }
+
+    const allThreads = [...threadMap.values()].sort((left, right) => {
+      const timeDiff =
+        right.latestStartedAt.getTime() - left.latestStartedAt.getTime()
+      if (timeDiff !== 0) return timeDiff
+      return right.representative.id.localeCompare(left.representative.id)
+    })
+
+    const statusCountLookup = new Map<string, number>()
+    for (const thread of allThreads) {
+      const st = thread.representative.status
+      statusCountLookup.set(st, (statusCountLookup.get(st) ?? 0) + 1)
+    }
+
+    const statusSet = statuses ? new Set<string>(statuses) : null
+    const filteredThreads = statusSet
+      ? allThreads.filter((thread) =>
+          statusSet.has(thread.representative.status)
+        )
+      : allThreads
+
+    const totalCount = filteredThreads.length
+
+    const cursorTime = cursor ? Date.parse(cursor.startedAt) : null
+    const cursorFiltered =
+      cursor && cursorTime !== null
+        ? filteredThreads.filter((thread) => {
+            const t = thread.latestStartedAt.getTime()
+            return (
+              t < cursorTime ||
+              (t === cursorTime && thread.representative.id < cursor.id)
+            )
+          })
+        : filteredThreads
+
+    const pageThreads = cursorFiltered.slice(offset, offset + pageSize)
+    const hasNextPage = offset + pageSize < cursorFiltered.length
+    const repIds = pageThreads.map((thread) => thread.representative.id)
+    const fullRows = repIds.length
+      ? await db.taskRun.findMany({ where: { id: { in: repIds } } })
+      : []
+    const fullById = new Map(fullRows.map((row) => [row.id, row]))
+
+    const nodes = pageThreads
+      .map((thread) => {
+        const full = fullById.get(thread.representative.id)
+        if (!full) return null
+        return {
+          ...full,
+          threadTurnCount: thread.turnCount,
+          threadTotalTokens: thread.totalTokens,
+        }
+      })
+      .filter((node): node is NonNullable<typeof node> => node !== null)
+    const lastThread = pageThreads.at(-1)
+    const lastNode = nodes.at(-1)
+
+    return {
+      edges: nodes.map((node, index) => ({
+        cursor: encodeCursor({
+          startedAt: (
+            pageThreads[index]?.latestStartedAt ?? node.startedAt
+          ).toISOString(),
+          id: node.id,
+        }),
+        node,
+      })),
+      pageInfo: {
+        hasNextPage,
+        endCursor:
+          lastNode && lastThread
+            ? encodeCursor({
+                startedAt: lastThread.latestStartedAt.toISOString(),
+                id: lastNode.id,
+              })
+            : null,
+      },
+      totalCount,
+      statusCounts: TASK_RUN_STATUSES.map((status) => ({
+        status,
+        count: statusCountLookup.get(status) ?? 0,
+      })),
+    }
+  }
 
   const [rows, totalCount, statusGroups] = await Promise.all([
     db.taskRun.findMany({
@@ -1004,22 +1198,133 @@ export const TaskRun = {
           include: { artifacts: { orderBy: { createdAt: 'asc' } } },
         })
       : null,
+  threadTurnCount: (
+    _obj: unknown,
+    { root }: { root: { threadTurnCount?: number | null } }
+  ) => root.threadTurnCount ?? null,
+  threadTotalTokens: (
+    _obj: unknown,
+    { root }: { root: { threadTotalTokens?: number | null } }
+  ) => root.threadTotalTokens ?? null,
 }
 
+const resolveRunLogAbsolute = (logPath: string, repoRoot: string) =>
+  isVaultPath(logPath)
+    ? resolveVaultFile(logPath, { repoRoot, allowMissing: true })
+    : path.join(repoRoot, logPath)
+
 /**
- * 某次运行所属轮次的会话轨迹（消息 + 工具调用摘要）。
+ * 某次运行所属轮次（或全线程）的会话轨迹（消息 + 工具调用摘要）。
  * 不落库：每次都从本机会话记录实时解析，读不到时返回空轨迹。
  */
-export const taskRunTrace = async ({ runId }: { runId: string }) => {
+export const taskRunTrace = async ({
+  runId,
+  fullThread = false,
+}: {
+  runId: string
+  fullThread?: boolean | null
+}) => {
   const run = await db.taskRun.findUnique({ where: { id: runId } })
   if (!run) throw new UserInputError('执行记录不存在')
 
+  const repoRoot = resolveRepoRoot()
   const reference = parseSessionReference(run.externalReference)
+  let sessionId = reference.sessionId
+  if (!sessionId && run.logPath) {
+    sessionId =
+      sessionIdFromLog(
+        resolveRunLogAbsolute(run.logPath, repoRoot),
+        run.platform as 'codex' | 'deepseek-harness' | 'antigravity'
+      ) || ''
+  }
 
   return readSessionTurnTrace({
     tool: run.platform,
-    sessionId: reference.sessionId,
-    turn: reference.turn,
-    projectRoot: resolveRepoRoot(),
+    sessionId,
+    turn: fullThread ? undefined : reference.turn,
+    projectRoot: repoRoot,
+  })
+}
+
+/**
+ * 从运行记录直接续聊：已关联任务则续跑；外部同步的 Codex / AGY 会话则创建对应任务并原线程接管。
+ */
+export const continueRunSession = async ({
+  runId,
+  prompt,
+  readOnly = false,
+}: {
+  runId: string
+  prompt: string
+  readOnly?: boolean | null
+}) => {
+  const trimmed = typeof prompt === 'string' ? prompt.trim() : ''
+  if (!trimmed) throw new UserInputError('请输入追问内容')
+  if (trimmed.length > 4000) {
+    throw new UserInputError('追问内容不能超过 4000 个字符')
+  }
+
+  const run = await db.taskRun.findUnique({ where: { id: runId } })
+  if (!run) throw new UserInputError('执行记录不存在')
+
+  if (run.taskId) {
+    return dispatchTask({
+      id: run.taskId,
+      tool: run.platform,
+      mode: 'auto',
+      note: trimmed,
+    })
+  }
+
+  const repoRoot = resolveRepoRoot()
+  const reference = parseSessionReference(run.externalReference)
+  let sessionId = reference.sessionId
+  if (!sessionId && run.logPath) {
+    sessionId =
+      sessionIdFromLog(
+        resolveRunLogAbsolute(run.logPath, repoRoot),
+        run.platform as 'codex' | 'deepseek-harness' | 'antigravity'
+      ) || ''
+  }
+  if (!sessionId) {
+    throw new UserInputError('该运行记录没有可用的本地会话 ID，无法原线程续聊')
+  }
+
+  if (run.platform === 'deepseek-harness') {
+    throw new UserInputError(
+      `DSH 外部会话暂不支持网页端 headless 续接，请在终端使用 dsh tui --resume ${sessionId}`
+    )
+  }
+
+  const agentSlug = readTeamAgent(run.primaryAgent, repoRoot)
+    ? run.primaryAgent
+    : 'main-agent'
+  const matchedProject = run.projectKey
+    ? await db.workspaceProject.findUnique({
+        where: { key: run.projectKey },
+        select: { id: true },
+      })
+    : null
+
+  const created = await createTask({
+    input: {
+      title: run.title.slice(0, 120),
+      brief: trimmed,
+      acceptance: '基于原会话上下文直接回应本轮追问，输出清晰结论与改动说明。',
+      agentSlug,
+      priority: 'P1',
+      readOnly: Boolean(readOnly),
+      useKnowledge: true,
+      mode: 'auto',
+      projectId: matchedProject?.id ?? null,
+    },
+  })
+
+  return dispatchTask({
+    id: created.id,
+    tool: run.platform,
+    mode: 'auto',
+    note: trimmed,
+    resumeSessionIdOverride: sessionId,
   })
 }

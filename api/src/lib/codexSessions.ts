@@ -103,6 +103,7 @@ export const summarizeCodexLines = (
   teamAgents = digitalTeamAgents()
 ): DeepSeekSessionSnapshot[] => {
   let cwdName: string | undefined
+  let cwdPath: string | undefined
   let teamProject = false
   let sessionUsedTeam = false
   let activeTurn = false
@@ -159,8 +160,9 @@ export const summarizeCodexLines = (
       record.type === 'session_meta' &&
       typeof record.payload?.cwd === 'string'
     ) {
-      cwdName = basename(record.payload.cwd)
-      teamProject = isDigitalTeamProject(record.payload.cwd)
+      cwdPath = record.payload.cwd.trim()
+      cwdName = basename(cwdPath)
+      teamProject = isDigitalTeamProject(cwdPath)
       continue
     }
 
@@ -271,6 +273,7 @@ export const summarizeCodexLines = (
         platform: 'codex' as const,
         title: task.title,
         cwdName,
+        cwdPath,
         primaryAgent: task.primaryAgent || 'main-agent',
         startedAt: started,
         updatedAt: updated,

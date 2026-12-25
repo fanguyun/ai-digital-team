@@ -508,6 +508,8 @@ export const tasks = async ({
   statuses,
   agentSlug,
   projectId,
+  includeArchived = false,
+  archivedOnly = false,
   from,
   to,
 }: {
@@ -515,6 +517,8 @@ export const tasks = async ({
   statuses?: string[] | null
   agentSlug?: string | null
   projectId?: string | null
+  includeArchived?: boolean | null
+  archivedOnly?: boolean | null
   from?: Date | string | null
   to?: Date | string | null
 } = {}) => {
@@ -543,6 +547,11 @@ export const tasks = async ({
     ...(status ? { status } : {}),
     ...(statuses ? { status: { in: statuses } } : {}),
     ...(agentSlug ? { agentSlug } : {}),
+    ...(archivedOnly
+      ? { archivedAt: { not: null } }
+      : !includeArchived
+        ? { archivedAt: null }
+        : {}),
     ...projectWhere,
     ...(from || to
       ? {
@@ -920,6 +929,7 @@ export const dispatchTask = async ({
   resumeQueued = false,
   confirmationRunId,
   retryEnvironment = false,
+  resumeSessionIdOverride,
 }: {
   id: string
   tool?: string
@@ -929,6 +939,7 @@ export const dispatchTask = async ({
   resumeQueued?: boolean
   confirmationRunId?: string
   retryEnvironment?: boolean
+  resumeSessionIdOverride?: string | null
   /** 本轮修改要求独立保存，不占用验收意见。 */
   note?: string | null
 }) => {
@@ -1404,15 +1415,47 @@ export const dispatchTask = async ({
     ) {
       throw new UserInputError(`知识库证据不可用（${knowledge.status}）`)
     }
-    const prompt = buildTaskPrompt({
-      ...promptInput,
-      ...(confirmationRunId
-        ? {
-            revisionNote: `人工确认（仅针对运行 ${confirmationRunId} 的待确认事项）：\n待确认范围：${request.previousReviewNote || ''}\n确认意见：${reworkNote || '同意按所列待确认事项继续。'}\n本次确认不扩大原只读、沙箱、目录及外部系统权限；缺少配置或环境权限时继续明确说明阻塞。`,
-          }
-        : {}),
-      knowledge: knowledgeContext(knowledge).prompt,
-    })
+    const overrideResume =
+      typeof resumeSessionIdOverride === 'string' &&
+      resumeSessionIdOverride.trim()
+        ? resumeSessionIdOverride.trim()
+        : null
+    const resumeSessionId =
+      overrideResume ||
+      (!confirmationRunId &&
+      !retryEnvironment &&
+      runMode === 'auto' &&
+      sourceRuns[0]?.platform === tool
+        ? parseSessionReference(sourceRuns[0].externalReference).sessionId ||
+          null
+        : null)
+    const isNativeResumeFollowUp = Boolean(
+      resumeSessionId &&
+        reworkNote &&
+        (tool === 'codex' || tool === 'antigravity')
+    )
+    const prompt = isNativeResumeFollowUp
+      ? [
+          '## 本轮续聊请求',
+          reworkNote,
+          '',
+          row.readOnly
+            ? '## 边界\n本次是只读任务：不得修改仓库文件，只输出结论与建议。'
+            : '## 边界\n可以修改仓库文件；改动应最小、可回退，并在结束语说明改了哪些文件。',
+          '',
+          '## 结束要求',
+          '1. 直接回答本轮问题，用简洁清晰的 Markdown 输出结果、改动范围和验证情况。',
+          '2. 如有新交付物，每个单独一行，格式固定为：artifact: <相对仓库根的路径或链接>',
+        ].join('\n')
+      : buildTaskPrompt({
+          ...promptInput,
+          ...(confirmationRunId
+            ? {
+                revisionNote: `人工确认（仅针对运行 ${confirmationRunId} 的待确认事项）：\n待确认范围：${request.previousReviewNote || ''}\n确认意见：${reworkNote || '同意按所列待确认事项继续。'}\n本次确认不扩大原只读、沙箱、目录及外部系统权限；缺少配置或环境权限时继续明确说明阻塞。`,
+              }
+            : {}),
+          knowledge: knowledgeContext(knowledge).prompt,
+        })
     const promptWithImages =
       tool === 'codex' || !images.length
         ? prompt
@@ -1436,6 +1479,7 @@ export const dispatchTask = async ({
       logAbsolute,
       readOnly: runMode === 'plan' ? true : row.readOnly,
       images,
+      resumeSessionId,
     })
     await db.$transaction(async (transaction) => {
       const claimed = await transaction.task.updateMany({
@@ -1884,6 +1928,181 @@ export const cancelTask = async ({
   })
 }
 
+const NON_ARCHIVABLE_STATUSES = new Set([
+  STATUS.DISPATCHED,
+  STATUS.RUNNING,
+  STATUS.QUEUED,
+])
+
+export const archiveTask = async ({ id }: { id: string }) => {
+  const row = await db.task.findUnique({
+    where: { id },
+    include: withRelations,
+  })
+  if (!row) throw new UserInputError('任务不存在')
+  if (NON_ARCHIVABLE_STATUSES.has(row.status as never)) {
+    throw new UserInputError('任务正在执行中，请先取消或等待完成后再归档')
+  }
+  if (row.workflow && ['RUNNING', 'QUEUED'].includes(row.workflow.status)) {
+    throw new UserInputError('工作流正在执行中，请先取消或等待完成后再归档')
+  }
+  if (row.archivedAt) return row
+  return db.task.update({
+    where: { id },
+    data: { archivedAt: new Date() },
+    include: withRelations,
+  })
+}
+
+export const unarchiveTask = async ({ id }: { id: string }) => {
+  const row = await db.task.findUnique({
+    where: { id },
+    include: withRelations,
+  })
+  if (!row) throw new UserInputError('任务不存在')
+  if (!row.archivedAt) return row
+  return db.task.update({
+    where: { id },
+    data: { archivedAt: null },
+    include: withRelations,
+  })
+}
+
+export const archiveTasks = async ({ ids }: { ids: string[] }) => {
+  const uniqueIds = [...new Set((ids || []).filter(Boolean))]
+  if (!uniqueIds.length) throw new UserInputError('请至少选择一个任务')
+  if (uniqueIds.length > 50) {
+    throw new UserInputError('单次最多归档 50 个任务')
+  }
+  const rows = await db.task.findMany({
+    where: { id: { in: uniqueIds } },
+    include: withRelations,
+  })
+  for (const row of rows) {
+    if (NON_ARCHIVABLE_STATUSES.has(row.status as never)) {
+      throw new UserInputError(
+        `任务「${row.title}」正在执行中，请先取消或等待完成后再归档`
+      )
+    }
+    if (row.workflow && ['RUNNING', 'QUEUED'].includes(row.workflow.status)) {
+      throw new UserInputError(
+        `工作流「${row.title}」正在执行中，请先取消或等待完成后再归档`
+      )
+    }
+  }
+  await db.task.updateMany({
+    where: { id: { in: uniqueIds }, archivedAt: null },
+    data: { archivedAt: new Date() },
+  })
+  return db.task.findMany({
+    where: { id: { in: uniqueIds } },
+    include: withRelations,
+    orderBy: [{ updatedAt: 'desc' }],
+  })
+}
+
+export const deleteTask = async ({
+  id,
+  cleanupWorktree = true,
+}: {
+  id: string
+  cleanupWorktree?: boolean | null
+}) => {
+  const row = await db.task.findUnique({
+    where: { id },
+    include: withRelations,
+  })
+  if (!row) throw new UserInputError('任务不存在')
+  if (NON_ARCHIVABLE_STATUSES.has(row.status as never)) {
+    throw new UserInputError('任务正在执行中，请先取消后再删除')
+  }
+  if (row.workflow && ['RUNNING', 'QUEUED'].includes(row.workflow.status)) {
+    throw new UserInputError('工作流正在执行中，请先取消后再删除')
+  }
+
+  if (
+    cleanupWorktree !== false &&
+    row.worktreePath &&
+    existsSync(row.worktreePath)
+  ) {
+    const keepBranch =
+      row.worktreeStatus === WORKTREE_STATUS.KEPT_BRANCH ||
+      row.status === STATUS.DONE
+    try {
+      const project = await resolveTaskProject(row.projectId)
+      await removeTaskWorktree({
+        repoPath: project.repoPath,
+        worktreePath: row.worktreePath,
+        branchName: row.branchName,
+        deleteBranch: !keepBranch,
+        force: true,
+      })
+    } catch (error) {
+      logger.warn({ error, id }, 'task delete worktree cleanup failed')
+    }
+  }
+
+  await db.$transaction(async (tx) => {
+    await tx.calendarTodo.updateMany({
+      where: { linkedTaskId: id },
+      data: { linkedTaskId: null },
+    })
+    await tx.calendarEventBinding.updateMany({
+      where: { linkedTaskId: id },
+      data: { linkedTaskId: null },
+    })
+    await tx.scenarioMessage.updateMany({
+      where: { taskId: id },
+      data: { taskId: null },
+    })
+    await tx.roleEvaluation.updateMany({
+      where: { taskId: id },
+      data: { taskId: null },
+    })
+    await tx.task.delete({ where: { id } })
+  })
+  return true
+}
+
+export const deleteTasks = async ({
+  ids,
+  cleanupWorktree = true,
+}: {
+  ids: string[]
+  cleanupWorktree?: boolean | null
+}) => {
+  const uniqueIds = [...new Set((ids || []).filter(Boolean))]
+  if (!uniqueIds.length) throw new UserInputError('请至少选择一个任务')
+  if (uniqueIds.length > 50) {
+    throw new UserInputError('单次最多删除 50 个任务')
+  }
+  const rows = await db.task.findMany({
+    where: { id: { in: uniqueIds } },
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      workflow: { select: { status: true } },
+    },
+  })
+  for (const row of rows) {
+    if (NON_ARCHIVABLE_STATUSES.has(row.status as never)) {
+      throw new UserInputError(`任务「${row.title}」正在执行中，请先取消后再删除`)
+    }
+    if (row.workflow && ['RUNNING', 'QUEUED'].includes(row.workflow.status)) {
+      throw new UserInputError(
+        `工作流「${row.title}」正在执行中，请先取消后再删除`
+      )
+    }
+  }
+  let deleted = 0
+  for (const row of rows) {
+    await deleteTask({ id: row.id, cleanupWorktree })
+    deleted += 1
+  }
+  return deleted
+}
+
 export const reviewTask = async ({
   id,
   decision,
@@ -2238,16 +2457,29 @@ export const taskPulse = async () => {
 
   const [awaitingReview, running, queued, completedToday, failedToday] =
     await Promise.all([
-      db.task.count({ where: { status: STATUS.AWAITING_REVIEW } }),
       db.task.count({
-        where: { status: { in: [STATUS.DISPATCHED, STATUS.RUNNING] } },
-      }),
-      db.task.count({ where: { status: STATUS.QUEUED } }),
-      db.task.count({
-        where: { status: STATUS.DONE, completedAt: { gte: startOfDay } },
+        where: { status: STATUS.AWAITING_REVIEW, archivedAt: null },
       }),
       db.task.count({
-        where: { status: STATUS.FAILED, updatedAt: { gte: startOfDay } },
+        where: {
+          status: { in: [STATUS.DISPATCHED, STATUS.RUNNING] },
+          archivedAt: null,
+        },
+      }),
+      db.task.count({ where: { status: STATUS.QUEUED, archivedAt: null } }),
+      db.task.count({
+        where: {
+          status: STATUS.DONE,
+          archivedAt: null,
+          completedAt: { gte: startOfDay },
+        },
+      }),
+      db.task.count({
+        where: {
+          status: STATUS.FAILED,
+          archivedAt: null,
+          updatedAt: { gte: startOfDay },
+        },
       }),
     ])
 

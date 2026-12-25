@@ -130,10 +130,17 @@ export const buildActionCenterModel = ({
       (task.status === 'FAILED' || actionableTaskIds.has(task.taskId))
     )
       continue
+    const runbookId =
+      typeof task.externalReference === 'string' &&
+      task.externalReference.startsWith('runbook:')
+        ? task.externalReference.slice('runbook:'.length)
+        : null
     const destination = {
-      ...(task.taskId
-        ? { action: 'tasks', taskId: task.taskId, section: 'runs' }
-        : { action: 'runs' }),
+      ...(runbookId
+        ? { action: 'runbooks', runbookId }
+        : task.taskId
+          ? { action: 'tasks', taskId: task.taskId, section: 'runs' }
+          : { action: 'runs' }),
       runId: task.id,
     }
     const ageMinutes = minutesSince(task.updatedAt, now)
@@ -153,7 +160,7 @@ export const buildActionCenterModel = ({
         projectName: task.projectName || null,
         tool: task.platform || null,
         ...destination,
-        actionLabel: '查看运行记录',
+        actionLabel: runbookId ? '前往确认变更' : '查看运行记录',
       })
       continue
     }
@@ -173,7 +180,7 @@ export const buildActionCenterModel = ({
         projectName: task.projectName || null,
         tool: task.platform || null,
         ...destination,
-        actionLabel: '查看运行记录',
+        actionLabel: runbookId ? '查看运维简报' : '查看运行记录',
       })
       continue
     }
@@ -197,7 +204,7 @@ export const buildActionCenterModel = ({
         projectName: task.projectName || null,
         tool: task.platform || null,
         ...destination,
-        actionLabel: '查看运行记录',
+        actionLabel: runbookId ? '查看运维简报' : '查看运行记录',
       })
     }
   }

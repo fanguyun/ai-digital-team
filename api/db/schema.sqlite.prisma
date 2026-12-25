@@ -205,6 +205,7 @@ model Task {
   completedAt    DateTime?
   reviewNote     String?
   reviewedAt     DateTime?
+  archivedAt     DateTime?
   project        WorkspaceProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   runs           TaskRun[]
   artifacts      TaskArtifact[]
@@ -214,6 +215,7 @@ model Task {
   @@index([status, updatedAt(sort: Desc)])
   @@index([agentSlug, updatedAt(sort: Desc)])
   @@index([projectId, status])
+  @@index([archivedAt, updatedAt(sort: Desc)])
 }
 
 model TaskArtifact {
@@ -402,4 +404,91 @@ model RunbookRun {
 
   @@index([scenarioKey, createdAt(sort: Desc)])
   @@index([presetKey, createdAt(sort: Desc)])
+}
+
+model CalendarTodo {
+  id               String    @id @default(uuid())
+  title            String
+  notes            String    @default("")
+  category         String    @default("工作")
+  status           String    @default("TODO")
+  priority         String    @default("P1")
+  estimatedMinutes Int       @default(30)
+  dueAt            DateTime?
+  projectId        String?
+  calendarEventId  String?
+  calendarId       String?
+  calendarTitle    String?
+  scheduledStartAt DateTime?
+  scheduledEndAt   DateTime?
+  linkedTaskId     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([category, status])
+  @@index([dueAt])
+}
+
+model CalendarEventBinding {
+  id                   String    @id @default(uuid())
+  eventId              String
+  calendarId           String?
+  calendarTitle        String?
+  eventTitle           String
+  eventStartAt         DateTime
+  eventEndAt           DateTime
+  bindingMode          String    @default("DELEGATE_TASK")
+  triggerOffsetMinutes Int?
+  agentSlug            String    @default("personal-executive-assistant-agent")
+  tool                 String    @default("codex")
+  prompt               String    @default("")
+  linkedTaskId         String?
+  lastTriggeredAt      DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([eventId])
+  @@index([eventStartAt])
+}
+
+model Scenario {
+  id                  String            @id @default(uuid())
+  key                 String            @unique
+  name                String
+  description         String            @default("")
+  greeting            String            @default("")
+  placeholder         String            @default("")
+  icon                String            @default("sparkles")
+  kind                String            @default("CHAT_AGENT")
+  agentSlug           String            @default("main-agent")
+  defaultTool         String            @default("codex")
+  defaultProjectId    String?
+  workflowTemplateKey String?
+  systemPrompt        String            @default("")
+  quickActionsJson    String            @default("[]")
+  readOnly            Boolean           @default(false)
+  builtin             Boolean           @default(false)
+  sortOrder           Int               @default(100)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  messages            ScenarioMessage[]
+
+  @@index([sortOrder, updatedAt(sort: Desc)])
+}
+
+model ScenarioMessage {
+  id           String    @id @default(uuid())
+  threadKey    String
+  scenarioId   String?
+  role         String
+  content      String
+  taskId       String?
+  runbookRunId String?
+  metaJson     String    @default("{}")
+  createdAt    DateTime  @default(now())
+  scenario     Scenario? @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+
+  @@index([threadKey, createdAt])
+  @@index([scenarioId, createdAt])
 }
