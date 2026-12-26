@@ -292,8 +292,8 @@ export default function RunbookCenter({
     DISPATCH_AGENT_ANALYSIS
   )
 
-  const presets = data?.opsPresets || []
-  const runs = data?.runbookRuns || []
+  const presets = useMemo(() => data?.opsPresets || [], [data])
+  const runs = useMemo(() => data?.runbookRuns || [], [data])
 
   const [scenarioKey, setScenarioKey] = useState('k8s-deploy-image')
   const [presetKey, setPresetKey] = useState(null)
@@ -314,7 +314,10 @@ export default function RunbookCenter({
     () => presets.find((item) => item.key === presetKey) || presets[0] || null,
     [presetKey, presets]
   )
-  const namespaces = activePreset?.namespaces || []
+  const namespaces = useMemo(
+    () => activePreset?.namespaces || [],
+    [activePreset]
+  )
   const activeNamespace = useMemo(
     () =>
       namespaces.find((item) => item.name === namespace) ||
@@ -322,7 +325,7 @@ export default function RunbookCenter({
       null,
     [namespace, namespaces]
   )
-  const apps = activeNamespace?.apps || []
+  const apps = useMemo(() => activeNamespace?.apps || [], [activeNamespace])
   const activeApp = useMemo(
     () => apps.find((item) => item.name === appName) || apps[0] || null,
     [appName, apps]

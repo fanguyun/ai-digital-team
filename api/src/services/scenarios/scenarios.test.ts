@@ -20,6 +20,14 @@ jest.mock('src/lib/db', () => ({
       findMany: jest.fn(),
       findUnique: jest.fn(),
     },
+    taskRun: {
+      findMany: jest.fn(),
+    },
+    calendarTodo: {
+      findMany: jest.fn(),
+      updateMany: jest.fn(),
+      update: jest.fn(),
+    },
   },
 }))
 
@@ -35,6 +43,10 @@ jest.mock('src/lib/artifactVault', () => ({
   readVaultOrRepoText: jest.fn(() => '# 简报正文\n已完成检查。'),
 }))
 
+jest.mock('src/lib/localKnowledge', () => ({
+  searchLocalKnowledgeForPrompt: jest.fn(() => []),
+}))
+
 jest.mock('src/services/tasks/tasks', () => ({
   createTask: jest.fn(),
   dispatchTask: jest.fn(),
@@ -42,6 +54,7 @@ jest.mock('src/services/tasks/tasks', () => ({
 
 jest.mock('src/lib/workflowRuntime', () => ({
   createResearchWorkflow: jest.fn(),
+  saveWorkflowTemplate: jest.fn(async () => ({ key: 'sc-custom' })),
   startWorkflow: jest.fn(),
 }))
 
@@ -85,16 +98,24 @@ jest.mock('src/lib/sessionTrace', () => ({
 
 import { db } from 'src/lib/db'
 import { readThreadMessages } from 'src/lib/roleEvaluationSessions'
-import { createResearchWorkflow, startWorkflow } from 'src/lib/workflowRuntime'
+import {
+  createResearchWorkflow,
+  saveWorkflowTemplate,
+  startWorkflow,
+} from 'src/lib/workflowRuntime'
 import { createTask, dispatchTask } from 'src/services/tasks/tasks'
 
 import {
   deleteScenario,
   ensureBuiltinScenarios,
+  parseThreadKey,
+  renderTemplatePrompt,
   saveScenario,
+  scenarioScheduledDigests,
   scenarioThread,
   scenarioWorkspace,
   sendScenarioMessage,
+  sweepScheduledScenarios,
 } from './scenarios'
 
 const makeScenarioRow = (overrides: Record<string, unknown> = {}) => ({
@@ -112,6 +133,7 @@ const makeScenarioRow = (overrides: Record<string, unknown> = {}) => ({
   workflowTemplateKey: null,
   systemPrompt: '你是数字总机',
   quickActionsJson: '[]',
+  templateConfigJson: '{}',
   readOnly: false,
   builtin: true,
   sortOrder: 10,
@@ -516,5 +538,632 @@ describe('scenarios service', () => {
     const second = await scenarioThread({ threadKey: 'scenario:main-chat' })
     expect(db.scenarioMessage.create).toHaveBeenCalledTimes(2)
     expect(second.messages).toHaveLength(first.messages.length)
+  })
+
+  it('renders template placeholders and appends unreferenced parameter values', () => {
+    const rendered = renderTemplatePrompt(
+      '请审查 PR {{pr}} 的变更',
+      [
+        {
+          key: 'pr',
+          label: 'PR 编号',
+          type: 'text',
+          placeholder: '',
+          defaultValue: '',
+          options: [],
+          required: true,
+        },
+        {
+          key: 'focus',
+          label: '重点关注',
+          type: 'text',
+          placeholder: '',
+          defaultValue: '安全与回归',
+          options: [],
+          required: false,
+        },
+      ],
+      { pr: '#42', focus: '鉴权与性能' }
+    )
+    expect(rendered).toContain('请审查 PR #42 的变更')
+    expect(rendered).toContain('## 参数输入')
+    expect(rendered).toContain('- 重点关注：鉴权与性能')
+  })
+
+  it('enforces READ_ONLY guardrail and REQUIRE_CONFIRM guardrail on sendScenarioMessage', async () => {
+    const roRow = makeScenarioRow({
+      key: 'ro-guard',
+      readOnly: false,
+      templateConfigJson: JSON.stringify({
+        guardrailMode: 'READ_ONLY',
+        confirmNotice: '',
+        parameters: [],
+        agentChain: [],
+      }),
+    })
+    const confirmRow = makeScenarioRow({
+      key: 'confirm-guard',
+      templateConfigJson: JSON.stringify({
+        guardrailMode: 'REQUIRE_CONFIRM',
+        confirmNotice: '涉及发版操作，请确认目标版本',
+        parameters: [],
+        agentChain: [],
+      }),
+    })
+    ;(db.scenario.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where: { key?: string } }) => {
+        if (where.key === 'ro-guard') return roRow
+        if (where.key === 'confirm-guard') return confirmRow
+        return makeScenarioRow({ key: where.key })
+      }
+    )
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({})
+    ;(createTask as jest.Mock).mockResolvedValueOnce({ id: 'task-ro-1' })
+    ;(dispatchTask as jest.Mock).mockResolvedValueOnce({ id: 'task-ro-1' })
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+
+    await sendScenarioMessage({
+      input: {
+        threadKey: 'scenario:ro-guard',
+        content: '检查改动',
+        readOnly: false,
+      },
+    })
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ readOnly: true }),
+      })
+    )
+
+    await expect(
+      sendScenarioMessage({
+        input: {
+          threadKey: 'scenario:confirm-guard',
+          content: '执行发版前检查',
+        },
+      })
+    ).rejects.toThrow('涉及发版操作，请确认目标版本')
+  })
+
+  it('syncs multi-agent chain into workflow template on saveScenario and launches it on send', async () => {
+    const chainConfigJson = JSON.stringify({
+      guardrailMode: 'READ_ONLY',
+      confirmNotice: '',
+      parameters: [],
+      agentChain: [
+        {
+          agentSlug: 'research-knowledge-agent',
+          name: '变更调研',
+          goal: '梳理改动范围',
+        },
+        {
+          agentSlug: 'qa-security-engineer-agent',
+          name: '安全审查',
+          goal: '按严重级别输出风险',
+        },
+      ],
+    })
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValueOnce(null)
+    ;(db.scenario.create as jest.Mock).mockImplementationOnce(
+      async ({ data }) =>
+        makeScenarioRow({
+          id: 'sc-chain-1',
+          ...data,
+          builtin: false,
+        })
+    )
+
+    const saved = await saveScenario({
+      input: {
+        key: 'pr-deep-review',
+        name: 'PR 深度审查',
+        agentSlug: 'main-agent',
+        defaultTool: 'codex',
+        templateConfig: {
+          guardrailMode: 'READ_ONLY',
+          parameters: [],
+          agentChain: [
+            {
+              agentSlug: 'research-knowledge-agent',
+              name: '变更调研',
+              goal: '梳理改动范围',
+            },
+            {
+              agentSlug: 'qa-security-engineer-agent',
+              name: '安全审查',
+              goal: '按严重级别输出风险',
+            },
+          ],
+        },
+      },
+    })
+
+    expect(saveWorkflowTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          key: 'sc-pr-deep-review',
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              key: 'step1',
+              agentSlug: 'research-knowledge-agent',
+            }),
+            expect.objectContaining({
+              key: 'step2',
+              agentSlug: 'qa-security-engineer-agent',
+              inputFrom: ['step1'],
+            }),
+          ]),
+        }),
+      })
+    )
+    expect(saved.workflowTemplateKey).toBe('sc-pr-deep-review')
+    expect(saved.readOnly).toBe(true)
+
+    const chainRow = makeScenarioRow({
+      id: 'sc-chain-1',
+      key: 'pr-deep-review',
+      workflowTemplateKey: 'sc-pr-deep-review',
+      templateConfigJson: chainConfigJson,
+    })
+    ;(db.scenario.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where: { key?: string } }) =>
+        where.key === 'pr-deep-review'
+          ? chainRow
+          : makeScenarioRow({ key: where.key })
+    )
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({})
+    ;(createResearchWorkflow as jest.Mock).mockResolvedValueOnce({
+      id: 'wf-chain-1',
+    })
+    ;(startWorkflow as jest.Mock).mockResolvedValueOnce({ id: 'wf-chain-1' })
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+
+    await sendScenarioMessage({
+      input: {
+        threadKey: 'scenario:pr-deep-review',
+        content: '审查当前 PR',
+      },
+    })
+    expect(createResearchWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ templateKey: 'sc-pr-deep-review' })
+    )
+    expect(startWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: 'wf-chain-1' })
+    )
+  })
+
+  it('rejects enabling schedule on non-read-only scenarios', async () => {
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValueOnce(null)
+    await expect(
+      saveScenario({
+        input: {
+          key: 'write-cron',
+          name: '可写定时',
+          agentSlug: 'main-agent',
+          readOnly: false,
+          templateConfig: {
+            guardrailMode: 'NONE',
+            parameters: [],
+            agentChain: [],
+            schedule: {
+              enabled: true,
+              frequency: 'DAILY',
+              hour: 9,
+              minute: 0,
+              prompt: '自动巡检',
+            },
+          },
+        },
+      })
+    ).rejects.toThrow('仅只读场景支持开启定时巡检')
+  })
+
+  it('sweeps due read-only scheduled scenarios once and dispatches due todos', async () => {
+    const now = new Date('2026-12-26T09:30:00')
+    const scheduledRow = makeScenarioRow({
+      id: 'sc-sched-1',
+      key: 'morning-brief',
+      name: '早间简报',
+      readOnly: true,
+      templateConfigJson: JSON.stringify({
+        guardrailMode: 'READ_ONLY',
+        confirmNotice: '',
+        parameters: [],
+        agentChain: [],
+        schedule: {
+          enabled: true,
+          frequency: 'DAILY',
+          hour: 9,
+          minute: 0,
+          weekday: 1,
+          intervalHours: 6,
+          prompt: '生成今日只读早间简报',
+          lastRunAt: null,
+          lastRunKey: null,
+        },
+      }),
+    })
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValueOnce([scheduledRow])
+    ;(db.scenario.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where: { key?: string } }) =>
+        where.key === 'morning-brief'
+          ? scheduledRow
+          : makeScenarioRow({ key: where.key })
+    )
+    ;(db.scenario.update as jest.Mock).mockResolvedValue(scheduledRow)
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({})
+    ;(createTask as jest.Mock)
+      .mockResolvedValueOnce({ id: 'task-sched-1' })
+      .mockResolvedValueOnce({ id: 'task-todo-1' })
+    ;(dispatchTask as jest.Mock).mockResolvedValue({})
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.calendarTodo.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'todo-due-1',
+        title: '检查线上健康',
+        notes: '关注 5xx',
+        projectId: null,
+        autoDispatchScenarioKey: 'morning-brief',
+      },
+    ])
+    ;(db.calendarTodo.updateMany as jest.Mock).mockResolvedValueOnce({
+      count: 1,
+    })
+    ;(db.calendarTodo.update as jest.Mock).mockResolvedValueOnce({})
+
+    const first = await sweepScheduledScenarios({ now })
+    expect(first).toEqual({ scenarioTriggered: 1, todoTriggered: 1 })
+    expect(db.scenario.update).toHaveBeenCalledTimes(1)
+    expect(db.calendarTodo.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'todo-due-1', status: 'TODO' }),
+        data: { status: 'DELEGATED' },
+      })
+    )
+
+    // Second tick in the same daily bucket must dedupe
+    const alreadyRanRow = makeScenarioRow({
+      ...scheduledRow,
+      templateConfigJson: JSON.stringify({
+        guardrailMode: 'READ_ONLY',
+        confirmNotice: '',
+        parameters: [],
+        agentChain: [],
+        schedule: {
+          enabled: true,
+          frequency: 'DAILY',
+          hour: 9,
+          minute: 0,
+          weekday: 1,
+          intervalHours: 6,
+          prompt: '生成今日只读早间简报',
+          lastRunAt: now.toISOString(),
+          lastRunKey: 'daily:2026-12-26:9:0',
+        },
+      }),
+    })
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValueOnce([alreadyRanRow])
+    ;(db.calendarTodo.findMany as jest.Mock).mockResolvedValueOnce([])
+
+    const second = await sweepScheduledScenarios({ now })
+    expect(second).toEqual({ scenarioTriggered: 0, todoTriggered: 0 })
+  })
+
+  it('returns only unarchived scheduled/auto-dispatched scenario digests', async () => {
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'dg-1',
+        taskId: 't-active',
+        threadKey: 'scenario:morning-brief',
+        role: 'assistant',
+        content: '简报已派发',
+        metaJson: JSON.stringify({
+          actionLabel: '定时巡检',
+          tool: 'codex',
+          agentSlug: 'project-manager-agent',
+        }),
+        scenario: { name: '早间简报' },
+        createdAt: new Date('2026-12-26T09:00:00Z'),
+      },
+      {
+        id: 'dg-2',
+        taskId: 't-archived',
+        threadKey: 'scenario:morning-brief',
+        role: 'assistant',
+        content: '旧简报',
+        metaJson: JSON.stringify({ actionLabel: '定时巡检' }),
+        scenario: { name: '早间简报' },
+        createdAt: new Date('2026-12-25T09:00:00Z'),
+      },
+      {
+        id: 'dg-3',
+        taskId: 't-todo',
+        threadKey: 'scenario:ops-check',
+        role: 'assistant',
+        content: '待办触发已派发',
+        metaJson: JSON.stringify({ actionLabel: '待办自动触发' }),
+        scenario: { name: '运维检查' },
+        createdAt: new Date('2026-12-26T08:00:00Z'),
+      },
+      {
+        id: 'dg-skip',
+        taskId: null,
+        threadKey: 'scenario:main-chat',
+        role: 'assistant',
+        content: '普通回复提到定时巡检',
+        metaJson: JSON.stringify({ actionLabel: '普通指令' }),
+        scenario: { name: '主聊天' },
+        createdAt: new Date('2026-12-26T07:00:00Z'),
+      },
+    ])
+    ;(db.task.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 't-active',
+        title: '早间巡检结果',
+        status: 'DONE',
+        archivedAt: null,
+        agentSlug: 'project-manager-agent',
+        updatedAt: new Date('2026-12-26T09:05:00Z'),
+        project: { name: 'Flock 客户端' },
+        runs: [
+          {
+            id: 'run-dg-1',
+            platform: 'codex',
+            status: 'COMPLETED',
+            summary: '今日无异常告警',
+          },
+        ],
+      },
+      {
+        id: 't-archived',
+        title: '已阅旧巡检',
+        status: 'DONE',
+        archivedAt: new Date('2026-12-25T10:00:00Z'),
+        agentSlug: 'project-manager-agent',
+        updatedAt: new Date('2026-12-25T10:00:00Z'),
+        project: null,
+        runs: [],
+      },
+    ])
+
+    const digests = await scenarioScheduledDigests({ limit: 10 })
+    expect(digests).toHaveLength(2)
+    expect(digests[0]).toMatchObject({
+      id: 'dg-1',
+      scenarioName: '早间简报',
+      title: '早间巡检结果',
+      summary: '今日无异常告警',
+      latestRunId: 'run-dg-1',
+      projectName: 'Flock 客户端',
+    })
+    expect(digests[1]).toMatchObject({
+      id: 'dg-3',
+      actionLabel: '待办自动触发',
+      scenarioName: '运维检查',
+    })
+  })
+
+  it('injects matching local knowledge notes into composed task brief', async () => {
+    const { searchLocalKnowledgeForPrompt } = require('src/lib/localKnowledge')
+    ;(searchLocalKnowledgeForPrompt as jest.Mock).mockReturnValueOnce([
+      {
+        title: 'Flock 打包签名约定',
+        path: 'vault://knowledge/flock-app/pack.md',
+        excerpt: '本地打包采用 ad-hoc 签名。',
+      },
+    ])
+    ;(db.scenario.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where: { key?: string } }) =>
+        makeScenarioRow({ key: where.key || 'main-chat' })
+    )
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({})
+    ;(createTask as jest.Mock).mockResolvedValueOnce({ id: 'task-kb-1' })
+    ;(dispatchTask as jest.Mock).mockResolvedValueOnce({})
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+
+    await sendScenarioMessage({
+      input: {
+        threadKey: 'scenario:main-chat',
+        content: '帮我检查打包签名流程',
+      },
+    })
+
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          brief: expect.stringContaining('Flock 打包签名约定'),
+        }),
+      })
+    )
+  })
+
+  it('parses project sub-threads and standalone thread keys and groups workspace threads', async () => {
+    expect(parseThreadKey('project:p1')).toEqual({
+      kind: 'project',
+      threadKey: 'project:p1',
+      projectId: 'p1',
+      subId: null,
+    })
+    expect(parseThreadKey('project:p1:t-abc123')).toEqual({
+      kind: 'project',
+      threadKey: 'project:p1:t-abc123',
+      projectId: 'p1',
+      subId: 't-abc123',
+    })
+    expect(parseThreadKey('thread:t-solo')).toEqual({
+      kind: 'thread',
+      threadKey: 'thread:t-solo',
+      subId: 't-solo',
+    })
+    expect(() => parseThreadKey('bad:key')).toThrow()
+
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValue([makeScenarioRow()])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([
+      { id: 'p1', key: 'team', name: '个人数字团队', defaultBranch: 'main' },
+    ])
+    ;(db.scenarioMessage.findMany as jest.Mock)
+      .mockResolvedValueOnce([
+        { threadKey: 'project:p1:t-1' },
+        { threadKey: 'thread:t-solo' },
+      ])
+      .mockResolvedValueOnce([
+        {
+          threadKey: 'project:p1:t-1',
+          role: 'assistant',
+          content: '已核查登录超时',
+          taskId: null,
+          createdAt: new Date('2026-12-26T02:00:00.000Z'),
+        },
+        {
+          threadKey: 'project:p1:t-1',
+          role: 'user',
+          content: '排查登录超时原因',
+          taskId: null,
+          createdAt: new Date('2026-12-26T01:55:00.000Z'),
+        },
+        {
+          threadKey: 'thread:t-solo',
+          role: 'user',
+          content: '帮我写一份周报草稿',
+          taskId: null,
+          createdAt: new Date('2026-12-26T01:50:00.000Z'),
+        },
+      ])
+
+    const ws = await scenarioWorkspace()
+    expect(ws.projectThreads[0].threads).toHaveLength(1)
+    expect(ws.projectThreads[0].threads[0].title).toBe('排查登录超时原因')
+    expect(ws.standaloneThreads).toHaveLength(1)
+    expect(ws.standaloneThreads[0].title).toBe('帮我写一份周报草稿')
+    ;(db.scenarioMessage.findMany as jest.Mock)
+      .mockResolvedValueOnce([
+        {
+          id: 'm-solo-1',
+          threadKey: 'thread:t-solo',
+          scenarioId: null,
+          role: 'user',
+          content: '帮我写一份周报草稿',
+          taskId: null,
+          runbookRunId: null,
+          metaJson: '{}',
+          createdAt: new Date('2026-12-26T01:50:00.000Z'),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          threadKey: 'thread:t-solo',
+          role: 'user',
+          content: '帮我写一份周报草稿',
+          taskId: null,
+          createdAt: new Date('2026-12-26T01:50:00.000Z'),
+        },
+      ])
+    const solo = await scenarioThread({ threadKey: 'thread:t-solo' })
+    expect(solo.title).toBe('帮我写一份周报草稿')
+    expect(solo.projectId).toBeNull()
+  })
+
+  it('merges deduplicated local Codex/AGY/DSH TaskRun threads into project and standalone lists', async () => {
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValue([makeScenarioRow()])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'p1',
+        key: 'digital-team',
+        name: '个人数字团队',
+        repoPath: '/Users/fan/ai-digital-team',
+        defaultBranch: 'main',
+      },
+    ])
+    ;(db.scenarioMessage.findMany as jest.Mock)
+      .mockResolvedValueOnce([{ threadKey: 'project:p1:t-1' }])
+      .mockResolvedValueOnce([
+        {
+          threadKey: 'project:p1:t-1',
+          role: 'user',
+          content: '工作台发起的任务',
+          taskId: 'task-existing',
+          createdAt: new Date('2026-12-26T01:00:00.000Z'),
+        },
+      ])
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'run-dup',
+        title: '应被去重跳过',
+        platform: 'codex',
+        externalReference: 'codex-task:s-dup',
+        status: 'COMPLETED',
+        summary: '',
+        taskId: 'task-existing',
+        projectKey: 'digital-team',
+        projectName: '个人数字团队',
+        startedAt: new Date('2026-12-26T01:10:00.000Z'),
+        updatedAt: new Date('2026-12-26T01:10:00.000Z'),
+        task: { projectId: 'p1' },
+      },
+      {
+        id: 'run-proj-2',
+        title: '修复导航折叠抖动',
+        platform: 'codex',
+        externalReference: 'codex-task:s-proj',
+        status: 'RUNNING',
+        summary: '正在验证样式',
+        taskId: null,
+        projectKey: 'digital-team',
+        projectName: '个人数字团队',
+        startedAt: new Date('2026-12-26T03:00:00.000Z'),
+        updatedAt: new Date('2026-12-26T03:05:00.000Z'),
+        task: null,
+      },
+      {
+        id: 'run-proj-1',
+        title: '修复导航折叠抖动（旧轮）',
+        platform: 'codex',
+        externalReference: 'codex-task:s-proj',
+        status: 'COMPLETED',
+        summary: '',
+        taskId: null,
+        projectKey: 'digital-team',
+        projectName: '个人数字团队',
+        startedAt: new Date('2026-12-26T02:50:00.000Z'),
+        updatedAt: new Date('2026-12-26T02:55:00.000Z'),
+        task: null,
+      },
+      {
+        id: 'run-solo',
+        title: '外部项目排查',
+        platform: 'antigravity',
+        externalReference: 'antigravity:s-solo',
+        status: 'COMPLETED',
+        summary: '已给出建议',
+        taskId: null,
+        projectKey: 'other-repo',
+        projectName: '其他仓库',
+        startedAt: new Date('2026-12-26T02:00:00.000Z'),
+        updatedAt: new Date('2026-12-26T02:00:00.000Z'),
+        task: null,
+      },
+    ])
+
+    const ws = await scenarioWorkspace()
+    const projThreads = ws.projectThreads[0].threads
+    expect(projThreads).toHaveLength(2)
+    expect(projThreads[0]).toMatchObject({
+      threadKey: 'run:run-proj-2',
+      source: 'local-run',
+      platform: 'codex',
+      messageCount: 2,
+      activeTaskCount: 1,
+    })
+    expect(ws.standaloneThreads).toHaveLength(1)
+    expect(ws.standaloneThreads[0]).toMatchObject({
+      threadKey: 'run:run-solo',
+      source: 'local-run',
+      platform: 'antigravity',
+    })
   })
 })

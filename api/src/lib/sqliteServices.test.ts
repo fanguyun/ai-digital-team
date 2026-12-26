@@ -77,7 +77,7 @@ it('reserves a single dispatch and queues the next task for the same role', asyn
 })
 
 it('writes and reads the workflow definition and ordered steps', async () => {
-  const template = workflowTemplates()[0]
+  const template = (await workflowTemplates())[0]
   const task = await createResearchWorkflow({
     templateKey: template.key,
     title: '验证',

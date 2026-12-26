@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { useLazyQuery } from '@apollo/client'
 import {
   Activity,
   ArrowRight,
   BarChart3,
+  BookOpen,
   Box,
+  FileText,
   Globe,
   Inbox,
   LayoutGrid,
   ListChecks,
+  MessageSquare,
   Moon,
   Palette,
   Plus,
@@ -29,6 +33,48 @@ import { copyText } from 'src/lib/clipboard'
 import { useFocusTrap } from 'src/lib/focusTrap'
 import { buildL0ContextPrompt } from 'src/lib/l0ContextBuilder'
 import { parseQuickCommand } from 'src/lib/quickCommand'
+
+const WORKSPACE_SEARCH_QUERY = gql`
+  query WorkspaceSearch($query: String!, $limit: Int) {
+    workspaceSearch(query: $query, limit: $limit) {
+      runs {
+        id
+        title
+        platform
+        status
+        primaryAgent
+        projectName
+        summary
+        updatedAt
+      }
+      messages {
+        id
+        threadKey
+        role
+        snippet
+        createdAt
+      }
+      artifacts {
+        id
+        taskId
+        label
+        path
+        kind
+        createdAt
+      }
+      knowledge {
+        id
+        path
+        title
+        projectKey
+        excerpt
+        content
+        tags
+        createdAt
+      }
+    }
+  }
+`
 
 const VIEW_ICONS = {
   overview: LayoutGrid,
@@ -55,6 +101,10 @@ const CommandPalette = ({
   onSelectAgent,
   onToggleTheme,
   onCreateTask,
+  onOpenSearchRun,
+  onOpenSearchThread,
+  onOpenSearchArtifact,
+  onOpenSearchKnowledge,
 }) => {
   const [keyword, setKeyword] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -62,9 +112,23 @@ const CommandPalette = ({
   const [registryActions, setRegistryActions] = useState(() =>
     getActionRegistry()
   )
+  const [runWorkspaceSearch, { data: searchData }] = useLazyQuery(
+    WORKSPACE_SEARCH_QUERY,
+    { fetchPolicy: 'network-only' }
+  )
   const dialogRef = useRef(null)
   const inputRef = useRef(null)
   const listRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    const trimmed = keyword.trim()
+    if (trimmed.length < 2) return
+    const timer = window.setTimeout(() => {
+      void runWorkspaceSearch({ variables: { query: trimmed, limit: 6 } })
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [keyword, open, runWorkspaceSearch])
 
   useFocusTrap(dialogRef, open)
 
@@ -198,9 +262,108 @@ const CommandPalette = ({
         },
       }))
 
+    const workbenchItems = [
+      {
+        id: 'wb:files',
+        group: '工作台快捷视图',
+        title: '工作台：文件与目录',
+        subtitle: '浏览项目文件、多标签预览与引用到对话',
+        badge: 'Alt+2',
+        keywords: '文件 目录 tree files 预览 workbench',
+        icon: FileText,
+        run: () => {
+          onNavigate?.('runbooks')
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('flock:workbench-command', {
+                detail: { tab: 'files' },
+              })
+            )
+          }, 0)
+        },
+      },
+      {
+        id: 'wb:grep',
+        group: '工作台快捷视图',
+        title: '工作台：全文搜代码',
+        subtitle: '按关键字搜索代码行并跳转选中行号',
+        badge: '⌘⇧F',
+        keywords: '搜代码 全文 搜索 grep content search',
+        icon: Search,
+        run: () => {
+          onNavigate?.('runbooks')
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('flock:workbench-command', {
+                detail: { tab: 'files', focusContentSearch: true },
+              })
+            )
+          }, 0)
+        },
+      },
+      {
+        id: 'wb:git',
+        group: '工作台快捷视图',
+        title: '工作台：Git 变更与提交',
+        subtitle: '查看彩色 Diff、暂存文件与本地提交',
+        badge: 'Alt+3',
+        keywords: 'git diff commit 暂存 提交 变更',
+        icon: Activity,
+        run: () => {
+          onNavigate?.('runbooks')
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('flock:workbench-command', {
+                detail: { tab: 'git' },
+              })
+            )
+          }, 0)
+        },
+      },
+      {
+        id: 'wb:terminal',
+        group: '工作台快捷视图',
+        title: '工作台：受控终端',
+        subtitle: '执行诊断命令或把报错发给 Agent 排查',
+        badge: '⌘`',
+        keywords: '终端 命令 terminal shell cli',
+        icon: Sparkles,
+        run: () => {
+          onNavigate?.('runbooks')
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('flock:workbench-command', {
+                detail: { tab: 'terminal' },
+              })
+            )
+          }, 0)
+        },
+      },
+      {
+        id: 'wb:browser',
+        group: '工作台快捷视图',
+        title: '工作台：内置浏览器',
+        subtitle: '预览本地端口、HTML 交付物、截图与 Console 报错',
+        badge: 'Alt+6',
+        keywords: '浏览器 预览 browser webview html 截图',
+        icon: Globe,
+        run: () => {
+          onNavigate?.('runbooks')
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('flock:workbench-command', {
+                detail: { tab: 'browser' },
+              })
+            )
+          }, 0)
+        },
+      },
+    ]
+
     const all = [
       ...pinnedRegistryItems,
       ...workflowRegistryItems,
+      ...workbenchItems,
       ...quickActions,
       ...viewItems,
       ...agentItems,
@@ -208,6 +371,7 @@ const CommandPalette = ({
     if (!q) {
       return [
         ...pinnedRegistryItems,
+        ...workbenchItems,
         ...quickActions,
         ...viewItems,
         ...agentItems.slice(0, 6),
@@ -217,6 +381,53 @@ const CommandPalette = ({
       item.keywords.toLowerCase().includes(q)
     )
     const rawTrimmed = keyword.trim()
+    const searchHits = []
+    if (rawTrimmed.length >= 2 && searchData?.workspaceSearch) {
+      for (const run of searchData.workspaceSearch.runs || []) {
+        searchHits.push({
+          id: `search:run:${run.id}`,
+          group: '执行线程',
+          title: run.title,
+          subtitle: `${run.projectName || run.platform} · ${run.primaryAgent}`,
+          keywords: run.title,
+          icon: Activity,
+          run: () => onOpenSearchRun?.(run.id),
+        })
+      }
+      for (const msg of searchData.workspaceSearch.messages || []) {
+        searchHits.push({
+          id: `search:msg:${msg.id}`,
+          group: '场景对话',
+          title: msg.snippet,
+          subtitle: msg.threadKey,
+          keywords: msg.snippet,
+          icon: MessageSquare,
+          run: () => onOpenSearchThread?.(msg.threadKey),
+        })
+      }
+      for (const art of searchData.workspaceSearch.artifacts || []) {
+        searchHits.push({
+          id: `search:art:${art.id}`,
+          group: '产物与报告',
+          title: art.label || art.path,
+          subtitle: art.path,
+          keywords: art.label,
+          icon: FileText,
+          run: () => onOpenSearchArtifact?.(art.taskId),
+        })
+      }
+      for (const kb of searchData.workspaceSearch.knowledge || []) {
+        searchHits.push({
+          id: `search:kb:${kb.id}`,
+          group: '知识库',
+          title: kb.title,
+          subtitle: `${kb.projectKey === '_global' ? '全局知识' : kb.projectKey} · ${kb.excerpt}`,
+          keywords: kb.title,
+          icon: BookOpen,
+          run: () => onOpenSearchKnowledge?.(kb),
+        })
+      }
+    }
     const quickItems = []
     if (parsedQuick?.kind === 'open-actions') {
       quickItems.push({
@@ -233,7 +444,10 @@ const CommandPalette = ({
         parsedQuick.explicitEngine ||
         (parsedQuick.matchedAlias && /\s/.test(rawTrimmed))
       )
-      if (explicitCommand || staticMatches.length === 0) {
+      if (
+        explicitCommand ||
+        (staticMatches.length === 0 && searchHits.length === 0)
+      ) {
         quickItems.push(
           {
             id: 'quick:dispatch',
@@ -262,24 +476,29 @@ const CommandPalette = ({
           }
         )
         if (explicitCommand) {
-          return [...quickItems, ...staticMatches]
+          return [...quickItems, ...searchHits, ...staticMatches]
         }
       }
     }
-    if (staticMatches.length === 0) return []
-    return staticMatches
+    if (staticMatches.length === 0 && searchHits.length === 0) return []
+    return [...staticMatches, ...searchHits]
   }, [
     agents,
     keyword,
     onCreateTask,
     onNavigate,
     onOpenAppearance,
+    onOpenSearchArtifact,
+    onOpenSearchKnowledge,
+    onOpenSearchRun,
+    onOpenSearchThread,
     onRunQuickCommand,
     onSelectAgent,
     onToggleTheme,
     onTriggerAction,
     parsedQuick,
     registryActions,
+    searchData,
     theme,
     workspaceView,
   ])

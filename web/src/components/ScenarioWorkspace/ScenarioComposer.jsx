@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Flex, Popover, Select, Tag, Tooltip } from 'antd'
+import { Flex, Input, Modal, Popover, Select, Tag, Tooltip } from 'antd'
 import {
   ArrowUp,
   AtSign,
@@ -15,11 +15,21 @@ import {
   Rocket,
   SlidersHorizontal,
   Sparkles,
+  Square,
+  Trash2,
   Workflow,
   X,
 } from 'lucide-react'
 
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
+
+import {
+  deletePromptSnippet,
+  filterPromptSnippets,
+  loadPromptSnippets,
+  savePromptSnippets,
+  upsertPromptSnippet,
+} from './promptSnippets'
 
 const ENGINE_OPTIONS = [
   { value: 'codex', label: 'Codex' },
@@ -74,6 +84,13 @@ const ScenarioComposer = ({
   onQuickAction,
   contextTurns = 0,
   maxContextTurns = 6,
+  isRunning = false,
+  onCancelActive,
+  cancelling = false,
+  queuedMessage = '',
+  onCancelQueued,
+  onEditQueued,
+  lastUserPrompt = '',
 }) => {
   const textareaRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -84,6 +101,14 @@ const ScenarioComposer = ({
   const [slidersOpen, setSlidersOpen] = useState(false)
   const [engineOpen, setEngineOpen] = useState(false)
   const [projectOpen, setProjectOpen] = useState(false)
+  const [snippets, setSnippets] = useState(() => loadPromptSnippets())
+  const [snippetModalOpen, setSnippetModalOpen] = useState(false)
+  const [snippetDraft, setSnippetDraft] = useState({
+    id: '',
+    slug: '',
+    label: '',
+    prompt: '',
+  })
 
   const triggerMatch = useMemo(() => {
     if (dismissedText !== null && dismissedText === value) return null
@@ -176,7 +201,21 @@ const ScenarioComposer = ({
           ]
         : []
 
-    return [...actionItems, ...workflowItems, ...opsEntry].slice(0, 8)
+    const snippetItems = filterPromptSnippets(snippets, q).map((snip) => ({
+      key: `snippet:${snip.id}`,
+      type: 'snippet',
+      id: snip.id,
+      label: `${snip.label}（/${snip.slug}）`,
+      meta: '常用指令片段',
+      prompt: snip.prompt,
+    }))
+
+    return [
+      ...snippetItems,
+      ...actionItems,
+      ...workflowItems,
+      ...opsEntry,
+    ].slice(0, 10)
   }, [
     triggerMatch,
     agents,
@@ -185,6 +224,7 @@ const ScenarioComposer = ({
     quickActions,
     workflowTemplates,
     isOpsScenario,
+    snippets,
   ])
 
   const menuOpen = Boolean(triggerMatch && menuItems.length > 0)
@@ -208,6 +248,8 @@ const ScenarioComposer = ({
     } else if (item.type === 'project') {
       onProjectChange?.(item.id)
       onChange?.(cleaned)
+    } else if (item.type === 'snippet') {
+      onChange?.(`${cleaned}${item.prompt}`)
     } else if (item.type === 'workflow') {
       onOverrideWorkflowChange?.(item.id)
       onChange?.(cleaned)
@@ -254,6 +296,17 @@ const ScenarioComposer = ({
       }
     }
 
+    if (
+      event.key === 'ArrowUp' &&
+      !value &&
+      lastUserPrompt &&
+      !triggerMatch &&
+      event.currentTarget.selectionStart === 0
+    ) {
+      event.preventDefault()
+      onChange?.(lastUserPrompt)
+      return
+    }
     if (event.key === 'Tab' && !value.trim() && placeholder) {
       event.preventDefault()
       onChange?.(placeholder)
@@ -401,7 +454,18 @@ const ScenarioComposer = ({
         onClick={() => insertSymbol('/')}
       >
         <Workflow size={14} aria-hidden="true" />
-        <span>选择工作流或快捷动作（/）</span>
+        <span>选择工作流、片段或快捷动作（/）</span>
+      </button>
+      <button
+        type="button"
+        className="scenario-popover-item"
+        onClick={() => {
+          setPlusOpen(false)
+          setSnippetModalOpen(true)
+        }}
+      >
+        <Sparkles size={14} aria-hidden="true" />
+        <span>管理 / 指令片段…</span>
       </button>
       {isOpsScenario && (
         <button
@@ -614,6 +678,32 @@ const ScenarioComposer = ({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {queuedMessage && (
+            <div className="scenario-queue-bar">
+              <span className="thread-conv-queue-tag">待发队列</span>
+              <span className="thread-conv-queue-text" title={queuedMessage}>
+                {queuedMessage}
+              </span>
+              {onEditQueued && (
+                <button
+                  type="button"
+                  className="thread-conv-queue-btn"
+                  onClick={onEditQueued}
+                >
+                  编辑
+                </button>
+              )}
+              {onCancelQueued && (
+                <button
+                  type="button"
+                  className="thread-conv-queue-btn"
+                  onClick={onCancelQueued}
+                >
+                  取消
+                </button>
+              )}
+            </div>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -788,10 +878,24 @@ const ScenarioComposer = ({
                 </span>
               </Tooltip>
 
+              {isRunning && onCancelActive && (
+                <button
+                  type="button"
+                  className="scenario-stop-btn"
+                  aria-label="停止当前任务"
+                  title="停止当前任务"
+                  disabled={cancelling}
+                  onClick={() => void onCancelActive()}
+                >
+                  <Square size={11} fill="currentColor" aria-hidden="true" />
+                </button>
+              )}
+
               <button
                 type="button"
                 className="scenario-send-btn"
-                aria-label="发送指令"
+                aria-label={isRunning ? '加入待发队列' : '发送指令'}
+                title={isRunning ? '加入待发队列' : '发送指令'}
                 disabled={
                   (!value.trim() && attachedFiles.length === 0) || sending
                 }
@@ -834,6 +938,115 @@ const ScenarioComposer = ({
           )}
         </div>
       </div>
+
+      <Modal
+        open={snippetModalOpen}
+        title="管理 / 指令片段"
+        footer={null}
+        width={560}
+        onCancel={() => {
+          setSnippetModalOpen(false)
+          setSnippetDraft({ id: '', slug: '', label: '', prompt: '' })
+        }}
+      >
+        <div className="snippet-mgr">
+          <div className="snippet-mgr-list">
+            {snippets.map((snip) => (
+              <div key={snip.id} className="snippet-mgr-row">
+                <div className="snippet-mgr-meta">
+                  <strong>
+                    {snip.label} <code>/{snip.slug}</code>
+                  </strong>
+                  <span>{snip.prompt}</span>
+                </div>
+                <button
+                  type="button"
+                  className="wb-chip-btn"
+                  onClick={() => setSnippetDraft(snip)}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  className="wb-icon-btn"
+                  aria-label={`删除片段 ${snip.label}`}
+                  onClick={() => {
+                    const next = deletePromptSnippet(snippets, snip.id)
+                    setSnippets(next)
+                    savePromptSnippets(next)
+                  }}
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="snippet-mgr-form">
+            <Flex gap={8}>
+              <Input
+                size="small"
+                placeholder="短码（如 review）"
+                aria-label="指令短码"
+                value={snippetDraft.slug}
+                onChange={(e) =>
+                  setSnippetDraft((prev) => ({ ...prev, slug: e.target.value }))
+                }
+              />
+              <Input
+                size="small"
+                placeholder="显示名称（如 审代码）"
+                aria-label="指令名称"
+                value={snippetDraft.label}
+                onChange={(e) =>
+                  setSnippetDraft((prev) => ({
+                    ...prev,
+                    label: e.target.value,
+                  }))
+                }
+              />
+            </Flex>
+            <Input.TextArea
+              rows={3}
+              placeholder="输入插入到对话输入框的指令模板…"
+              aria-label="指令模板正文"
+              value={snippetDraft.prompt}
+              onChange={(e) =>
+                setSnippetDraft((prev) => ({ ...prev, prompt: e.target.value }))
+              }
+            />
+            <Flex gap={8} justify="flex-end">
+              {snippetDraft.id && (
+                <button
+                  type="button"
+                  className="wb-chip-btn"
+                  onClick={() =>
+                    setSnippetDraft({ id: '', slug: '', label: '', prompt: '' })
+                  }
+                >
+                  取消编辑
+                </button>
+              )}
+              <button
+                type="button"
+                className="wb-chip-btn is-primary"
+                disabled={
+                  !snippetDraft.slug.trim() ||
+                  !snippetDraft.label.trim() ||
+                  !snippetDraft.prompt.trim()
+                }
+                onClick={() => {
+                  const next = upsertPromptSnippet(snippets, snippetDraft)
+                  setSnippets(next)
+                  savePromptSnippets(next)
+                  setSnippetDraft({ id: '', slug: '', label: '', prompt: '' })
+                }}
+              >
+                {snippetDraft.id ? '保存修改' : '添加片段'}
+              </button>
+            </Flex>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

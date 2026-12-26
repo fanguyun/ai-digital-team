@@ -43,6 +43,8 @@ const baseResponse = {
     pageInfo: { endCursor: null, hasNextPage: false },
     totalCount: 1,
     statusCounts: [{ status: 'RUNNING', count: 1 }],
+    platformCounts: [{ key: 'codex', count: 1, runningCount: 1 }],
+    projectCounts: [{ key: 'flock-app', count: 1, runningCount: 1 }],
   },
   runtimeHealth: {
     database: { status: 'UP', message: null },
@@ -147,8 +149,10 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
 
     expect(screen.getByText('共 3 轮')).toBeInTheDocument()
     expect(screen.getByText('1.2K tokens')).toBeInTheDocument()
-    const initialCalls = (useQuery as jest.Mock).mock.calls
-    expect(initialCalls[0][1].variables).toMatchObject({
+    const dashboardCalls = (useQuery as jest.Mock).mock.calls.filter(
+      (call) => !call[1]?.skip
+    )
+    expect(dashboardCalls[0][1].variables).toMatchObject({
       groupByThread: true,
       skip: 0,
     })
@@ -156,7 +160,9 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
     fireEvent.click(screen.getByText('按轮次'))
 
     await waitFor(() => {
-      const calls = (useQuery as jest.Mock).mock.calls
+      const calls = (useQuery as jest.Mock).mock.calls.filter(
+        (call) => !call[1]?.skip
+      )
       const lastOptions = calls[calls.length - 1][1]
       expect(lastOptions.variables).toMatchObject({
         groupByThread: false,
@@ -182,8 +188,9 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
       expect(
         screen.queryByLabelText('筛选本地 Agent 工具')
       ).not.toBeInTheDocument()
+      expect(screen.getAllByLabelText('1 个运行中').length).toBeGreaterThan(0)
 
-      fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+      fireEvent.click(screen.getByRole('button', { name: /Codex/ }))
       await waitFor(() => {
         const calls = (useQuery as jest.Mock).mock.calls
         const lastOptions = calls[calls.length - 1][1]
@@ -193,7 +200,7 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
         })
       })
 
-      fireEvent.click(screen.getByRole('button', { name: '个人数字团队' }))
+      fireEvent.click(screen.getByRole('button', { name: /个人数字团队/ }))
       await waitFor(() => {
         const calls = (useQuery as jest.Mock).mock.calls
         const lastOptions = calls[calls.length - 1][1]

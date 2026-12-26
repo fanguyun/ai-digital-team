@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import {
   FolderGit2,
   Inbox,
@@ -12,6 +14,8 @@ import {
   Sun,
 } from 'lucide-react'
 
+import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
+
 export const WORKSPACE_VIEW_META = {
   overview: {
     label: '团队总览',
@@ -22,20 +26,20 @@ export const WORKSPACE_VIEW_META = {
     description: '进入 3D 办公室，查看岗位和当前任务',
   },
   tasks: {
-    label: '任务',
-    description: '创建、派发与验收本地 Agent 任务',
+    label: '运行记录 · 任务与归档',
+    description: '管理任务派发、审批确认、工作流与归档记录',
   },
   calendar: {
     label: '日程与待办',
     description: '读写本地 macOS 日历、管理待办排期，并一键指派数字员工协办',
   },
   runbooks: {
-    label: '场景快启',
+    label: '场景工作台',
     description: '按场景与项目对话式持续执行任务、运维快启与 AI 工作流',
   },
   runs: {
     label: '运行记录',
-    description: '追踪任务阶段、日志、模型与 Token 消耗',
+    description: '追踪执行线程、对话过程、阶段与 Token 消耗',
   },
   actions: {
     label: '待处理',
@@ -74,7 +78,10 @@ const WorkspaceTopbar = ({
   onRefresh,
   refreshing = false,
   onOpenSettings,
+  liveRuns = [],
+  onOpenLiveRun,
 }) => {
+  const [liveMenuOpen, setLiveMenuOpen] = useState(false)
   const currentMeta =
     WORKSPACE_VIEW_META[workspaceView] || WORKSPACE_VIEW_META.overview
 
@@ -163,13 +170,56 @@ const WorkspaceTopbar = ({
           </button>
         )}
 
-        <div
-          className={`status-chip tone-${systemState?.tone || 'idle'}`}
-          title={systemState?.label || '本地'}
-        >
-          <span className="pulse" aria-hidden="true" />
-          <span>{systemState?.label || '本地'}</span>
-        </div>
+        {liveRuns.length > 0 ? (
+          <div className="topbar-live-wrap">
+            <button
+              type="button"
+              className="status-chip tone-running topbar-live-trigger"
+              aria-expanded={liveMenuOpen}
+              onClick={() => setLiveMenuOpen((prev) => !prev)}
+            >
+              <span className="pulse" aria-hidden="true" />
+              <span>运行中 · {liveRuns.length}</span>
+            </button>
+            {liveMenuOpen && (
+              <div className="topbar-live-popover" role="menu">
+                {liveRuns.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    role="menuitem"
+                    className="topbar-live-item"
+                    onClick={() => {
+                      setLiveMenuOpen(false)
+                      onOpenLiveRun?.(run.id)
+                    }}
+                  >
+                    <AgentToolIcon tool={run.platform} size={13} />
+                    <div className="topbar-live-item-body">
+                      <strong>{run.title}</strong>
+                      <span>
+                        {[run.projectName, run.primaryAgent]
+                          .filter(Boolean)
+                          .join(' · ') || '执行中'}
+                      </span>
+                    </div>
+                    <small>
+                      {run.status === 'QUEUED' ? '排队中' : '运行中'}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            className={`status-chip tone-${systemState?.tone || 'idle'}`}
+            title={systemState?.label || '本地'}
+          >
+            <span className="pulse" aria-hidden="true" />
+            <span>{systemState?.label || '本地'}</span>
+          </div>
+        )}
 
         <button
           type="button"

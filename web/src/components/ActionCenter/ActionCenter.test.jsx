@@ -98,9 +98,11 @@ describe('inline actions', () => {
     const plan = jest.fn().mockResolvedValue({ data: {} })
     const review = jest.fn().mockResolvedValue({ data: {} })
     const refresh = jest.fn().mockResolvedValue({ data: {} })
-    // 组件按固定顺序调用三次 useMutation：执行方案 / 验收 / 刷新运行；
+    const archive = jest.fn().mockResolvedValue({ data: {} })
+    const archiveMany = jest.fn().mockResolvedValue({ data: {} })
+    // 组件按固定顺序调用五次 useMutation：执行方案 / 验收 / 刷新运行 / 归档 / 批量归档；
     // 用取模而不是一次性的队列，避免 StrictMode 二次渲染把顺序打乱
-    const order = [plan, review, refresh]
+    const order = [plan, review, refresh, archive, archiveMany]
     let index = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
@@ -108,7 +110,7 @@ describe('inline actions', () => {
       index += 1
       return [mutation, {}]
     })
-    return { plan, review, refresh }
+    return { plan, review, refresh, archive, archiveMany }
   }
 
   const task = (overrides) => ({
@@ -365,5 +367,78 @@ describe('inline actions', () => {
     render(<ActionCenter model={model} onNavigate={onNavigate} />)
     fireEvent.click(screen.getByRole('button', { name: '前往确认变更' }))
     expect(onNavigate).toHaveBeenCalledWith('runbooks', { runbookId: 'rb-99' })
+  })
+
+  it('展示巡检简报提醒并支持切换视图、进入场景追问、查看线程与标记已读', async () => {
+    const { useMutation } = require('@cedarjs/web')
+    const archiveFn = jest.fn().mockResolvedValue({ data: {} })
+    const archiveManyFn = jest.fn().mockResolvedValue({ data: {} })
+    let callIdx = 0
+    useMutation.mockReset()
+    useMutation.mockImplementation(() => {
+      const idx = callIdx % 5
+      callIdx += 1
+      if (idx === 3) return [archiveFn, {}]
+      if (idx === 4) return [archiveManyFn, {}]
+      return [jest.fn().mockResolvedValue({ data: {} }), {}]
+    })
+
+    const onOpenThread = jest.fn()
+    const onOpenRun = jest.fn()
+    const onRefresh = jest.fn()
+    const digests = [
+      {
+        id: 'dg-1',
+        taskId: 'task-dg-1',
+        threadKey: 'scenario:morning-brief',
+        scenarioName: '早间简报',
+        actionLabel: '定时巡检',
+        title: '早间健康巡检',
+        status: 'DONE',
+        tool: 'codex',
+        projectName: 'Flock 客户端',
+        summary: '服务全部正常，无异常重启',
+        latestRunId: 'run-dg-1',
+        createdAt: '2026-12-26T01:00:00Z',
+        updatedAt: '2026-12-26T01:05:00Z',
+      },
+    ]
+
+    render(
+      <ActionCenter
+        model={{
+          items: [],
+          counts: {
+            total: 0,
+            waiting: 0,
+            review: 0,
+            failed: 0,
+            stale: 0,
+            system: 0,
+          },
+        }}
+        digests={digests}
+        onNavigate={jest.fn()}
+        onOpenThread={onOpenThread}
+        onOpenRun={onOpenRun}
+        onRefresh={onRefresh}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '查看巡检简报' }))
+    expect(screen.getByText('早间健康巡检')).toBeInTheDocument()
+    expect(screen.getByText('服务全部正常，无异常重启')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '进入场景追问' }))
+    expect(onOpenThread).toHaveBeenCalledWith('scenario:morning-brief')
+
+    fireEvent.click(screen.getByRole('button', { name: '查看线程' }))
+    expect(onOpenRun).toHaveBeenCalledWith('run-dg-1')
+
+    fireEvent.click(screen.getByRole('button', { name: '标记已读' }))
+    await screen.findByText('已将该巡检简报标记为已读')
+    expect(archiveFn).toHaveBeenCalledWith({
+      variables: { id: 'task-dg-1' },
+    })
   })
 })

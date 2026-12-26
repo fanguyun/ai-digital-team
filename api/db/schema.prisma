@@ -442,8 +442,9 @@ model CalendarTodo {
   calendarTitle    String?   @db.VarChar(200)
   scheduledStartAt DateTime? @db.Timestamptz(3)
   scheduledEndAt   DateTime? @db.Timestamptz(3)
-  linkedTaskId     String?   @db.Uuid
-  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  linkedTaskId            String?   @db.Uuid
+  autoDispatchScenarioKey String?   @db.VarChar(80)
+  createdAt               DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
 
   @@index([status, updatedAt(sort: Desc)])
@@ -488,6 +489,7 @@ model Scenario {
   workflowTemplateKey String?           @db.VarChar(80)
   systemPrompt        String            @default("")
   quickActionsJson    String            @default("[]")
+  templateConfigJson  String            @default("{}")
   readOnly            Boolean           @default(false)
   builtin             Boolean           @default(false)
   sortOrder           Int               @default(100)

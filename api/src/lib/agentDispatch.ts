@@ -305,6 +305,7 @@ export const buildTaskCommand = ({
             path.join(resolvedTeamRoot, 'dsh/task-readonly.patch.yml'),
           ]
         : []),
+      ...(cleanResumeId ? ['--session-id', cleanResumeId] : []),
       '--json',
       prompt,
     ],

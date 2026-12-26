@@ -63,9 +63,36 @@ export const schema = gql`
     pathPrefixes: [String!]
   }
 
+  type LocalKnowledgeNote {
+    id: ID!
+    path: String!
+    title: String!
+    projectKey: String!
+    tags: [String!]!
+    excerpt: String!
+    content: String!
+    sourceType: String!
+    sourceRef: String!
+    createdAt: String!
+  }
+
+  input SaveLocalKnowledgeNoteInput {
+    title: String!
+    content: String!
+    projectKey: String
+    tags: [String!]
+    sourceType: String
+    sourceRef: String
+  }
+
   type Query {
     ragKnowledgeSource: RagKnowledgeSource! @requireAuth
     siyuanNotebooks: SiYuanNotebookList! @requireAuth
+    localKnowledgeNotes(
+      projectKey: String
+      query: String
+      limit: Int = 50
+    ): [LocalKnowledgeNote!]! @requireAuth
   }
 
   type Mutation {
@@ -75,5 +102,9 @@ export const schema = gql`
     "ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置"
     testRagKnowledgeSource(token: String): RagKnowledgeTest! @requireAuth
     clearRagKnowledgeSource: RagKnowledgeSource! @requireAuth
+    saveLocalKnowledgeNote(
+      input: SaveLocalKnowledgeNoteInput!
+    ): LocalKnowledgeNote! @requireAuth
+    deleteLocalKnowledgeNote(path: String!): Boolean! @requireAuth
   }
 `

@@ -26,7 +26,7 @@ export const buildResumeCommand = (tool, externalReference) => {
   if (tool === 'codex')
     return { sessionId, command: `codex resume ${sessionId}` }
   if (tool === 'deepseek-harness') {
-    return { sessionId, command: `dsh --resume ${sessionId}` }
+    return { sessionId, command: `dsh tui --resume ${sessionId}` }
   }
   if (tool === 'antigravity') {
     return { sessionId, command: `agy --resume ${sessionId}` }

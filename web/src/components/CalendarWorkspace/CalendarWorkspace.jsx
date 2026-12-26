@@ -96,6 +96,7 @@ export const CALENDAR_WORKSPACE_QUERY = gql`
         linkedTaskId
         linkedTaskStatus
         linkedTaskTitle
+        autoDispatchScenarioKey
         createdAt
         updatedAt
       }
@@ -108,6 +109,16 @@ export const CALENDAR_WORKSPACE_QUERY = gql`
     workspaceProjects {
       id
       name
+    }
+    scenarioWorkspace {
+      scenarios {
+        key
+        name
+        readOnly
+        templateConfig {
+          guardrailMode
+        }
+      }
     }
   }
 `
@@ -366,6 +377,7 @@ export default function CalendarWorkspace({
   const [newTodoDueDate, setNewTodoDueDate] = useState('')
   const [newTodoPriority, setNewTodoPriority] = useState('P1')
   const [newTodoMinutes, setNewTodoMinutes] = useState(30)
+  const [newTodoAutoScenario, setNewTodoAutoScenario] = useState(null)
   const [notice, setNotice] = useState(null)
   const [delegatedTask, setDelegatedTask] = useState(null)
 
@@ -411,6 +423,14 @@ export default function CalendarWorkspace({
   const todos = useMemo(() => workspace?.todos || [], [workspace])
   const freeSlots = useMemo(() => workspace?.freeSlots || [], [workspace])
   const projects = useMemo(() => data?.workspaceProjects || [], [data])
+  const readOnlyScenarios = useMemo(
+    () =>
+      (data?.scenarioWorkspace?.scenarios || []).filter(
+        (item) =>
+          item.readOnly || item.templateConfig?.guardrailMode === 'READ_ONLY'
+      ),
+    [data]
+  )
 
   const todayKey = useMemo(() => dayKeyOf(new Date()), [])
 
@@ -627,11 +647,15 @@ export default function CalendarWorkspace({
             priority: newTodoPriority,
             estimatedMinutes: newTodoMinutes,
             ...(dueAt ? { dueAt } : {}),
+            ...(newTodoAutoScenario
+              ? { autoDispatchScenarioKey: newTodoAutoScenario }
+              : {}),
           },
         },
       })
       setNewTodoTitle('')
       setNewTodoDueDate('')
+      setNewTodoAutoScenario(null)
       await refetch()
     } catch (err) {
       setNotice({ type: 'error', text: err.message || '新增待办失败' })
@@ -1271,6 +1295,21 @@ export default function CalendarWorkspace({
                 onChange={(e) => setNewTodoDueDate(e.target.value)}
                 style={{ width: 132 }}
               />
+              {readOnlyScenarios.length > 0 && (
+                <Select
+                  size="small"
+                  allowClear
+                  aria-label="到点自动触发只读场景"
+                  placeholder="到点触发场景（可选）"
+                  value={newTodoAutoScenario}
+                  onChange={(value) => setNewTodoAutoScenario(value || null)}
+                  style={{ minWidth: 152 }}
+                  options={readOnlyScenarios.map((sc) => ({
+                    value: sc.key,
+                    label: sc.name,
+                  }))}
+                />
+              )}
               <Button
                 size="small"
                 type="primary"
@@ -1356,6 +1395,9 @@ export default function CalendarWorkspace({
                       <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
                       {dueLabel && (
                         <Tag color={dueLabel.color}>{dueLabel.text}</Tag>
+                      )}
+                      {todo.autoDispatchScenarioKey && (
+                        <Tag>自动：{todo.autoDispatchScenarioKey}</Tag>
                       )}
                       <span className="task-muted" style={{ fontSize: 11.5 }}>
                         {todo.estimatedMinutes} 分钟

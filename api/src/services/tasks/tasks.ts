@@ -1431,8 +1431,10 @@ export const dispatchTask = async ({
         : null)
     const isNativeResumeFollowUp = Boolean(
       resumeSessionId &&
-        reworkNote &&
-        (tool === 'codex' || tool === 'antigravity')
+      reworkNote &&
+      (tool === 'codex' ||
+        tool === 'antigravity' ||
+        tool === 'deepseek-harness')
     )
     const prompt = isNativeResumeFollowUp
       ? [
@@ -2087,7 +2089,9 @@ export const deleteTasks = async ({
   })
   for (const row of rows) {
     if (NON_ARCHIVABLE_STATUSES.has(row.status as never)) {
-      throw new UserInputError(`任务「${row.title}」正在执行中，请先取消后再删除`)
+      throw new UserInputError(
+        `任务「${row.title}」正在执行中，请先取消后再删除`
+      )
     }
     if (row.workflow && ['RUNNING', 'QUEUED'].includes(row.workflow.status)) {
       throw new UserInputError(
@@ -2702,6 +2706,11 @@ if (
       logger.warn({ error }, 'role evaluation sweep failed')
     )
     await syncEvaluationTasks()
+    const { sweepScheduledScenarios } =
+      await import('src/services/scenarios/scenarios')
+    await sweepScheduledScenarios().catch((error) =>
+      logger.warn({ error }, 'scheduled scenario sweep failed')
+    )
   })
 }
 

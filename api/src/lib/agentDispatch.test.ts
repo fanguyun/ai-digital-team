@@ -290,6 +290,33 @@ describe('antigravity dispatch command', () => {
       readOnly: false,
       resumeSessionId: 'session-789',
     })
-    expect(dshCmd.args).toEqual(['--profile', 'headless', '--json', '继续'])
+    expect(dshCmd.args).toEqual([
+      '--profile',
+      'headless',
+      '--session-id',
+      'session-789',
+      '--json',
+      '继续',
+    ])
+
+    const dshReadOnlyCmd = buildTaskCommand({
+      tool: 'deepseek-harness',
+      bin: '/opt/dsh',
+      projectRoot: '/repo',
+      teamRoot: '/team',
+      prompt: '只读继续',
+      readOnly: true,
+      resumeSessionId: 'session-789',
+    })
+    expect(dshReadOnlyCmd.args).toEqual([
+      '--profile',
+      'headless',
+      '--patch',
+      '/team/dsh/task-readonly.patch.yml',
+      '--session-id',
+      'session-789',
+      '--json',
+      '只读继续',
+    ])
   })
 })

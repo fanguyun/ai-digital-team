@@ -9,9 +9,14 @@ import type {
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
-import { isVaultPath, resolveVaultFile } from 'src/lib/artifactVault'
+import {
+  isVaultPath,
+  readVaultOrRepoText,
+  resolveVaultFile,
+} from 'src/lib/artifactVault'
 import { db, lockTaskRun, storageProvider } from 'src/lib/db'
 import { syncDeepSeekSessions } from 'src/lib/deepseekSessionSync'
+import { listLocalKnowledgeNotes } from 'src/lib/localKnowledge'
 import { readTeamAgent, resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import { sessionIdFromLog } from 'src/lib/roleEvaluationSessions'
 import { publishTaskRun, type TaskRuntimePubSub } from 'src/lib/runtimeEvents'
@@ -68,10 +73,81 @@ type ThreadSummaryRow = {
   platform: string
   externalReference: string | null
   status: string
+  projectKey: string | null
+  projectName: string | null
+  task?: { projectId: string | null } | null
   startedAt: Date
   updatedAt: Date
   inputTokens: number | null
   outputTokens: number | null
+}
+
+type FacetEntry = {
+  key: string
+  count: number
+  runningCount: number
+}
+
+const sortFacetEntries = (entries: FacetEntry[]) =>
+  entries.sort((left, right) => {
+    const diff = right.count - left.count
+    if (diff !== 0) return diff
+    return left.key.localeCompare(right.key)
+  })
+
+const computeFacetCounts = (
+  items: Array<{
+    platform: string
+    canonicalProjectKey: string | null
+    status: string
+  }>,
+  selectedPlatform?: string,
+  selectedProjectKey?: string | null
+): { platformCounts: FacetEntry[]; projectCounts: FacetEntry[] } => {
+  const platformMap = new Map<string, FacetEntry>()
+  const projectMap = new Map<string, FacetEntry>()
+
+  for (const item of items) {
+    const isRunning = item.status === 'RUNNING'
+    if (
+      !selectedProjectKey ||
+      item.canonicalProjectKey === selectedProjectKey
+    ) {
+      const existing = platformMap.get(item.platform)
+      if (existing) {
+        existing.count += 1
+        if (isRunning) existing.runningCount += 1
+      } else {
+        platformMap.set(item.platform, {
+          key: item.platform,
+          count: 1,
+          runningCount: isRunning ? 1 : 0,
+        })
+      }
+    }
+
+    if (
+      item.canonicalProjectKey &&
+      (!selectedPlatform || item.platform === selectedPlatform)
+    ) {
+      const existing = projectMap.get(item.canonicalProjectKey)
+      if (existing) {
+        existing.count += 1
+        if (isRunning) existing.runningCount += 1
+      } else {
+        projectMap.set(item.canonicalProjectKey, {
+          key: item.canonicalProjectKey,
+          count: 1,
+          runningCount: isRunning ? 1 : 0,
+        })
+      }
+    }
+  }
+
+  return {
+    platformCounts: sortFacetEntries([...platformMap.values()]),
+    projectCounts: sortFacetEntries([...projectMap.values()]),
+  }
 }
 
 const extractServerThreadKey = (row: {
@@ -182,18 +258,54 @@ export const taskRuns = async (
     ? (filter.statuses as TaskRunStatusValue[])
     : undefined
 
+  const workspaceProjects =
+    (await db.workspaceProject?.findMany?.({
+      select: { id: true, key: true, name: true },
+    })) ?? []
+  const projectKeyById = new Map<string, string>()
+  const projectKeyByName = new Map<string, string>()
+  const projectKeySet = new Set<string>()
+  for (const proj of workspaceProjects) {
+    projectKeySet.add(proj.key)
+    projectKeyById.set(proj.id, proj.key)
+    if (proj.name) projectKeyByName.set(proj.name, proj.key)
+  }
+
+  const resolveRowProjectKey = (row: {
+    projectKey?: string | null
+    projectName?: string | null
+    task?: { projectId?: string | null } | null
+  }) => {
+    const rawKey = row.projectKey?.trim()
+    if (rawKey && projectKeySet.has(rawKey)) return rawKey
+    const rawName = row.projectName?.trim()
+    if (rawName && projectKeyByName.has(rawName)) {
+      return projectKeyByName.get(rawName) ?? null
+    }
+    const taskProjectId = row.task?.projectId?.trim()
+    if (taskProjectId && projectKeyById.has(taskProjectId)) {
+      return projectKeyById.get(taskProjectId) ?? null
+    }
+    return rawKey || null
+  }
+
+  const matchedProject = projectKey
+    ? workspaceProjects.find(
+        (proj) => proj.key === projectKey || proj.id === projectKey
+      )
+    : undefined
+  const targetProjectKey = matchedProject?.key ?? projectKey ?? null
+
   let projectWhere: Prisma.TaskRunWhereInput | undefined
   if (projectKey) {
-    const project = await db.workspaceProject?.findFirst?.({
-      where: { OR: [{ key: projectKey }, { id: projectKey }] },
-      select: { id: true, key: true, name: true },
-    })
-    projectWhere = project
+    projectWhere = matchedProject
       ? {
           OR: [
-            { projectKey: project.key },
-            ...(project.name ? [{ projectName: project.name }] : []),
-            { task: { projectId: project.id } },
+            { projectKey: matchedProject.key },
+            ...(matchedProject.name
+              ? [{ projectName: matchedProject.name }]
+              : []),
+            { task: { projectId: matchedProject.id } },
           ],
         }
       : { projectKey }
@@ -209,6 +321,12 @@ export const taskRuns = async (
         ],
       }
     : {}
+
+  // baseWhere 用于交叉分面计数（含 primaryAgent + search，不含 platform / projectKey / statuses）。
+  const baseWhere: Prisma.TaskRunWhereInput = {
+    ...(primaryAgent ? { primaryAgent } : {}),
+    ...(search ? { AND: [searchWhere] } : {}),
+  }
 
   const facetConditions: Prisma.TaskRunWhereInput[] = []
   if (projectWhere) facetConditions.push(projectWhere)
@@ -246,7 +364,7 @@ export const taskRuns = async (
 
   if (groupByThread) {
     const lightweightRows = (await db.taskRun.findMany({
-      where: facetWhere,
+      where: baseWhere,
       orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
@@ -254,6 +372,9 @@ export const taskRuns = async (
         platform: true,
         externalReference: true,
         status: true,
+        projectKey: true,
+        projectName: true,
+        task: { select: { projectId: true } },
         startedAt: true,
         updatedAt: true,
         inputTokens: true,
@@ -267,6 +388,7 @@ export const taskRuns = async (
       latestStartedAt: Date
       turnCount: number
       totalTokens: number
+      firstResolvedProjectKey: string | null
     }
 
     const threadMap = new Map<string, ServerThreadGroup>()
@@ -275,6 +397,7 @@ export const taskRuns = async (
       const tokens =
         (typeof row.inputTokens === 'number' ? row.inputTokens : 0) +
         (typeof row.outputTokens === 'number' ? row.outputTokens : 0)
+      const rowProjectKey = resolveRowProjectKey(row)
       const existing = threadMap.get(key)
       if (!existing) {
         threadMap.set(key, {
@@ -283,10 +406,14 @@ export const taskRuns = async (
           latestStartedAt: row.startedAt,
           turnCount: 1,
           totalTokens: tokens,
+          firstResolvedProjectKey: rowProjectKey,
         })
       } else {
         existing.turnCount += 1
         existing.totalTokens += tokens
+        if (!existing.firstResolvedProjectKey && rowProjectKey) {
+          existing.firstResolvedProjectKey = rowProjectKey
+        }
         if (row.startedAt.getTime() > existing.latestStartedAt.getTime()) {
           existing.latestStartedAt = row.startedAt
         }
@@ -296,25 +423,48 @@ export const taskRuns = async (
       }
     }
 
-    const allThreads = [...threadMap.values()].sort((left, right) => {
-      const timeDiff =
-        right.latestStartedAt.getTime() - left.latestStartedAt.getTime()
-      if (timeDiff !== 0) return timeDiff
-      return right.representative.id.localeCompare(left.representative.id)
+    const allThreads = [...threadMap.values()]
+      .map((thread) => ({
+        ...thread,
+        platform: thread.representative.platform,
+        canonicalProjectKey:
+          resolveRowProjectKey(thread.representative) ??
+          thread.firstResolvedProjectKey,
+        status: thread.representative.status,
+      }))
+      .sort((left, right) => {
+        const timeDiff =
+          right.latestStartedAt.getTime() - left.latestStartedAt.getTime()
+        if (timeDiff !== 0) return timeDiff
+        return right.representative.id.localeCompare(left.representative.id)
+      })
+
+    const { platformCounts, projectCounts } = computeFacetCounts(
+      allThreads,
+      platform,
+      targetProjectKey
+    )
+
+    const facetThreads = allThreads.filter((thread) => {
+      if (platform && thread.platform !== platform) return false
+      if (targetProjectKey && thread.canonicalProjectKey !== targetProjectKey) {
+        return false
+      }
+      return true
     })
 
     const statusCountLookup = new Map<string, number>()
-    for (const thread of allThreads) {
+    for (const thread of facetThreads) {
       const st = thread.representative.status
       statusCountLookup.set(st, (statusCountLookup.get(st) ?? 0) + 1)
     }
 
     const statusSet = statuses ? new Set<string>(statuses) : null
     const filteredThreads = statusSet
-      ? allThreads.filter((thread) =>
+      ? facetThreads.filter((thread) =>
           statusSet.has(thread.representative.status)
         )
-      : allThreads
+      : facetThreads
 
     const totalCount = filteredThreads.length
 
@@ -377,10 +527,12 @@ export const taskRuns = async (
         status,
         count: statusCountLookup.get(status) ?? 0,
       })),
+      platformCounts,
+      projectCounts,
     }
   }
 
-  const [rows, totalCount, statusGroups] = await Promise.all([
+  const [rows, totalCount, statusGroups, facetRows] = await Promise.all([
     db.taskRun.findMany({
       where,
       // 稳定排序：startedAt 不会被会话同步刷新，offset 分页不会漂移。
@@ -394,7 +546,26 @@ export const taskRuns = async (
       where: facetWhere,
       _count: { _all: true },
     }),
+    db.taskRun.findMany({
+      where: baseWhere,
+      select: {
+        platform: true,
+        status: true,
+        projectKey: true,
+        projectName: true,
+        task: { select: { projectId: true } },
+      },
+    }),
   ])
+  const { platformCounts, projectCounts } = computeFacetCounts(
+    facetRows.map((row) => ({
+      platform: row.platform,
+      canonicalProjectKey: resolveRowProjectKey(row),
+      status: row.status,
+    })),
+    platform,
+    targetProjectKey
+  )
   const hasNextPage = rows.length > pageSize
   const nodes = hasNextPage ? rows.slice(0, pageSize) : rows
   const lastNode = nodes.at(-1)
@@ -424,6 +595,8 @@ export const taskRuns = async (
       status,
       count: statusCountLookup.get(status) ?? 0,
     })),
+    platformCounts,
+    projectCounts,
   }
 }
 
@@ -877,6 +1050,127 @@ export const teamWeeklyReport = async (
       ? '当前统计周期还没有数字团队任务记录。'
       : `当前统计周期记录 ${periodTasks.length} 个任务，完成 ${completed.length} 个，失败 ${failed.length} 个，当前仍有 ${pendingTasks.length} 个事项待推进${deliverySummary}。`
 
+  const dayKeyLocal = (date: Date) => {
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, '0')
+    const d = String(date.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  const buildBreakdown = (
+    keyOf: (run: (typeof periodTasks)[number]) => string,
+    labelOf: (run: (typeof periodTasks)[number]) => string
+  ) => {
+    const map = new Map<
+      string,
+      {
+        key: string
+        label: string
+        threadKeys: Set<string>
+        turnCount: number
+        completedCount: number
+        failedCount: number
+        totalTokens: number
+      }
+    >()
+    for (const run of periodTasks) {
+      const key = keyOf(run)
+      const label = labelOf(run)
+      const tokens =
+        (typeof run.inputTokens === 'number' ? run.inputTokens : 0) +
+        (typeof run.outputTokens === 'number' ? run.outputTokens : 0)
+      const threadKey = extractServerThreadKey(run)
+      let bucket = map.get(key)
+      if (!bucket) {
+        bucket = {
+          key,
+          label,
+          threadKeys: new Set<string>(),
+          turnCount: 0,
+          completedCount: 0,
+          failedCount: 0,
+          totalTokens: 0,
+        }
+        map.set(key, bucket)
+      }
+      bucket.threadKeys.add(threadKey)
+      bucket.turnCount += 1
+      if (run.status === 'COMPLETED') bucket.completedCount += 1
+      if (run.status === 'FAILED') bucket.failedCount += 1
+      bucket.totalTokens += tokens
+    }
+    return [...map.values()]
+      .map((item) => {
+        const threadCount = item.threadKeys.size
+        return {
+          key: item.key,
+          label: item.label,
+          threadCount,
+          turnCount: item.turnCount,
+          completedCount: item.completedCount,
+          failedCount: item.failedCount,
+          totalTokens: item.totalTokens,
+          avgTurnsPerThread: threadCount
+            ? Math.round((item.turnCount / threadCount) * 10) / 10
+            : 0,
+        }
+      })
+      .sort(
+        (left, right) =>
+          right.totalTokens - left.totalTokens ||
+          right.threadCount - left.threadCount
+      )
+  }
+
+  const byPlatform = buildBreakdown(
+    (run) => run.platform,
+    (run) => run.platform
+  )
+  const projectBreakdown = buildBreakdown(
+    (run) => run.projectKey || 'unassigned',
+    (run) => run.projectName || run.projectKey || '未归属项目'
+  )
+
+  const dailyMap = new Map<
+    string,
+    {
+      date: string
+      threadKeys: Set<string>
+      turnCount: number
+      totalTokens: number
+    }
+  >()
+  const cursorDay = new Date(occurredAt.gte)
+  cursorDay.setHours(0, 0, 0, 0)
+  let dayGuard = 0
+  while (cursorDay < occurredAt.lt && dayGuard < 62) {
+    const dk = dayKeyLocal(cursorDay)
+    dailyMap.set(dk, {
+      date: dk,
+      threadKeys: new Set<string>(),
+      turnCount: 0,
+      totalTokens: 0,
+    })
+    cursorDay.setDate(cursorDay.getDate() + 1)
+    dayGuard += 1
+  }
+  for (const run of periodTasks) {
+    const dk = dayKeyLocal(run.startedAt)
+    const bucket = dailyMap.get(dk)
+    if (!bucket) continue
+    bucket.threadKeys.add(extractServerThreadKey(run))
+    bucket.turnCount += 1
+    bucket.totalTokens +=
+      (typeof run.inputTokens === 'number' ? run.inputTokens : 0) +
+      (typeof run.outputTokens === 'number' ? run.outputTokens : 0)
+  }
+  const dailyTrend = [...dailyMap.values()].map((item) => ({
+    date: item.date,
+    threadCount: item.threadKeys.size,
+    turnCount: item.turnCount,
+    totalTokens: item.totalTokens,
+  }))
+
   return {
     from: occurredAt.gte,
     to: occurredAt.lt,
@@ -894,6 +1188,9 @@ export const teamWeeklyReport = async (
     headline,
     delivery,
     contributions,
+    byPlatform,
+    byProject: projectBreakdown,
+    dailyTrend,
     completed: completed.slice(0, 12),
     failures: failed.slice(0, 8).map((task) => ({
       ...task,
@@ -1290,12 +1587,6 @@ export const continueRunSession = async ({
     throw new UserInputError('该运行记录没有可用的本地会话 ID，无法原线程续聊')
   }
 
-  if (run.platform === 'deepseek-harness') {
-    throw new UserInputError(
-      `DSH 外部会话暂不支持网页端 headless 续接，请在终端使用 dsh tui --resume ${sessionId}`
-    )
-  }
-
   const agentSlug = readTeamAgent(run.primaryAgent, repoRoot)
     ? run.primaryAgent
     : 'main-agent'
@@ -1327,4 +1618,189 @@ export const continueRunSession = async ({
     note: trimmed,
     resumeSessionIdOverride: sessionId,
   })
+}
+
+const EVIDENCE_DENY_SEGMENTS = [
+  '.git',
+  'node_modules',
+  '.env',
+  'backups',
+  'file-history',
+]
+
+const extractEvidenceStrings = (evidence: unknown): string[] => {
+  if (evidence == null) return []
+  if (typeof evidence === 'string') return [evidence]
+  if (Array.isArray(evidence)) return evidence.flatMap(extractEvidenceStrings)
+  if (typeof evidence !== 'object') return [String(evidence)]
+  return Object.values(evidence).flatMap(extractEvidenceStrings)
+}
+
+export const taskRunEvidenceContent = async ({
+  runId,
+  path: targetPath,
+}: {
+  runId: string
+  path: string
+}) => {
+  const trimmed = typeof targetPath === 'string' ? targetPath.trim() : ''
+  if (!trimmed) throw new UserInputError('缺少证据文件路径')
+
+  const run = await db.taskRun.findUnique({
+    where: { id: runId },
+    include: {
+      events: { select: { evidence: true } },
+      task: { include: { project: true } },
+    },
+  })
+  if (!run) throw new UserInputError('执行记录不存在')
+
+  const allowedPaths = new Set(
+    run.events
+      .flatMap((event) => extractEvidenceStrings(event.evidence))
+      .map((item) => item.trim())
+      .filter(Boolean)
+  )
+  if (!allowedPaths.has(trimmed)) {
+    throw new UserInputError('仅允许读取该运行记录已登记的证据文件')
+  }
+
+  let projectRoot = run.task?.project?.repoPath ?? null
+  if (!projectRoot && (run.projectKey || run.projectName)) {
+    const project = await db.workspaceProject?.findFirst?.({
+      where: {
+        OR: [
+          ...(run.projectKey ? [{ key: run.projectKey }] : []),
+          ...(run.projectName ? [{ name: run.projectName }] : []),
+        ],
+      },
+      select: { repoPath: true },
+    })
+    projectRoot = project?.repoPath ?? null
+  }
+
+  try {
+    return readVaultOrRepoText(trimmed, {
+      projectRoot,
+      repoRoot: resolveRepoRoot(),
+      denySegments: EVIDENCE_DENY_SEGMENTS,
+    })
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '读取证据文件失败'
+    )
+  }
+}
+
+const buildSearchSnippet = (content: string, query: string) => {
+  const flat = content.replace(/\s+/g, ' ').trim()
+  if (flat.length <= 100) return flat
+  const idx = flat.toLowerCase().indexOf(query.toLowerCase())
+  if (idx === -1) return `${flat.slice(0, 99)}…`
+  const start = Math.max(0, idx - 28)
+  const end = Math.min(flat.length, idx + query.length + 60)
+  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
+}
+
+export const workspaceSearch = async ({
+  query,
+  limit = 8,
+}: {
+  query: string
+  limit?: number | null
+}) => {
+  const trimmed = typeof query === 'string' ? query.trim() : ''
+  if (trimmed.length < 2) {
+    return { runs: [], messages: [], artifacts: [], knowledge: [] }
+  }
+  const take = Math.min(Math.max(Number(limit || 8), 1), 20)
+  const match = containsText(trimmed)
+
+  const [rawRuns, rawMessages, rawArtifacts] = await Promise.all([
+    db.taskRun?.findMany?.({
+      where: {
+        OR: [
+          { title: match },
+          { summary: match },
+          { primaryAgent: match },
+          { projectName: match },
+        ],
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: take * 3,
+      select: {
+        id: true,
+        taskId: true,
+        title: true,
+        platform: true,
+        externalReference: true,
+        status: true,
+        primaryAgent: true,
+        projectName: true,
+        summary: true,
+        updatedAt: true,
+      },
+    }) ?? [],
+    db.scenarioMessage?.findMany?.({
+      where: { content: match },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take,
+      select: {
+        id: true,
+        threadKey: true,
+        role: true,
+        content: true,
+        createdAt: true,
+      },
+    }) ?? [],
+    db.taskArtifact?.findMany?.({
+      where: { OR: [{ label: match }, { path: match }] },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take,
+      select: {
+        id: true,
+        taskId: true,
+        label: true,
+        path: true,
+        kind: true,
+        createdAt: true,
+      },
+    }) ?? [],
+  ])
+
+  const seenThreads = new Set<string>()
+  const runs = []
+  for (const run of rawRuns) {
+    const tKey = extractServerThreadKey(run)
+    if (seenThreads.has(tKey)) continue
+    seenThreads.add(tKey)
+    runs.push({
+      id: run.id,
+      title: run.title,
+      platform: run.platform,
+      status: run.status,
+      primaryAgent: run.primaryAgent,
+      projectName: run.projectName,
+      summary: run.summary,
+      updatedAt: run.updatedAt,
+    })
+    if (runs.length >= take) break
+  }
+
+  const messages = rawMessages.map((msg) => ({
+    id: msg.id,
+    threadKey: msg.threadKey,
+    role: msg.role,
+    snippet: buildSearchSnippet(msg.content, trimmed),
+    createdAt: msg.createdAt,
+  }))
+
+  let knowledge: ReturnType<typeof listLocalKnowledgeNotes> = []
+  try {
+    knowledge = listLocalKnowledgeNotes({ query: trimmed, limit: take })
+  } catch {
+    knowledge = []
+  }
+
+  return { runs, messages, artifacts: rawArtifacts, knowledge }
 }

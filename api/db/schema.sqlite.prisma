@@ -421,8 +421,9 @@ model CalendarTodo {
   calendarTitle    String?
   scheduledStartAt DateTime?
   scheduledEndAt   DateTime?
-  linkedTaskId     String?
-  createdAt        DateTime  @default(now())
+  linkedTaskId            String?
+  autoDispatchScenarioKey String?
+  createdAt               DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   @@index([status, updatedAt(sort: Desc)])
@@ -467,6 +468,7 @@ model Scenario {
   workflowTemplateKey String?
   systemPrompt        String            @default("")
   quickActionsJson    String            @default("[]")
+  templateConfigJson  String            @default("{}")
   readOnly            Boolean           @default(false)
   builtin             Boolean           @default(false)
   sortOrder           Int               @default(100)

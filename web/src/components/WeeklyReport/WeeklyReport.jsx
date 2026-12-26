@@ -16,6 +16,9 @@ import {
 
 import { useQuery } from '@cedarjs/web'
 
+import AgentToolIcon, {
+  formatToolLabel,
+} from 'src/components/AgentToolIcon/AgentToolIcon'
 import { TaskDetail } from 'src/components/TaskDetail/TaskDetail'
 import { formatTokenValue } from 'src/components/TaskDetail/taskDetailData'
 
@@ -84,6 +87,32 @@ const WEEKLY_REPORT_QUERY = gql`
         trackedWorkCount
         totalTokens
         tokenCoverage
+      }
+      byPlatform {
+        key
+        label
+        threadCount
+        turnCount
+        completedCount
+        failedCount
+        totalTokens
+        avgTurnsPerThread
+      }
+      byProject {
+        key
+        label
+        threadCount
+        turnCount
+        completedCount
+        failedCount
+        totalTokens
+        avgTurnsPerThread
+      }
+      dailyTrend {
+        date
+        threadCount
+        turnCount
+        totalTokens
       }
       completed {
         id
@@ -242,6 +271,7 @@ const WeeklyReport = ({ onOpenSidebar }) => {
     skip: !selectedTaskId,
     fetchPolicy: 'cache-and-network',
   })
+  const [trendMetric, setTrendMetric] = useState('tokens')
   const report = data?.teamWeeklyReport
   const meta = dimensionMeta[dimension]
   const periodLabel =
@@ -251,6 +281,23 @@ const WeeklyReport = ({ onOpenSidebar }) => {
   const maximumWork = Math.max(
     1,
     ...(report?.contributions || []).map((item) => item.workCount)
+  )
+  const platformRows = report?.byPlatform || []
+  const projectRows = report?.byProject || []
+  const trendRows = report?.dailyTrend || []
+  const maxTrendValue = Math.max(
+    1,
+    ...trendRows.map((item) =>
+      trendMetric === 'tokens' ? item.totalTokens : item.threadCount
+    )
+  )
+  const totalPlatformTokens = Math.max(
+    1,
+    platformRows.reduce((sum, item) => sum + item.totalTokens, 0)
+  )
+  const totalProjectTokens = Math.max(
+    1,
+    projectRows.reduce((sum, item) => sum + item.totalTokens, 0)
   )
 
   if (selectedTaskId) {
@@ -403,6 +450,125 @@ const WeeklyReport = ({ onOpenSidebar }) => {
               <small>输入与输出合计</small>
             </Card>
           </div>
+
+          <Card
+            className="weekly-section weekly-analytics-card"
+            title="成本与效能复盘"
+            extra={
+              <Segmented
+                size="small"
+                aria-label="趋势指标切换"
+                value={trendMetric}
+                onChange={setTrendMetric}
+                options={[
+                  { label: 'Token 消耗', value: 'tokens' },
+                  { label: '线程数', value: 'threads' },
+                ]}
+              />
+            }
+          >
+            {trendRows.length > 0 && (
+              <div
+                className="weekly-trend-chart"
+                role="img"
+                aria-label="每日趋势图"
+              >
+                {trendRows.map((day) => {
+                  const val =
+                    trendMetric === 'tokens' ? day.totalTokens : day.threadCount
+                  const heightPct =
+                    val > 0 ? Math.max(6, (val / maxTrendValue) * 100) : 2
+                  const label = day.date.slice(5)
+                  return (
+                    <div
+                      key={day.date}
+                      className="weekly-trend-col"
+                      title={`${day.date}：${day.threadCount} 线程 · ${day.turnCount} 轮 · ${Math.round(day.totalTokens).toLocaleString('zh-CN')} tokens`}
+                    >
+                      <div className="weekly-trend-track">
+                        <div
+                          className={`weekly-trend-bar${val > 0 ? ' has-value' : ''}`}
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      </div>
+                      <span>{label}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="weekly-analytics-grid">
+              <div className="weekly-analytics-panel">
+                <h4>本地 Agent 工具效能</h4>
+                {platformRows.length === 0 ? (
+                  <p className="weekly-empty">暂无工具记录。</p>
+                ) : (
+                  <div className="weekly-breakdown-list">
+                    {platformRows.map((item) => {
+                      const share = Math.round(
+                        (item.totalTokens / totalPlatformTokens) * 100
+                      )
+                      return (
+                        <div key={item.key} className="weekly-breakdown-row">
+                          <div className="weekly-breakdown-head">
+                            <span className="weekly-breakdown-name">
+                              <AgentToolIcon tool={item.key} size={13} />
+                              <strong>{formatToolLabel(item.key)}</strong>
+                            </span>
+                            <span className="weekly-breakdown-stat">
+                              {item.threadCount} 线程 · 均{' '}
+                              {item.avgTurnsPerThread} 轮 ·{' '}
+                              {Math.round(item.totalTokens).toLocaleString(
+                                'zh-CN'
+                              )}{' '}
+                              tokens
+                            </span>
+                          </div>
+                          <div className="weekly-share-track">
+                            <i style={{ width: `${share}%` }} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="weekly-analytics-panel">
+                <h4>工作区效能对比</h4>
+                {projectRows.length === 0 ? (
+                  <p className="weekly-empty">暂无工作区记录。</p>
+                ) : (
+                  <div className="weekly-breakdown-list">
+                    {projectRows.map((item) => {
+                      const share = Math.round(
+                        (item.totalTokens / totalProjectTokens) * 100
+                      )
+                      return (
+                        <div key={item.key} className="weekly-breakdown-row">
+                          <div className="weekly-breakdown-head">
+                            <strong>{item.label}</strong>
+                            <span className="weekly-breakdown-stat">
+                              {item.threadCount} 线程 · 完成{' '}
+                              {item.completedCount} / 失败 {item.failedCount} ·{' '}
+                              {Math.round(item.totalTokens).toLocaleString(
+                                'zh-CN'
+                              )}{' '}
+                              tokens
+                            </span>
+                          </div>
+                          <div className="weekly-share-track">
+                            <i style={{ width: `${share}%` }} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
 
           <Card
             className="weekly-section weekly-delivery"

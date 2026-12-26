@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   Alert,
@@ -31,7 +31,6 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Send,
   Trash2,
   X,
 } from 'lucide-react'
@@ -781,7 +780,10 @@ const TaskBoard = ({
   const { data: projectsData } = useQuery(BOARD_WORKSPACE_PROJECTS, {
     fetchPolicy: 'cache-first',
   })
-  const workspaceProjects = projectsData?.workspaceProjects || []
+  const workspaceProjects = useMemo(
+    () => projectsData?.workspaceProjects || [],
+    [projectsData]
+  )
 
   const [form] = Form.useForm()
   const [modalOpen, setModalOpen] = useState(false)
@@ -910,7 +912,10 @@ const TaskBoard = ({
         Notification.permission === 'granted' &&
         document.hidden
       ) {
-        new Notification(title, { body: agentName(task.agentSlug) })
+        const browserNotice = new Notification(title, {
+          body: agentName(task.agentSlug),
+        })
+        void browserNotice
       }
     }
     prevStatus.current = next
@@ -1031,30 +1036,33 @@ const TaskBoard = ({
     }
   }
 
-  const openCreate = (agentSlug = 'main-agent', prefill = null) => {
-    setEditing(null)
-    setTaskKind('normal')
-    const defaultProject = workspaceProjects[0]
-    form.setFieldsValue({
-      title: prefill?.title || '',
-      brief: prefill?.brief || '',
-      acceptance: prefill?.acceptance || '',
-      agentSlug,
-      priority: 'P1',
-      readOnly:
-        typeof prefill?.readOnly === 'boolean' ? prefill.readOnly : false,
-      useKnowledge:
-        typeof prefill?.useKnowledge === 'boolean'
-          ? prefill.useKnowledge
-          : true,
-      mode: prefill?.mode || 'auto',
-      projectId: prefill?.projectId || defaultProject?.id || undefined,
-      baseBranch:
-        prefill?.baseBranch || defaultProject?.defaultBranch || undefined,
-      isolationMode: 'worktree',
-    })
-    setModalOpen(true)
-  }
+  const openCreate = useCallback(
+    (agentSlug = 'main-agent', prefill = null) => {
+      setEditing(null)
+      setTaskKind('normal')
+      const defaultProject = workspaceProjects[0]
+      form.setFieldsValue({
+        title: prefill?.title || '',
+        brief: prefill?.brief || '',
+        acceptance: prefill?.acceptance || '',
+        agentSlug,
+        priority: 'P1',
+        readOnly:
+          typeof prefill?.readOnly === 'boolean' ? prefill.readOnly : false,
+        useKnowledge:
+          typeof prefill?.useKnowledge === 'boolean'
+            ? prefill.useKnowledge
+            : true,
+        mode: prefill?.mode || 'auto',
+        projectId: prefill?.projectId || defaultProject?.id || undefined,
+        baseBranch:
+          prefill?.baseBranch || defaultProject?.defaultBranch || undefined,
+        isolationMode: 'worktree',
+      })
+      setModalOpen(true)
+    },
+    [form, workspaceProjects]
+  )
 
   // 从岗位档案「用该角色发起任务」或命令面板快捷动作跳过来时，直接打开新建抽屉并预填
   useEffect(() => {
@@ -1387,7 +1395,7 @@ const TaskBoard = ({
           <p>布置任务、派发给本地 agent 执行，跑完在这里验收。</p>
         </div>
         <Flex gap={8} style={{ marginLeft: 'auto' }} align="center">
-          <label className="task-dispatch-tool">
+          <div className="task-dispatch-tool">
             <span>派发到</span>
             <Select
               aria-label="派发平台"
@@ -1396,7 +1404,7 @@ const TaskBoard = ({
               style={{ minWidth: 168 }}
               options={DISPATCH_TOOL_SELECT_OPTIONS}
             />
-          </label>
+          </div>
           <Select
             allowClear
             placeholder="全部岗位"
@@ -1641,7 +1649,9 @@ const TaskBoard = ({
                     </div>
                     <div
                       className="task-card-actions"
+                      role="presentation"
                       onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
                     >
                       {!task.workflow &&
                         !task.confirmation &&
@@ -1847,7 +1857,9 @@ const TaskBoard = ({
                   sourceTask.baseBranch
                     ? `- 基线分支：${sourceTask.baseBranch}`
                     : '',
-                  sourceTask.brief ? `\n## 原任务目标\n${sourceTask.brief}` : '',
+                  sourceTask.brief
+                    ? `\n## 原任务目标\n${sourceTask.brief}`
+                    : '',
                 ]
                   .filter(Boolean)
                   .join('\n'),
@@ -2547,7 +2559,8 @@ const TaskDetail = ({
             <p className="task-board-hint">{task.runs[0].continuationStatus}</p>
           )}
           <p className="task-board-hint">
-            代码性产物留在所属项目仓库；方案、工作流、报告等非代码产物保存在本地产物空间，不提交到项目 Git。
+            代码性产物留在所属项目仓库；方案、工作流、报告等非代码产物保存在本地产物空间，不提交到项目
+            Git。
             {artifactsRoot ? ` 本地目录：${artifactsRoot}` : ''}
           </p>
           <Segmented

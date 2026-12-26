@@ -6,11 +6,15 @@ import {
   Drawer,
   Flex,
   Input,
+  Modal,
   Popconfirm,
+  Select,
   Tag,
   Tooltip,
 } from 'antd'
 import {
+  ArrowDown,
+  BookmarkPlus,
   Bot,
   Briefcase,
   CalendarDays,
@@ -23,12 +27,13 @@ import {
   ExternalLink,
   FileText,
   FolderGit2,
-  Menu,
   PanelRight,
-  Plus,
+  Quote,
   Rocket,
-  Search,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
@@ -39,8 +44,14 @@ import { useMutation, useQuery } from '@cedarjs/web'
 import AgentToolIcon, {
   formatToolLabel,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
+import ConversationWorkbench, {
+  loadWorkbenchWidth,
+} from 'src/components/ConversationWorkbench/ConversationWorkbench'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 import RunbookCenter from 'src/components/RunbookCenter/RunbookCenter'
+import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeModal'
+import InlineRunTrace from 'src/components/ThreadConversation/InlineRunTrace'
+import ThreadConversationView from 'src/components/ThreadConversation/ThreadConversationView'
 
 import ScenarioComposer from './ScenarioComposer'
 import ScenarioEditorDrawer from './ScenarioEditorDrawer'
@@ -49,6 +60,22 @@ import {
   parseAssistantReply,
   shouldClampMarkdown,
 } from './scenarioMessageFormat'
+import ScenarioThreadSidebar from './ScenarioThreadSidebar'
+import {
+  loadThreadPrefs,
+  removeThreadPref,
+  renameThread,
+  saveThreadPrefs,
+  togglePinThread,
+} from './threadPrefs'
+
+const parseProjectIdFromThreadKey = (threadKey) => {
+  const key = String(threadKey || '')
+  if (!key.startsWith('project:')) return undefined
+  const rest = key.slice('project:'.length)
+  const colonIdx = rest.indexOf(':')
+  return (colonIdx === -1 ? rest : rest.slice(0, colonIdx)) || undefined
+}
 
 export const SCENARIO_WORKSPACE_QUERY = gql`
   query ScenarioWorkspaceData {
@@ -73,6 +100,35 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
           prompt
           kind
         }
+        templateConfig {
+          guardrailMode
+          confirmNotice
+          parameters {
+            key
+            label
+            type
+            placeholder
+            defaultValue
+            options
+            required
+          }
+          agentChain {
+            agentSlug
+            name
+            goal
+          }
+          schedule {
+            enabled
+            frequency
+            hour
+            minute
+            weekday
+            intervalHours
+            prompt
+            lastRunAt
+            lastRunKey
+          }
+        }
         readOnly
         builtin
         sortOrder
@@ -92,6 +148,34 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
         lastMessagePreview
         lastActivityAt
         activeTaskCount
+        threads {
+          threadKey
+          title
+          projectId
+          source
+          platform
+          runId
+          taskId
+          status
+          lastMessagePreview
+          lastActivityAt
+          activeTaskCount
+          messageCount
+        }
+      }
+      standaloneThreads {
+        threadKey
+        title
+        projectId
+        source
+        platform
+        runId
+        taskId
+        status
+        lastMessagePreview
+        lastActivityAt
+        activeTaskCount
+        messageCount
       }
     }
     workspaceProjects {
@@ -138,6 +222,35 @@ export const SCENARIO_THREAD_QUERY = gql`
           label
           prompt
           kind
+        }
+        templateConfig {
+          guardrailMode
+          confirmNotice
+          parameters {
+            key
+            label
+            type
+            placeholder
+            defaultValue
+            options
+            required
+          }
+          agentChain {
+            agentSlug
+            name
+            goal
+          }
+          schedule {
+            enabled
+            frequency
+            hour
+            minute
+            weekday
+            intervalHours
+            prompt
+            lastRunAt
+            lastRunKey
+          }
         }
         readOnly
         builtin
@@ -215,6 +328,28 @@ const SAVE_SCENARIO = gql`
 const DELETE_SCENARIO = gql`
   mutation DeleteScenario($id: ID!) {
     deleteScenario(id: $id)
+  }
+`
+
+const CANCEL_SCENARIO_TASK = gql`
+  mutation CancelScenarioTask($id: ID!) {
+    cancelTask(id: $id) {
+      id
+      status
+    }
+  }
+`
+
+const CONTINUE_LOCAL_RUN_SESSION = gql`
+  mutation ContinueLocalRunInScenario(
+    $runId: ID!
+    $prompt: String!
+    $readOnly: Boolean
+  ) {
+    continueRunSession(runId: $runId, prompt: $prompt, readOnly: $readOnly) {
+      id
+      status
+    }
   }
 `
 
@@ -357,20 +492,6 @@ const renderScenarioIcon = (iconName, size = 16) => {
   }
 }
 
-const formatRelativeTime = (value) => {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  const diffMin = Math.floor((Date.now() - date.getTime()) / 60000)
-  if (diffMin < 1) return '刚刚'
-  if (diffMin < 60) return `${diffMin}分钟`
-  const diffHour = Math.floor(diffMin / 60)
-  if (diffHour < 24) return `${diffHour}小时`
-  const diffDay = Math.floor(diffHour / 24)
-  if (diffDay < 30) return `${diffDay}天`
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
 const formatClockTime = (value) => {
   const date = value ? new Date(value) : new Date()
   if (Number.isNaN(date.getTime())) return ''
@@ -385,10 +506,18 @@ const ScenarioWorkspace = ({
   onOpenOpsPresets,
   openRunbookId = null,
   onOpenRunbookHandled,
+  openThreadKey = null,
+  onOpenThreadHandled,
   onOpenTask,
 }) => {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeThreadKey, setActiveThreadKey] = useState('scenario:main-chat')
+
+  useEffect(() => {
+    if (!openThreadKey) return
+    setActiveThreadKey(openThreadKey)
+    onOpenThreadHandled?.()
+  }, [openThreadKey, onOpenThreadHandled])
   const [draftInput, setDraftInput] = useState('')
   const [selectedTool, setSelectedTool] = useState('codex')
   const [selectedMode, setSelectedMode] = useState('auto')
@@ -399,13 +528,38 @@ const ScenarioWorkspace = ({
   const [overrideWorkflowKey, setOverrideWorkflowKey] = useState(null)
   const [errorBanner, setErrorBanner] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [workbenchTab, setWorkbenchTab] = useState('overview')
+  const [workbenchWidth, setWorkbenchWidth] = useState(() =>
+    loadWorkbenchWidth(420)
+  )
+  const [selectedWorkbenchArtifact, setSelectedWorkbenchArtifact] =
+    useState(null)
+  const [draftThreads, setDraftThreads] = useState([])
+  const [threadPrefs, setThreadPrefs] = useState(() => loadThreadPrefs())
+  const [localRunDraft, setLocalRunDraft] = useState('')
+  const [workbenchRefreshNonce, setWorkbenchRefreshNonce] = useState(0)
+  const prevActivityRunningRef = useRef(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingScenario, setEditingScenario] = useState(null)
   const [k8sPanelOpen, setK8sPanelOpen] = useState(false)
+  const [paramDrawerOpen, setParamDrawerOpen] = useState(false)
+  const [paramBasePrompt, setParamBasePrompt] = useState('')
+  const [paramActionLabel, setParamActionLabel] = useState(null)
+  const [paramValues, setParamValues] = useState({})
+  const [paramExtraNote, setParamExtraNote] = useState('')
+  const [confirmPayload, setConfirmPayload] = useState(null)
+  const [kbDraft, setKbDraft] = useState(null)
   const [k8sDrawerWidth, setK8sDrawerWidth] = useState('min(1080px, 92vw)')
   const [expandedTaskOutputs, setExpandedTaskOutputs] = useState({})
   const [expandedReports, setExpandedReports] = useState({})
   const [copiedMsgId, setCopiedMsgId] = useState(null)
+  const [queuedMessage, setQueuedMessage] = useState('')
+  const prevHasActiveTaskRef = useRef(false)
+  const [isNearBottom, setIsNearBottom] = useState(true)
+  const messagesContainerRef = useRef(null)
+  const isNearBottomRef = useRef(true)
+  const prevMsgCountRef = useRef(0)
+  const prevThreadKeyRef = useRef(null)
   const messagesEndRef = useRef(null)
   const workspaceRef = useRef(null)
   const scenarioSidebarRef = useRef(null)
@@ -481,6 +635,23 @@ const ScenarioWorkspace = ({
     () => workspaceData?.scenarioWorkspace?.projectThreads || [],
     [workspaceData]
   )
+  const standaloneThreads = useMemo(
+    () => workspaceData?.scenarioWorkspace?.standaloneThreads || [],
+    [workspaceData]
+  )
+
+  // Drop draft threads once persisted messages exist in workspace response
+  useEffect(() => {
+    if (draftThreads.length === 0) return
+    const persistedKeys = new Set(standaloneThreads.map((t) => t.threadKey))
+    for (const pt of projectThreads) {
+      for (const t of pt.threads || []) persistedKeys.add(t.threadKey)
+    }
+    setDraftThreads((prev) => {
+      const next = prev.filter((d) => !persistedKeys.has(d.threadKey))
+      return next.length === prev.length ? prev : next
+    })
+  }, [projectThreads, standaloneThreads, draftThreads.length])
   const workspaceProjects = useMemo(
     () => workspaceData?.workspaceProjects || [],
     [workspaceData]
@@ -507,27 +678,70 @@ const ScenarioWorkspace = ({
     }
   }, [scenarios, activeThreadKey])
 
+  const activeLocalRun = useMemo(() => {
+    if (!activeThreadKey.startsWith('run:')) return null
+    const standaloneHit = standaloneThreads.find(
+      (item) => item.threadKey === activeThreadKey
+    )
+    if (standaloneHit) return standaloneHit
+    for (const pt of projectThreads) {
+      const hit = (pt.threads || []).find(
+        (item) => item.threadKey === activeThreadKey
+      )
+      if (hit) return hit
+    }
+    return null
+  }, [activeThreadKey, projectThreads, standaloneThreads])
+
+  const isLocalRunThread = Boolean(activeThreadKey.startsWith('run:'))
+
   const activeScenario = useMemo(() => {
     if (!activeThreadKey.startsWith('scenario:')) return null
     const targetKey = activeThreadKey.slice('scenario:'.length)
     return scenarios.find((item) => item.key === targetKey) || null
   }, [scenarios, activeThreadKey])
 
+  const activeScenarioId = activeScenario?.id
+  const activeScenarioDefaultTool = activeScenario?.defaultTool
+  const activeScenarioReadOnly = activeScenario?.readOnly
+  const activeScenarioGuardrail =
+    activeScenario?.templateConfig?.guardrailMode || 'NONE'
+  const activeScenarioDefaultProjectId = activeScenario?.defaultProjectId
+
   useEffect(() => {
-    if (activeScenario) {
-      setSelectedTool(activeScenario.defaultTool || 'codex')
-      setSelectedMode(activeScenario.readOnly ? 'readonly' : 'auto')
-      setSelectedProjectId(activeScenario.defaultProjectId || undefined)
+    if (activeScenarioId) {
+      setSelectedTool(activeScenarioDefaultTool || 'codex')
+      setSelectedMode(
+        activeScenarioGuardrail === 'READ_ONLY' || activeScenarioReadOnly
+          ? 'readonly'
+          : 'auto'
+      )
+      setSelectedProjectId(activeScenarioDefaultProjectId || undefined)
     } else if (activeThreadKey.startsWith('project:')) {
-      setSelectedProjectId(activeThreadKey.slice('project:'.length))
+      setSelectedProjectId(parseProjectIdFromThreadKey(activeThreadKey))
       setSelectedMode('readonly')
+    } else if (activeThreadKey.startsWith('thread:')) {
+      setSelectedProjectId(undefined)
+      setSelectedMode('auto')
+    } else if (activeThreadKey.startsWith('run:')) {
+      setSelectedProjectId(activeLocalRun?.projectId || undefined)
     }
     setContinueTask(null)
     setAttachedFiles([])
     setOverrideAgentSlug(null)
     setOverrideWorkflowKey(null)
     setErrorBanner('')
-  }, [activeThreadKey, activeScenario?.id])
+    setParamDrawerOpen(false)
+    setConfirmPayload(null)
+  }, [
+    activeThreadKey,
+    activeScenarioId,
+    activeScenarioDefaultTool,
+    activeScenarioReadOnly,
+    activeScenarioGuardrail,
+    activeScenarioDefaultProjectId,
+    activeLocalRun?.projectId,
+  ])
 
   const {
     data: threadData,
@@ -535,7 +749,7 @@ const ScenarioWorkspace = ({
     refetch: refetchThread,
   } = useQuery(SCENARIO_THREAD_QUERY, {
     variables: { threadKey: activeThreadKey, limit: 80 },
-    skip: !activeThreadKey,
+    skip: !activeThreadKey || isLocalRunThread,
     fetchPolicy: 'cache-and-network',
   })
 
@@ -554,10 +768,42 @@ const ScenarioWorkspace = ({
   }, [hasActiveTask, activeThreadKey, refetchThread, refetchWorkspace])
 
   useEffect(() => {
+    const count = thread?.messages?.length || 0
+    const threadChanged = prevThreadKeyRef.current !== activeThreadKey
+    const countIncreased = count > prevMsgCountRef.current
+    prevThreadKeyRef.current = activeThreadKey
+    prevMsgCountRef.current = count
+
+    if (
+      (threadChanged || isNearBottomRef.current) &&
+      (threadChanged || countIncreased)
+    ) {
+      if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+        messagesEndRef.current.scrollIntoView({
+          behavior: threadChanged ? 'auto' : 'smooth',
+        })
+      }
+      isNearBottomRef.current = true
+      setIsNearBottom(true)
+    }
+  }, [thread?.messages?.length, activeThreadKey])
+
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current
+    if (!el) return
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    const near = distance <= 120
+    isNearBottomRef.current = near
+    setIsNearBottom(near)
+  }
+
+  const handleJumpToBottom = () => {
+    isNearBottomRef.current = true
+    setIsNearBottom(true)
     if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [thread?.messages?.length, activeThreadKey])
+  }
 
   const [saveScenarioMutation, { loading: savingScenario }] =
     useMutation(SAVE_SCENARIO)
@@ -567,27 +813,104 @@ const ScenarioWorkspace = ({
     SEND_SCENARIO_MESSAGE
   )
   const [clearThreadMutation] = useMutation(CLEAR_SCENARIO_THREAD)
+  const [cancelTaskMutation, { loading: cancellingTask }] =
+    useMutation(CANCEL_SCENARIO_TASK)
+  const [continueRunSessionMutation] = useMutation(CONTINUE_LOCAL_RUN_SESSION)
 
-  const filteredScenarios = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return scenarios
-    return scenarios.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        (item.lastMessagePreview || '').toLowerCase().includes(q)
-    )
-  }, [scenarios, searchQuery])
+  const activeRunningTask = useMemo(
+    () =>
+      thread?.tasks?.find((item) => ACTIVE_STATUS_SET.has(item.status)) || null,
+    [thread?.tasks]
+  )
 
-  const filteredProjects = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return projectThreads
-    return projectThreads.filter(
-      (item) =>
-        item.projectName.toLowerCase().includes(q) ||
-        item.defaultBranch.toLowerCase().includes(q)
+  const lastUserPrompt = useMemo(() => {
+    const list = thread?.messages || []
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].role === 'user' && list[i].content?.trim()) {
+        return list[i].content.trim()
+      }
+    }
+    return ''
+  }, [thread?.messages])
+
+  const handleCancelActiveTask = async () => {
+    if (!activeRunningTask) return
+    try {
+      await cancelTaskMutation({ variables: { id: activeRunningTask.id } })
+      await refetchThread()
+      await refetchWorkspace()
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : '停止任务失败')
+    }
+  }
+
+  const handleCreateThread = (projectId = null) => {
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    const nextKey = projectId
+      ? `project:${projectId}:${suffix}`
+      : `thread:${suffix}`
+    const draft = {
+      threadKey: nextKey,
+      title: '新线程',
+      projectId: projectId || null,
+      createdAt: new Date().toISOString(),
+      lastActivityAt: new Date().toISOString(),
+      activeTaskCount: 0,
+    }
+    setDraftThreads((prev) => [draft, ...prev])
+    setActiveThreadKey(nextKey)
+    setContinueTask(null)
+    setDraftInput('')
+    setAttachedFiles([])
+    setSelectedProjectId(projectId || undefined)
+  }
+
+  const handleDeleteThread = async (threadKey) => {
+    const isDraft = draftThreads.some((item) => item.threadKey === threadKey)
+    if (isDraft) {
+      setDraftThreads((prev) =>
+        prev.filter((item) => item.threadKey !== threadKey)
+      )
+    } else {
+      try {
+        await clearThreadMutation({ variables: { threadKey } })
+        await refetchWorkspace()
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : '删除线程失败')
+        return
+      }
+    }
+    setDraftThreads((prev) =>
+      prev.filter((item) => item.threadKey !== threadKey)
     )
-  }, [projectThreads, searchQuery])
+    setThreadPrefs((prev) => {
+      const next = removeThreadPref(prev, threadKey)
+      saveThreadPrefs(next)
+      return next
+    })
+    if (activeThreadKey === threadKey) {
+      const fallback = scenarios[0]
+        ? `scenario:${scenarios[0].key}`
+        : standaloneThreads.find((t) => t.threadKey !== threadKey)?.threadKey
+      if (fallback) setActiveThreadKey(fallback)
+    }
+  }
+
+  const handleTogglePinThread = (threadKey) => {
+    setThreadPrefs((prev) => {
+      const next = togglePinThread(prev, threadKey)
+      saveThreadPrefs(next)
+      return next
+    })
+  }
+
+  const handleRenameThread = (threadKey, newTitle) => {
+    setThreadPrefs((prev) => {
+      const next = renameThread(prev, threadKey, newTitle)
+      saveThreadPrefs(next)
+      return next
+    })
+  }
 
   const currentQuickActions = useMemo(() => {
     if (activeScenario) return activeScenario.quickActions || []
@@ -630,22 +953,61 @@ const ScenarioWorkspace = ({
     await refetchWorkspace()
   }
 
-  const handleSend = async (overrideContent, actionLabel = null) => {
-    const rawText = (overrideContent ?? draftInput).trim()
-    const hasFiles = overrideContent === undefined && attachedFiles.length > 0
-    if ((!rawText && !hasFiles) || sending) return
-    const fileAppendix = hasFiles
-      ? `\n\n附件文件：\n${attachedFiles.map((f) => `- ${f.path}`).join('\n')}`
-      : ''
-    const text = hasFiles
-      ? `${rawText || '请结合以下本地文件进行分析处理：'}${fileAppendix}`
-      : rawText
-    setErrorBanner('')
-    if (overrideContent === undefined) {
-      setDraftInput('')
+  const templateConfig = activeScenario?.templateConfig || {
+    guardrailMode: 'NONE',
+    confirmNotice: '',
+    parameters: [],
+    agentChain: [],
+  }
+  const templateParams = templateConfig.parameters || []
+  const templateChain = templateConfig.agentChain || []
+  const isReadOnlyLocked = templateConfig.guardrailMode === 'READ_ONLY'
+  const requiresConfirm = templateConfig.guardrailMode === 'REQUIRE_CONFIRM'
+
+  const previewRenderedPrompt = (basePrompt, values, extraNote = '') => {
+    const base = (basePrompt || '').trim() || `请执行场景「${currentTitle}」`
+    const referenced = new Set()
+    const replaced = base.replace(
+      /\{\{\s*([a-zA-Z][a-zA-Z0-9_-]{0,31})\s*\}\}/g,
+      (match, key) => {
+        if (!templateParams.some((p) => p.key === key)) return match
+        referenced.add(key)
+        return (values?.[key] ?? '').trim() || match
+      }
+    )
+    const extras = templateParams
+      .filter((p) => !referenced.has(p.key) && (values?.[p.key] ?? '').trim())
+      .map((p) => `- ${p.label}：${values[p.key].trim()}`)
+    const parts = [replaced]
+    if (extras.length) parts.push(`## 参数输入\n${extras.join('\n')}`)
+    if (extraNote.trim()) parts.push(`## 补充要求\n${extraNote.trim()}`)
+    return parts.join('\n\n')
+  }
+
+  const openParamDrawer = (basePrompt = '', actionLabel = null) => {
+    const initialValues = {}
+    for (const param of templateParams) {
+      initialValues[param.key] = param.defaultValue || ''
     }
-    const readOnly = selectedMode === 'readonly'
+    setParamValues(initialValues)
+    setParamBasePrompt(basePrompt)
+    setParamActionLabel(actionLabel)
+    setParamExtraNote('')
+    setParamDrawerOpen(true)
+  }
+
+  const dispatchMessage = async ({
+    text,
+    actionLabel = null,
+    parameterValues = null,
+    confirmed = false,
+    clearDraft = false,
+    hasFiles = false,
+  }) => {
+    const readOnly = isReadOnlyLocked ? true : selectedMode === 'readonly'
     const mode = selectedMode === 'plan' ? 'plan' : 'auto'
+    setErrorBanner('')
+    if (clearDraft) setDraftInput('')
     try {
       await sendMessageMutation({
         variables: {
@@ -660,6 +1022,8 @@ const ScenarioWorkspace = ({
             continueTaskId: continueTask?.id || null,
             workflowTemplateKey: overrideWorkflowKey || null,
             actionLabel,
+            parameterValues: parameterValues || undefined,
+            confirmed: confirmed || undefined,
           },
         },
       })
@@ -667,11 +1031,95 @@ const ScenarioWorkspace = ({
       if (hasFiles) setAttachedFiles([])
       setOverrideAgentSlug(null)
       setOverrideWorkflowKey(null)
+      setParamDrawerOpen(false)
       await Promise.all([refetchThread(), refetchWorkspace()])
     } catch (error) {
       setErrorBanner(error instanceof Error ? error.message : '发送执行失败')
-      if (overrideContent === undefined) setDraftInput(rawText)
+      if (clearDraft) setDraftInput(text)
     }
+  }
+
+  const handleSend = async (
+    overrideContent,
+    actionLabel = null,
+    parameterValues = null
+  ) => {
+    const rawText = (overrideContent ?? draftInput).trim()
+    const hasFiles = overrideContent === undefined && attachedFiles.length > 0
+    if ((!rawText && !hasFiles) || sending) return
+    const fileAppendix = hasFiles
+      ? `\n\n附件文件：\n${attachedFiles.map((f) => `- ${f.path}`).join('\n')}`
+      : ''
+    const text = hasFiles
+      ? `${rawText || '请结合以下本地文件进行分析处理：'}${fileAppendix}`
+      : rawText
+
+    if (overrideContent === undefined && hasActiveTask && !actionLabel) {
+      setQueuedMessage(text)
+      setDraftInput('')
+      if (hasFiles) setAttachedFiles([])
+      return
+    }
+
+    if (requiresConfirm) {
+      setConfirmPayload({
+        text,
+        previewText: parameterValues
+          ? previewRenderedPrompt(text, parameterValues)
+          : text,
+        actionLabel,
+        parameterValues,
+        clearDraft: overrideContent === undefined,
+        hasFiles,
+      })
+      return
+    }
+
+    await dispatchMessage({
+      text,
+      actionLabel,
+      parameterValues,
+      confirmed: false,
+      clearDraft: overrideContent === undefined,
+      hasFiles,
+    })
+  }
+
+  const dispatchMessageRef = useRef(dispatchMessage)
+  dispatchMessageRef.current = dispatchMessage
+
+  useEffect(() => {
+    const wasActive = prevHasActiveTaskRef.current
+    prevHasActiveTaskRef.current = hasActiveTask
+    if (wasActive && !hasActiveTask && queuedMessage && !sending) {
+      const next = queuedMessage
+      setQueuedMessage('')
+      void dispatchMessageRef.current({
+        text: next,
+        actionLabel: null,
+        parameterValues: null,
+        confirmed: false,
+        clearDraft: false,
+        hasFiles: false,
+      })
+    }
+  }, [hasActiveTask, queuedMessage, sending])
+
+  const handleSubmitParamDrawer = async () => {
+    const missing = templateParams.filter(
+      (p) => p.required && !(paramValues[p.key] || '').trim()
+    )
+    if (missing.length > 0) {
+      setErrorBanner(
+        `请先填写必填参数：${missing.map((p) => p.label).join('、')}`
+      )
+      return
+    }
+    const baseText = paramBasePrompt.trim() || `请执行场景「${currentTitle}」`
+    const finalText = paramExtraNote.trim()
+      ? `${baseText}\n\n## 补充要求\n${paramExtraNote.trim()}`
+      : baseText
+    await handleSend(finalText, paramActionLabel, paramValues)
   }
 
   const handleQuickAction = (action) => {
@@ -684,6 +1132,13 @@ const ScenarioWorkspace = ({
       return
     }
     if (action.prompt?.trim()) {
+      if (
+        templateParams.length > 0 &&
+        /\{\{\s*[a-zA-Z][a-zA-Z0-9_-]{0,31}\s*\}\}/.test(action.prompt)
+      ) {
+        openParamDrawer(action.prompt, action.label)
+        return
+      }
       void handleSend(action.prompt, action.label)
     }
   }
@@ -706,9 +1161,34 @@ const ScenarioWorkspace = ({
     }))
   }
 
-  const currentTitle = thread?.title || activeScenario?.name || '场景工作台'
-  const currentSubtitle =
-    thread?.subtitle || activeScenario?.description || '持续对话与受控执行'
+  const isCurrentActivityRunning = isLocalRunThread
+    ? ACTIVE_STATUS_SET.has(activeLocalRun?.status)
+    : hasActiveTask
+
+  useEffect(() => {
+    const wasRunning = prevActivityRunningRef.current
+    prevActivityRunningRef.current = isCurrentActivityRunning
+    if (wasRunning && !isCurrentActivityRunning) {
+      setWorkbenchRefreshNonce((prev) => prev + 1)
+    }
+  }, [isCurrentActivityRunning])
+
+  const customActiveTitle = threadPrefs[activeThreadKey]?.title
+  const currentTitle =
+    customActiveTitle ||
+    (isLocalRunThread
+      ? activeLocalRun?.title || '本机会话'
+      : thread?.title || activeScenario?.name || '场景工作台')
+  const currentSubtitle = isLocalRunThread
+    ? `本机 ${formatToolLabel(activeLocalRun?.platform, true)} 会话${
+        activeLocalRun?.projectId
+          ? ` · ${workspaceProjects.find((p) => p.id === activeLocalRun.projectId)?.name || ''}`
+          : ''
+      }`
+    : thread?.subtitle || activeScenario?.description || '持续对话与受控执行'
+  const activeProject = workspaceProjects.find(
+    (p) => p.id === (selectedProjectId || activeLocalRun?.projectId)
+  )
   const messages = thread?.messages || []
   const tasks = thread?.tasks || []
 
@@ -716,174 +1196,72 @@ const ScenarioWorkspace = ({
     <section
       ref={workspaceRef}
       className={`scenario-workspace ${inspectorOpen ? '' : 'is-inspector-collapsed'}`}
+      style={{ '--workbench-width': `${workbenchWidth}px` }}
       aria-label="场景工作台"
     >
-      {/* 左栏：场景列表 + 项目列表 */}
-      <aside
-        ref={scenarioSidebarRef}
-        className="scenario-sidebar"
-        aria-label="场景与项目列表"
-      >
-        <div className="scenario-sidebar-head">
-          <button
-            type="button"
-            className="mobile-menu"
-            onClick={onOpenSidebar}
-            aria-label="打开导航"
-          >
-            <Menu size={18} aria-hidden="true" />
-          </button>
-          <Input
-            size="small"
-            allowClear
-            prefix={<Search size={13} aria-hidden="true" />}
-            placeholder="搜索场景或项目"
-            aria-label="搜索场景或项目"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          <Tooltip title="新建场景">
-            <Button
-              size="small"
-              type="text"
-              aria-label="新建场景"
-              icon={<Plus size={16} />}
-              onClick={handleOpenCreate}
-            />
-          </Tooltip>
-        </div>
-
-        <div className="scenario-sidebar-scroll">
-          <div className="scenario-group-header">
-            <span>场景</span>
-            <button
-              type="button"
-              className="scenario-group-add"
-              onClick={handleOpenCreate}
-              aria-label="添加自定义场景"
-            >
-              <Plus size={13} aria-hidden="true" />
-            </button>
-          </div>
-
-          {workspaceLoading && scenarios.length === 0 ? (
-            <p className="scenario-empty-hint">正在加载场景…</p>
-          ) : filteredScenarios.length === 0 ? (
-            <p className="scenario-empty-hint">没有匹配的场景。</p>
-          ) : (
-            <div className="scenario-list">
-              {filteredScenarios.map((scenario) => {
-                const threadKey = `scenario:${scenario.key}`
-                const active = activeThreadKey === threadKey
-                return (
-                  <div
-                    key={scenario.id}
-                    className={`scenario-list-item ${active ? 'is-active' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setActiveThreadKey(threadKey)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        setActiveThreadKey(threadKey)
-                      }
-                    }}
-                  >
-                    <span
-                      className={`scenario-icon-badge icon-${scenario.icon || 'sparkles'}`}
-                    >
-                      {renderScenarioIcon(scenario.icon, 16)}
-                    </span>
-                    <div className="scenario-list-meta">
-                      <div className="scenario-list-title-row">
-                        <strong className="scenario-list-title">
-                          {scenario.name}
-                        </strong>
-                        <span className="scenario-list-time">
-                          {formatRelativeTime(scenario.lastActivityAt)}
-                        </span>
-                      </div>
-                      <span className="scenario-list-preview">
-                        {scenario.lastMessagePreview ||
-                          scenario.description ||
-                          '点击开始对话'}
-                      </span>
-                    </div>
-                    {scenario.activeTaskCount > 0 && (
-                      <span
-                        className="scenario-active-dot"
-                        title={`${scenario.activeTaskCount} 个进行中事项`}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="scenario-item-edit"
-                      aria-label={`查看或编辑场景 ${scenario.name}`}
-                      onClick={(e) => handleOpenEdit(scenario, e)}
-                    >
-                      <Settings size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-
-          <div className="scenario-group-header" style={{ marginTop: 18 }}>
-            <span>项目</span>
-          </div>
-          {filteredProjects.length === 0 ? (
-            <p className="scenario-empty-hint">暂无工作区项目。</p>
-          ) : (
-            <div className="scenario-list">
-              {filteredProjects.map((project) => {
-                const active = activeThreadKey === project.threadKey
-                return (
-                  <button
-                    key={project.projectId}
-                    type="button"
-                    className={`scenario-list-item ${active ? 'is-active' : ''}`}
-                    onClick={() => setActiveThreadKey(project.threadKey)}
-                  >
-                    <span className="scenario-icon-badge is-project">
-                      <FolderGit2 size={15} aria-hidden="true" />
-                    </span>
-                    <div className="scenario-list-meta">
-                      <div className="scenario-list-title-row">
-                        <strong className="scenario-list-title">
-                          {project.projectName}
-                        </strong>
-                        <span className="scenario-list-time">
-                          {formatRelativeTime(project.lastActivityAt)}
-                        </span>
-                      </div>
-                      <span className="scenario-list-preview">
-                        {project.lastMessagePreview || project.defaultBranch}
-                      </span>
-                    </div>
-                    {project.activeTaskCount > 0 && (
-                      <span
-                        className="scenario-active-dot"
-                        title={`${project.activeTaskCount} 个进行中事项`}
-                      />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      </aside>
+      {/* 左栏：Codex 风格线程列表 + 项目线程树 + 场景模板 */}
+      <ScenarioThreadSidebar
+        sidebarRef={scenarioSidebarRef}
+        activeThreadKey={activeThreadKey}
+        onSelectThread={setActiveThreadKey}
+        onCreateThread={handleCreateThread}
+        onDeleteThread={(key) => void handleDeleteThread(key)}
+        onTogglePinThread={handleTogglePinThread}
+        onRenameThread={handleRenameThread}
+        onOpenCreateScenario={handleOpenCreate}
+        onOpenEditScenario={handleOpenEdit}
+        onOpenMobileSidebar={onOpenSidebar}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        scenarios={scenarios}
+        projectThreads={projectThreads}
+        standaloneThreads={standaloneThreads}
+        draftThreads={draftThreads}
+        threadPrefs={threadPrefs}
+        loading={workspaceLoading}
+        renderScenarioIcon={renderScenarioIcon}
+      />
 
       {/* 中栏：对话式持续执行区 */}
       <div className="scenario-chat-stage">
         <header className="scenario-stage-header">
           <div className="scenario-stage-heading">
-            <strong>{currentTitle}</strong>
+            <Flex align="center" gap={8} wrap="wrap">
+              <strong>{currentTitle}</strong>
+              {isReadOnlyLocked && (
+                <Tag className="scenario-guardrail-tag">
+                  <ShieldCheck size={11} aria-hidden="true" /> 只读护栏
+                </Tag>
+              )}
+              {requiresConfirm && (
+                <Tag className="scenario-guardrail-tag">
+                  <ShieldAlert size={11} aria-hidden="true" /> 需二次确认
+                </Tag>
+              )}
+              {templateChain.length >= 2 && (
+                <Tag className="scenario-guardrail-tag">
+                  {templateChain.length} 步串联
+                </Tag>
+              )}
+              {templateConfig.schedule?.enabled && (
+                <Tag className="scenario-guardrail-tag">
+                  <CalendarDays size={11} aria-hidden="true" /> 定时巡检
+                </Tag>
+              )}
+            </Flex>
             <span className="scenario-stage-subtitle">{currentSubtitle}</span>
           </div>
           <Flex gap={6} align="center" wrap="wrap">
+            {templateParams.length > 0 && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<SlidersHorizontal size={13} />}
+                onClick={() => openParamDrawer('', null)}
+              >
+                填参运行
+              </Button>
+            )}
             {isOpsScenario && (
               <Button
                 size="small"
@@ -939,26 +1317,656 @@ const ScenarioWorkspace = ({
           />
         )}
 
-        <div className="scenario-messages">
-          <div className="scenario-messages-inner">
-            <div className="scenario-time-divider">
-              {formatClockTime(messages[0]?.createdAt)}
+        {isLocalRunThread && activeLocalRun ? (
+          <div className="scenario-local-run-stage">
+            <ThreadConversationView
+              runId={activeLocalRun.runId}
+              platform={activeLocalRun.platform}
+              isRunning={ACTIVE_STATUS_SET.has(activeLocalRun.status)}
+              fullThread
+              externalDraft={localRunDraft}
+              onExternalDraftConsumed={() => setLocalRunDraft('')}
+              onCancelRun={
+                ACTIVE_STATUS_SET.has(activeLocalRun.status) &&
+                activeLocalRun.taskId
+                  ? async () => {
+                      await cancelTaskMutation({
+                        variables: { id: activeLocalRun.taskId },
+                      })
+                      await refetchWorkspace()
+                    }
+                  : undefined
+              }
+              onPreviewArtifact={(art) => {
+                setSelectedWorkbenchArtifact({
+                  kind: 'evidence',
+                  runId: activeLocalRun.runId,
+                  path: art.path.replace(/^file:\/\//i, ''),
+                  label: art.label,
+                })
+                setWorkbenchTab('artifacts')
+                setInspectorOpen(true)
+              }}
+              onOpenFileLink={(href) => {
+                const cleaned = href.replace(/^file:\/\//i, '')
+                setSelectedWorkbenchArtifact({
+                  kind: 'evidence',
+                  runId: activeLocalRun.runId,
+                  path: cleaned,
+                  label: cleaned.split('/').pop() || cleaned,
+                })
+                setWorkbenchTab('artifacts')
+                setInspectorOpen(true)
+              }}
+              onSaveKnowledge={({ content }) => {
+                setKbDraft({
+                  title: `${currentTitle} · 对话沉淀`,
+                  content,
+                  sourceRef: activeLocalRun.threadKey,
+                })
+              }}
+              onSendFollowUp={async (prompt) => {
+                await continueRunSessionMutation({
+                  variables: {
+                    runId: activeLocalRun.runId,
+                    prompt,
+                    readOnly: false,
+                  },
+                })
+                await refetchWorkspace()
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <div
+              className="scenario-messages"
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+            >
+              <div className="scenario-messages-inner">
+                <div className="scenario-time-divider">
+                  {formatClockTime(messages[0]?.createdAt)}
+                </div>
+
+                {threadLoading && messages.length === 0 ? (
+                  <p className="scenario-empty-hint">正在加载对话…</p>
+                ) : messages.length === 0 ? (
+                  <div className="scenario-greeting-block">
+                    <p className="scenario-greeting-text">
+                      {thread?.greeting || '你好，告诉我你想推进的任务。'}
+                    </p>
+                    {currentQuickActions.length > 0 && (
+                      <div className="scenario-starter-chips">
+                        {currentQuickActions.map((action) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            className="scenario-starter-chip"
+                            onClick={() => handleQuickAction(action)}
+                          >
+                            <span>{action.label}</span>
+                            <ChevronRight size={13} aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  messages.map((msg) => {
+                    const isUser = msg.role === 'user'
+                    const syncLabel = formatSyncSourceLabel(msg.source)
+                    if (isUser) {
+                      return (
+                        <div key={msg.id} className="scenario-message is-user">
+                          <div className="scenario-user-wrap">
+                            {syncLabel && (
+                              <span className="scenario-sync-badge">
+                                {syncLabel}
+                              </span>
+                            )}
+                            <div className="scenario-message-bubble">
+                              {msg.actionLabel && (
+                                <span className="scenario-action-kicker">
+                                  {msg.actionLabel}
+                                </span>
+                              )}
+                              <div className="scenario-message-text">
+                                {msg.content}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    const task = msg.task
+                    const statusMeta = task
+                      ? TASK_STATUS_META[task.status] || {
+                          label: task.status,
+                          color: 'default',
+                        }
+                      : null
+                    const isRunningTask = Boolean(
+                      task &&
+                      ['DRAFT', 'QUEUED', 'DISPATCHED', 'RUNNING'].includes(
+                        task.status
+                      )
+                    )
+                    const dotTone =
+                      task?.status === 'DONE'
+                        ? 'is-success'
+                        : task?.status === 'FAILED'
+                          ? 'is-error'
+                          : task?.status === 'AWAITING_REVIEW' ||
+                              task?.status === 'WAITING_CONFIRMATION'
+                            ? 'is-warning'
+                            : isRunningTask
+                              ? 'is-running'
+                              : 'is-muted'
+                    const parsed = parseAssistantReply({ msg, task })
+                    const isClamped =
+                      shouldClampMarkdown(parsed.primaryMarkdown) &&
+                      !expandedTaskOutputs[msg.id]
+                    const reportExpanded = Boolean(expandedReports[msg.id])
+                    const activeTool =
+                      msg.tool || task?.latestRunPlatform || selectedTool
+                    const activeAgentName =
+                      agentNameBySlug[msg.agentSlug || task?.agentSlug] ||
+                      msg.agentSlug ||
+                      task?.agentSlug ||
+                      ''
+                    const copied = copiedMsgId === msg.id
+
+                    return (
+                      <article key={msg.id} className="scenario-turn">
+                        <div className="scenario-turn-header">
+                          {statusMeta && (
+                            <span className="scenario-turn-status">
+                              <span
+                                className={`scenario-status-dot ${dotTone}`}
+                                aria-hidden="true"
+                              />
+                              <span>{statusMeta.label}</span>
+                            </span>
+                          )}
+                          {activeAgentName && (
+                            <span className="scenario-turn-meta">
+                              {activeAgentName}
+                            </span>
+                          )}
+                          {activeTool && (
+                            <span className="scenario-turn-meta scenario-turn-tool">
+                              <AgentToolIcon tool={activeTool} size={12} />
+                              <span>{formatToolLabel(activeTool, true)}</span>
+                            </span>
+                          )}
+                          {syncLabel && (
+                            <span className="scenario-sync-badge">
+                              {syncLabel}
+                            </span>
+                          )}
+                          {task && (
+                            <button
+                              type="button"
+                              className="scenario-turn-title"
+                              onClick={() => onOpenTask?.(task.id)}
+                              title={task.title}
+                            >
+                              {task.title}
+                            </button>
+                          )}
+                        </div>
+
+                        {parsed.isRunningPlaceholder ? (
+                          <div className="scenario-turn-running">
+                            <span
+                              className="scenario-status-dot is-running"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {task?.latestActivity
+                                ? `${parsed.runningLabel.replace(/…$/, '')} · ${task.latestActivity}`
+                                : parsed.runningLabel}
+                            </span>
+                          </div>
+                        ) : parsed.primaryMarkdown ? (
+                          <div
+                            className={`scenario-turn-body ${isClamped ? 'is-clamped' : ''}`}
+                          >
+                            <MarkdownDocument
+                              content={parsed.primaryMarkdown}
+                              toggle={false}
+                            />
+                          </div>
+                        ) : parsed.routingMeta ? (
+                          <div className="thread-conv-routing-only">
+                            <span>{parsed.routingMeta}</span>
+                          </div>
+                        ) : null}
+
+                        {task?.latestRunId && (
+                          <InlineRunTrace
+                            runId={task.latestRunId}
+                            isRunning={ACTIVE_STATUS_SET.has(task.status)}
+                            onOpenDetail={
+                              onOpenTask ? () => onOpenTask(task.id) : undefined
+                            }
+                          />
+                        )}
+
+                        {shouldClampMarkdown(parsed.primaryMarkdown) &&
+                          !parsed.isRunningPlaceholder && (
+                            <button
+                              type="button"
+                              className="scenario-turn-expand"
+                              onClick={() => toggleOutputExpanded(msg.id)}
+                            >
+                              {expandedTaskOutputs[msg.id]
+                                ? '收起'
+                                : '展开全部'}
+                            </button>
+                          )}
+
+                        {parsed.reportMarkdown && (
+                          <div className="scenario-turn-report">
+                            <button
+                              type="button"
+                              className="scenario-turn-report-toggle"
+                              onClick={() => toggleReportExpanded(msg.id)}
+                            >
+                              <FileText size={13} aria-hidden="true" />
+                              <span>
+                                {reportExpanded
+                                  ? '收起完整报告'
+                                  : '完整报告 · 展开查看'}
+                              </span>
+                              <ChevronDown
+                                size={13}
+                                aria-hidden="true"
+                                style={{
+                                  transform: reportExpanded
+                                    ? 'rotate(180deg)'
+                                    : 'none',
+                                  transition: 'transform 0.14s ease',
+                                }}
+                              />
+                            </button>
+                            {reportExpanded && (
+                              <div className="scenario-turn-report-body">
+                                <MarkdownDocument
+                                  content={parsed.reportMarkdown}
+                                  toggle={false}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {parsed.artifacts.length > 0 && (
+                          <div className="scenario-turn-artifacts">
+                            {parsed.artifacts.map((art) => (
+                              <button
+                                key={art.path}
+                                type="button"
+                                className="scenario-artifact-chip"
+                                title={art.path}
+                                onClick={() => {
+                                  const cleanedPath = art.path.replace(
+                                    /^file:\/\//i,
+                                    ''
+                                  )
+                                  setSelectedWorkbenchArtifact({
+                                    kind: task?.latestRunId
+                                      ? 'evidence'
+                                      : 'file',
+                                    runId: task?.latestRunId || undefined,
+                                    path: cleanedPath,
+                                    label: art.label,
+                                  })
+                                  setWorkbenchTab('artifacts')
+                                  setInspectorOpen(true)
+                                }}
+                              >
+                                <FileText size={12} aria-hidden="true" />
+                                <span>{art.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {parsed.routingMeta && parsed.primaryMarkdown && (
+                          <div className="scenario-turn-routing">
+                            {parsed.routingMeta}
+                          </div>
+                        )}
+
+                        {!parsed.isRunningPlaceholder && (
+                          <div className="scenario-turn-actions is-quiet">
+                            {parsed.copyText && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="scenario-turn-action-btn"
+                                  onClick={() =>
+                                    handleCopyReply(msg.id, parsed.copyText)
+                                  }
+                                >
+                                  {copied ? (
+                                    <Check size={13} aria-hidden="true" />
+                                  ) : (
+                                    <Copy size={13} aria-hidden="true" />
+                                  )}
+                                  <span>{copied ? '已复制' : '复制'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="scenario-turn-action-btn"
+                                  onClick={() => {
+                                    const snippet = parsed.copyText
+                                      .replace(/```[\s\S]*?```/g, '[代码块]')
+                                      .replace(/\s+/g, ' ')
+                                      .trim()
+                                      .slice(0, 120)
+                                    setDraftInput(`> ${snippet}\n\n`)
+                                  }}
+                                >
+                                  <Quote size={13} aria-hidden="true" />
+                                  <span>引用</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="scenario-turn-action-btn"
+                                  onClick={() =>
+                                    setKbDraft({
+                                      title: `${currentTitle} · 结论沉淀`,
+                                      content: parsed.copyText,
+                                      sourceRef: `${activeThreadKey}:${msg.id}`,
+                                    })
+                                  }
+                                >
+                                  <BookmarkPlus size={13} aria-hidden="true" />
+                                  <span>沉淀知识</span>
+                                </button>
+                              </>
+                            )}
+                            {task && !task.workflowTemplateKey && (
+                              <button
+                                type="button"
+                                className="scenario-turn-action-btn"
+                                onClick={() =>
+                                  setContinueTask({
+                                    id: task.id,
+                                    title: task.title,
+                                  })
+                                }
+                              >
+                                <CornerDownLeft size={13} aria-hidden="true" />
+                                <span>基于此继续</span>
+                              </button>
+                            )}
+                            {task && onOpenTask && (
+                              <button
+                                type="button"
+                                className="scenario-turn-action-btn"
+                                onClick={() => onOpenTask(task.id)}
+                              >
+                                <ExternalLink size={13} aria-hidden="true" />
+                                <span>
+                                  任务详情
+                                  {task.artifactCount > 0
+                                    ? ` · ${task.artifactCount}`
+                                    : ''}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    )
+                  })
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+              {!isNearBottom && messages.length >= 3 && (
+                <button
+                  type="button"
+                  className="scenario-jump-bottom"
+                  onClick={handleJumpToBottom}
+                >
+                  <ArrowDown size={13} aria-hidden="true" />
+                  <span>
+                    {hasActiveTask ? '有新进展 · 回到底部' : '回到底部'}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {threadLoading && messages.length === 0 ? (
-              <p className="scenario-empty-hint">正在加载对话…</p>
-            ) : messages.length === 0 ? (
-              <div className="scenario-greeting-block">
-                <p className="scenario-greeting-text">
-                  {thread?.greeting || '你好，告诉我你想推进的任务。'}
-                </p>
-                {currentQuickActions.length > 0 && (
-                  <div className="scenario-starter-chips">
+            {/* 底部持续输入框 */}
+            <ScenarioComposer
+              value={draftInput}
+              onChange={setDraftInput}
+              onSend={handleSend}
+              sending={sending}
+              placeholder={thread?.placeholder || ''}
+              selectedTool={selectedTool}
+              onToolChange={setSelectedTool}
+              selectedMode={isReadOnlyLocked ? 'readonly' : selectedMode}
+              onModeChange={(next) => {
+                if (!isReadOnlyLocked) setSelectedMode(next)
+              }}
+              selectedProjectId={selectedProjectId}
+              onProjectChange={setSelectedProjectId}
+              isProjectThread={activeThreadKey.startsWith('project:')}
+              currentTitle={currentTitle}
+              activeProjectName={
+                workspaceProjects.find((p) => p.id === selectedProjectId)
+                  ?.name ||
+                thread?.projectName ||
+                ''
+              }
+              agents={agents}
+              projects={workspaceProjects}
+              workflowTemplates={workflowTemplates}
+              quickActions={currentQuickActions}
+              tasks={tasks}
+              continueTask={continueTask}
+              onContinueTaskChange={setContinueTask}
+              attachedFiles={attachedFiles}
+              onAttachedFilesChange={setAttachedFiles}
+              overrideAgentSlug={overrideAgentSlug}
+              onOverrideAgentChange={setOverrideAgentSlug}
+              overrideWorkflowKey={overrideWorkflowKey}
+              onOverrideWorkflowChange={setOverrideWorkflowKey}
+              isOpsScenario={isOpsScenario}
+              onOpenK8sPanel={() => setK8sPanelOpen(true)}
+              onQuickAction={handleQuickAction}
+              contextTurns={Math.min(messages.length, 6)}
+              maxContextTurns={6}
+              isRunning={hasActiveTask}
+              onCancelActive={activeRunningTask ? handleCancelActiveTask : null}
+              cancelling={cancellingTask}
+              queuedMessage={queuedMessage}
+              onCancelQueued={() => setQueuedMessage('')}
+              onEditQueued={() => {
+                setDraftInput(queuedMessage)
+                setQueuedMessage('')
+              }}
+              lastUserPrompt={lastUserPrompt}
+            />
+          </>
+        )}
+      </div>
+
+      {/* 右栏：可拖拽分栏工作台（概览 / 文件 / Git / 交付物 / 终端 / 浏览器） */}
+      <ConversationWorkbench
+        open={inspectorOpen}
+        onToggleOpen={() => setInspectorOpen((prev) => !prev)}
+        width={workbenchWidth}
+        onWidthChange={setWorkbenchWidth}
+        activeTab={workbenchTab}
+        onTabChange={setWorkbenchTab}
+        projectId={selectedProjectId || activeLocalRun?.projectId || undefined}
+        projectKey={activeProject?.key || undefined}
+        projectName={activeProject?.name || thread?.projectName || ''}
+        runId={
+          isLocalRunThread
+            ? activeLocalRun?.runId
+            : activeRunningTask?.latestRunId ||
+              tasks[0]?.latestRunId ||
+              undefined
+        }
+        taskId={
+          isLocalRunThread
+            ? activeLocalRun?.taskId || undefined
+            : activeRunningTask?.id || tasks[0]?.id || undefined
+        }
+        gitChangedCount={activeProject?.changedCount || 0}
+        refreshNonce={workbenchRefreshNonce}
+        selectedArtifact={selectedWorkbenchArtifact}
+        onSelectArtifact={setSelectedWorkbenchArtifact}
+        onInsertFile={(file) => {
+          if (isLocalRunThread) {
+            setLocalRunDraft(`请结合文件 \`${file.path}\`：\n\n`)
+            return
+          }
+          setAttachedFiles((prev) =>
+            prev.some((item) => item.path === file.path)
+              ? prev
+              : [...prev, file]
+          )
+        }}
+        onSendPromptToChat={(prompt) => {
+          if (isLocalRunThread) {
+            setLocalRunDraft(prompt)
+          } else {
+            setDraftInput(prompt)
+          }
+        }}
+        onSaveKnowledge={(draft) => {
+          setKbDraft(draft)
+        }}
+        overviewLabel="概览"
+        overviewSlot={
+          <div className="scenario-inspector-inner">
+            <div className="scenario-inspector-head">
+              <Flex align="flex-start" justify="space-between" gap={8}>
+                <Flex align="center" gap={10} style={{ minWidth: 0 }}>
+                  <span
+                    className={`scenario-icon-badge is-lg ${
+                      activeScenario
+                        ? `icon-${activeScenario.icon || 'sparkles'}`
+                        : 'is-project'
+                    }`}
+                  >
+                    {activeScenario ? (
+                      renderScenarioIcon(activeScenario.icon, 20)
+                    ) : (
+                      <FolderGit2 size={20} aria-hidden="true" />
+                    )}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <strong className="scenario-inspector-title">
+                      {currentTitle}
+                    </strong>
+                    <p className="scenario-inspector-desc">{currentSubtitle}</p>
+                  </div>
+                </Flex>
+                {activeScenario && (
+                  <Tooltip title="编辑场景配置">
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-label="编辑场景配置"
+                      icon={<Settings size={15} />}
+                      onClick={(e) => handleOpenEdit(activeScenario, e)}
+                    />
+                  </Tooltip>
+                )}
+              </Flex>
+            </div>
+
+            <div className="scenario-inspector-scroll">
+              <div className="scenario-inspector-section">
+                <div className="scenario-section-label">事项</div>
+                {tasks.length === 0 ? (
+                  <div className="scenario-empty-tasks">
+                    <strong>还没有事项</strong>
+                    <p>
+                      当「{currentTitle}
+                      」为你接手任务时，会在这里显示它正在做什么，以及需要你做什么。
+                    </p>
+                  </div>
+                ) : (
+                  <div className="scenario-inspector-task-list">
+                    {tasks.map((task) => {
+                      const meta = TASK_STATUS_META[task.status] || {
+                        label: task.status,
+                        color: 'default',
+                      }
+                      return (
+                        <div key={task.id} className="scenario-inspector-task">
+                          <Flex justify="space-between" align="center" gap={6}>
+                            <strong className="scenario-inspector-task-title">
+                              {task.title}
+                            </strong>
+                            <Tag color={meta.color} style={{ margin: 0 }}>
+                              {meta.label}
+                            </Tag>
+                          </Flex>
+                          {task.latestSummary && (
+                            <span className="scenario-inspector-task-sub">
+                              {task.latestSummary}
+                            </span>
+                          )}
+                          <Flex gap={6} style={{ marginTop: 6 }}>
+                            {!task.workflowTemplateKey && (
+                              <Button
+                                size="small"
+                                onClick={() =>
+                                  setContinueTask({
+                                    id: task.id,
+                                    title: task.title,
+                                  })
+                                }
+                              >
+                                续跑
+                              </Button>
+                            )}
+                            {onOpenTask && (
+                              <Button
+                                size="small"
+                                type="link"
+                                style={{ padding: 0 }}
+                                onClick={() => onOpenTask(task.id)}
+                              >
+                                查看详情
+                              </Button>
+                            )}
+                          </Flex>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="scenario-inspector-section">
+                <div className="scenario-section-label">快捷执行</div>
+                {currentQuickActions.length === 0 ? (
+                  <p
+                    className="scenario-empty-hint"
+                    style={{ padding: '4px 0' }}
+                  >
+                    点击上方齿轮图标可为该场景添加快捷动作。
+                  </p>
+                ) : (
+                  <div className="scenario-quick-list">
                     {currentQuickActions.map((action) => (
                       <button
                         key={action.id}
                         type="button"
-                        className="scenario-starter-chip"
+                        className="scenario-quick-item"
                         onClick={() => handleQuickAction(action)}
                       >
                         <span>{action.label}</span>
@@ -967,443 +1975,22 @@ const ScenarioWorkspace = ({
                     ))}
                   </div>
                 )}
-              </div>
-            ) : (
-              messages.map((msg) => {
-                const isUser = msg.role === 'user'
-                const syncLabel = formatSyncSourceLabel(msg.source)
-                if (isUser) {
-                  return (
-                    <div key={msg.id} className="scenario-message is-user">
-                      <div className="scenario-user-wrap">
-                        {syncLabel && (
-                          <span className="scenario-sync-badge">
-                            {syncLabel}
-                          </span>
-                        )}
-                        <div className="scenario-message-bubble">
-                          {msg.actionLabel && (
-                            <span className="scenario-action-kicker">
-                              {msg.actionLabel}
-                            </span>
-                          )}
-                          <div className="scenario-message-text">
-                            {msg.content}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                }
 
-                const task = msg.task
-                const statusMeta = task
-                  ? TASK_STATUS_META[task.status] || {
-                      label: task.status,
-                      color: 'default',
-                    }
-                  : null
-                const isRunningTask = Boolean(
-                  task &&
-                  ['DRAFT', 'QUEUED', 'DISPATCHED', 'RUNNING'].includes(
-                    task.status
-                  )
-                )
-                const dotTone =
-                  task?.status === 'DONE'
-                    ? 'is-success'
-                    : task?.status === 'FAILED'
-                      ? 'is-error'
-                      : task?.status === 'AWAITING_REVIEW' ||
-                          task?.status === 'WAITING_CONFIRMATION'
-                        ? 'is-warning'
-                        : isRunningTask
-                          ? 'is-running'
-                          : 'is-muted'
-                const parsed = parseAssistantReply({ msg, task })
-                const isClamped =
-                  shouldClampMarkdown(parsed.primaryMarkdown) &&
-                  !expandedTaskOutputs[msg.id]
-                const reportExpanded = Boolean(expandedReports[msg.id])
-                const activeTool =
-                  msg.tool || task?.latestRunPlatform || selectedTool
-                const activeAgentName =
-                  agentNameBySlug[msg.agentSlug || task?.agentSlug] ||
-                  msg.agentSlug ||
-                  task?.agentSlug ||
-                  ''
-                const copied = copiedMsgId === msg.id
-
-                return (
-                  <article key={msg.id} className="scenario-turn">
-                    <div className="scenario-turn-header">
-                      {statusMeta && (
-                        <span className="scenario-turn-status">
-                          <span
-                            className={`scenario-status-dot ${dotTone}`}
-                            aria-hidden="true"
-                          />
-                          <span>{statusMeta.label}</span>
-                        </span>
-                      )}
-                      {activeAgentName && (
-                        <span className="scenario-turn-meta">
-                          {activeAgentName}
-                        </span>
-                      )}
-                      {activeTool && (
-                        <span className="scenario-turn-meta scenario-turn-tool">
-                          <AgentToolIcon tool={activeTool} size={12} />
-                          <span>{formatToolLabel(activeTool, true)}</span>
-                        </span>
-                      )}
-                      {syncLabel && (
-                        <span className="scenario-sync-badge">{syncLabel}</span>
-                      )}
-                      {task && (
-                        <button
-                          type="button"
-                          className="scenario-turn-title"
-                          onClick={() => onOpenTask?.(task.id)}
-                          title={task.title}
-                        >
-                          {task.title}
-                        </button>
-                      )}
-                    </div>
-
-                    {parsed.isRunningPlaceholder ? (
-                      <div className="scenario-turn-running">
-                        <span
-                          className="scenario-status-dot is-running"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {task?.latestActivity
-                            ? `${parsed.runningLabel.replace(/…$/, '')} · ${task.latestActivity}`
-                            : parsed.runningLabel}
-                        </span>
-                      </div>
-                    ) : (
-                      <div
-                        className={`scenario-turn-body ${isClamped ? 'is-clamped' : ''}`}
-                      >
-                        <MarkdownDocument
-                          content={parsed.primaryMarkdown}
-                          toggle={false}
-                        />
-                      </div>
-                    )}
-
-                    {shouldClampMarkdown(parsed.primaryMarkdown) &&
-                      !parsed.isRunningPlaceholder && (
-                        <button
-                          type="button"
-                          className="scenario-turn-expand"
-                          onClick={() => toggleOutputExpanded(msg.id)}
-                        >
-                          {expandedTaskOutputs[msg.id] ? '收起' : '展开全部'}
-                        </button>
-                      )}
-
-                    {parsed.reportMarkdown && (
-                      <div className="scenario-turn-report">
-                        <button
-                          type="button"
-                          className="scenario-turn-report-toggle"
-                          onClick={() => toggleReportExpanded(msg.id)}
-                        >
-                          <FileText size={13} aria-hidden="true" />
-                          <span>
-                            {reportExpanded
-                              ? '收起完整报告'
-                              : '完整报告 · 展开查看'}
-                          </span>
-                          <ChevronDown
-                            size={13}
-                            aria-hidden="true"
-                            style={{
-                              transform: reportExpanded
-                                ? 'rotate(180deg)'
-                                : 'none',
-                              transition: 'transform 0.14s ease',
-                            }}
-                          />
-                        </button>
-                        {reportExpanded && (
-                          <div className="scenario-turn-report-body">
-                            <MarkdownDocument
-                              content={parsed.reportMarkdown}
-                              toggle={false}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {parsed.artifacts.length > 0 && (
-                      <div className="scenario-turn-artifacts">
-                        {parsed.artifacts.map((art) => (
-                          <button
-                            key={art.path}
-                            type="button"
-                            className="scenario-artifact-chip"
-                            title={art.path}
-                            onClick={() => task && onOpenTask?.(task.id)}
-                          >
-                            <FileText size={12} aria-hidden="true" />
-                            <span>{art.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {parsed.routingMeta && (
-                      <div className="scenario-turn-routing">
-                        {parsed.routingMeta}
-                      </div>
-                    )}
-
-                    {!parsed.isRunningPlaceholder && (
-                      <div className="scenario-turn-actions">
-                        {parsed.copyText && (
-                          <button
-                            type="button"
-                            className="scenario-turn-action-btn"
-                            onClick={() =>
-                              handleCopyReply(msg.id, parsed.copyText)
-                            }
-                          >
-                            {copied ? (
-                              <Check size={13} aria-hidden="true" />
-                            ) : (
-                              <Copy size={13} aria-hidden="true" />
-                            )}
-                            <span>{copied ? '已复制' : '复制'}</span>
-                          </button>
-                        )}
-                        {task && !task.workflowTemplateKey && (
-                          <button
-                            type="button"
-                            className="scenario-turn-action-btn"
-                            onClick={() =>
-                              setContinueTask({
-                                id: task.id,
-                                title: task.title,
-                              })
-                            }
-                          >
-                            <CornerDownLeft size={13} aria-hidden="true" />
-                            <span>基于此继续</span>
-                          </button>
-                        )}
-                        {task && onOpenTask && (
-                          <button
-                            type="button"
-                            className="scenario-turn-action-btn"
-                            onClick={() => onOpenTask(task.id)}
-                          >
-                            <ExternalLink size={13} aria-hidden="true" />
-                            <span>
-                              任务详情
-                              {task.artifactCount > 0
-                                ? ` · ${task.artifactCount}`
-                                : ''}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                )
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-        </div>
-
-        {/* 底部持续输入框 */}
-        <ScenarioComposer
-          value={draftInput}
-          onChange={setDraftInput}
-          onSend={handleSend}
-          sending={sending}
-          placeholder={thread?.placeholder || ''}
-          selectedTool={selectedTool}
-          onToolChange={setSelectedTool}
-          selectedMode={selectedMode}
-          onModeChange={setSelectedMode}
-          selectedProjectId={selectedProjectId}
-          onProjectChange={setSelectedProjectId}
-          isProjectThread={activeThreadKey.startsWith('project:')}
-          currentTitle={currentTitle}
-          activeProjectName={
-            workspaceProjects.find((p) => p.id === selectedProjectId)?.name ||
-            thread?.projectName ||
-            ''
-          }
-          agents={agents}
-          projects={workspaceProjects}
-          workflowTemplates={workflowTemplates}
-          quickActions={currentQuickActions}
-          tasks={tasks}
-          continueTask={continueTask}
-          onContinueTaskChange={setContinueTask}
-          attachedFiles={attachedFiles}
-          onAttachedFilesChange={setAttachedFiles}
-          overrideAgentSlug={overrideAgentSlug}
-          onOverrideAgentChange={setOverrideAgentSlug}
-          overrideWorkflowKey={overrideWorkflowKey}
-          onOverrideWorkflowChange={setOverrideWorkflowKey}
-          isOpsScenario={isOpsScenario}
-          onOpenK8sPanel={() => setK8sPanelOpen(true)}
-          onQuickAction={handleQuickAction}
-          contextTurns={Math.min(messages.length, 6)}
-          maxContextTurns={6}
-        />
-      </div>
-
-      {/* 右栏：场景详情、实时事项与快捷执行 */}
-      {inspectorOpen && (
-        <aside className="scenario-inspector" aria-label="场景事项与快捷执行">
-          <div className="scenario-inspector-head">
-            <Flex align="flex-start" justify="space-between" gap={8}>
-              <Flex align="center" gap={10} style={{ minWidth: 0 }}>
-                <span
-                  className={`scenario-icon-badge is-lg ${
-                    activeScenario
-                      ? `icon-${activeScenario.icon || 'sparkles'}`
-                      : 'is-project'
-                  }`}
-                >
-                  {activeScenario ? (
-                    renderScenarioIcon(activeScenario.icon, 20)
-                  ) : (
-                    <FolderGit2 size={20} aria-hidden="true" />
-                  )}
-                </span>
-                <div style={{ minWidth: 0 }}>
-                  <strong className="scenario-inspector-title">
-                    {currentTitle}
-                  </strong>
-                  <p className="scenario-inspector-desc">{currentSubtitle}</p>
-                </div>
-              </Flex>
-              {activeScenario && (
-                <Tooltip title="编辑场景配置">
+                {isOpsScenario && onOpenOpsPresets && (
                   <Button
                     size="small"
-                    type="text"
-                    aria-label="编辑场景配置"
-                    icon={<Settings size={15} />}
-                    onClick={(e) => handleOpenEdit(activeScenario, e)}
-                  />
-                </Tooltip>
-              )}
-            </Flex>
-          </div>
-
-          <div className="scenario-inspector-scroll">
-            <div className="scenario-inspector-section">
-              <div className="scenario-section-label">事项</div>
-              {tasks.length === 0 ? (
-                <div className="scenario-empty-tasks">
-                  <strong>还没有事项</strong>
-                  <p>
-                    当「{currentTitle}
-                    」为你接手任务时，会在这里显示它正在做什么，以及需要你做什么。
-                  </p>
-                </div>
-              ) : (
-                <div className="scenario-inspector-task-list">
-                  {tasks.map((task) => {
-                    const meta = TASK_STATUS_META[task.status] || {
-                      label: task.status,
-                      color: 'default',
-                    }
-                    return (
-                      <div key={task.id} className="scenario-inspector-task">
-                        <Flex justify="space-between" align="center" gap={6}>
-                          <strong className="scenario-inspector-task-title">
-                            {task.title}
-                          </strong>
-                          <Tag color={meta.color} style={{ margin: 0 }}>
-                            {meta.label}
-                          </Tag>
-                        </Flex>
-                        {task.latestSummary && (
-                          <span className="scenario-inspector-task-sub">
-                            {task.latestSummary}
-                          </span>
-                        )}
-                        <Flex gap={6} style={{ marginTop: 6 }}>
-                          {!task.workflowTemplateKey && (
-                            <Button
-                              size="small"
-                              onClick={() =>
-                                setContinueTask({
-                                  id: task.id,
-                                  title: task.title,
-                                })
-                              }
-                            >
-                              续跑
-                            </Button>
-                          )}
-                          {onOpenTask && (
-                            <Button
-                              size="small"
-                              type="link"
-                              style={{ padding: 0 }}
-                              onClick={() => onOpenTask(task.id)}
-                            >
-                              查看详情
-                            </Button>
-                          )}
-                        </Flex>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="scenario-inspector-section">
-              <div className="scenario-section-label">快捷执行</div>
-              {currentQuickActions.length === 0 ? (
-                <p className="scenario-empty-hint" style={{ padding: '4px 0' }}>
-                  点击上方齿轮图标可为该场景添加快捷动作。
-                </p>
-              ) : (
-                <div className="scenario-quick-list">
-                  {currentQuickActions.map((action) => (
-                    <button
-                      key={action.id}
-                      type="button"
-                      className="scenario-quick-item"
-                      onClick={() => handleQuickAction(action)}
-                    >
-                      <span>{action.label}</span>
-                      <ChevronRight size={13} aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {isOpsScenario && onOpenOpsPresets && (
-                <Button
-                  size="small"
-                  block
-                  style={{ marginTop: 10 }}
-                  onClick={onOpenOpsPresets}
-                >
-                  管理集群预设
-                </Button>
-              )}
+                    block
+                    style={{ marginTop: 10 }}
+                    onClick={onOpenOpsPresets}
+                  >
+                    管理集群预设
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </aside>
-      )}
+        }
+      />
 
       {/* 抽屉：查看 / 编辑 / 新建场景 */}
       <ScenarioEditorDrawer
@@ -1444,6 +2031,163 @@ const ScenarioWorkspace = ({
           }}
         />
       </Drawer>
+
+      {/* 抽屉：按模板参数表单执行 */}
+      <Drawer
+        open={paramDrawerOpen}
+        title={`填参运行 · ${currentTitle}`}
+        width={480}
+        onClose={() => setParamDrawerOpen(false)}
+        footer={
+          <Flex justify="flex-end" gap={8}>
+            <Button onClick={() => setParamDrawerOpen(false)}>取消</Button>
+            <Button
+              type="primary"
+              loading={sending}
+              onClick={() => void handleSubmitParamDrawer()}
+            >
+              {requiresConfirm ? '下一步：确认执行' : '立即派发'}
+            </Button>
+          </Flex>
+        }
+      >
+        <div className="scenario-param-drawer">
+          {templateParams.map((param) => (
+            <div key={param.key} className="scenario-param-field">
+              <label htmlFor={`sc-param-${param.key}`}>
+                {param.label}
+                {param.required && (
+                  <span className="scenario-param-req">*</span>
+                )}
+              </label>
+              {param.type === 'textarea' ? (
+                <Input.TextArea
+                  id={`sc-param-${param.key}`}
+                  rows={3}
+                  placeholder={param.placeholder}
+                  value={paramValues[param.key] || ''}
+                  onChange={(e) =>
+                    setParamValues((prev) => ({
+                      ...prev,
+                      [param.key]: e.target.value,
+                    }))
+                  }
+                />
+              ) : param.type === 'select' ? (
+                <Select
+                  id={`sc-param-${param.key}`}
+                  style={{ width: '100%' }}
+                  placeholder={param.placeholder || '请选择'}
+                  value={paramValues[param.key] || undefined}
+                  options={(param.options || []).map((opt) => ({
+                    value: opt,
+                    label: opt,
+                  }))}
+                  onChange={(val) =>
+                    setParamValues((prev) => ({ ...prev, [param.key]: val }))
+                  }
+                />
+              ) : (
+                <Input
+                  id={`sc-param-${param.key}`}
+                  placeholder={param.placeholder}
+                  value={paramValues[param.key] || ''}
+                  onChange={(e) =>
+                    setParamValues((prev) => ({
+                      ...prev,
+                      [param.key]: e.target.value,
+                    }))
+                  }
+                />
+              )}
+            </div>
+          ))}
+          <div className="scenario-param-field">
+            <label htmlFor="sc-param-extra">补充要求（可选）</label>
+            <Input.TextArea
+              id="sc-param-extra"
+              rows={2}
+              placeholder="可在模板指令基础上补充限制或重点"
+              value={paramExtraNote}
+              onChange={(e) => setParamExtraNote(e.target.value)}
+            />
+          </div>
+          <div className="scenario-confirm-preview">
+            <div className="scenario-confirm-preview-label">指令预览</div>
+            <pre>
+              {previewRenderedPrompt(
+                paramBasePrompt,
+                paramValues,
+                paramExtraNote
+              )}
+            </pre>
+          </div>
+        </div>
+      </Drawer>
+
+      {/* 弹窗：二次确认护栏 */}
+      <Modal
+        open={Boolean(confirmPayload)}
+        title="执行前二次确认"
+        okText="确认派发"
+        cancelText="取消"
+        confirmLoading={sending}
+        onCancel={() => setConfirmPayload(null)}
+        onOk={async () => {
+          const payload = confirmPayload
+          setConfirmPayload(null)
+          if (!payload) return
+          await dispatchMessage({
+            text: payload.text,
+            actionLabel: payload.actionLabel,
+            parameterValues: payload.parameterValues,
+            confirmed: true,
+            clearDraft: payload.clearDraft,
+            hasFiles: payload.hasFiles,
+          })
+        }}
+      >
+        {confirmPayload && (
+          <div className="scenario-confirm-body">
+            <Alert
+              type="warning"
+              showIcon
+              message={
+                templateConfig.confirmNotice ||
+                '该场景启用了二次确认护栏，请核对目标与指令内容后再派发。'
+              }
+            />
+            <div className="scenario-confirm-meta">
+              <span>场景：{currentTitle}</span>
+              <span>引擎：{formatToolLabel(selectedTool)}</span>
+              <span>
+                项目：
+                {workspaceProjects.find((p) => p.id === selectedProjectId)
+                  ?.name ||
+                  thread?.projectName ||
+                  '未指定'}
+              </span>
+            </div>
+            <div className="scenario-confirm-preview">
+              <div className="scenario-confirm-preview-label">即将执行</div>
+              <pre>{confirmPayload.previewText}</pre>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <SaveKnowledgeModal
+        open={Boolean(kbDraft)}
+        initialTitle={kbDraft?.title || ''}
+        initialContent={kbDraft?.content || ''}
+        initialProjectKey={
+          workspaceProjects.find((p) => p.id === selectedProjectId)?.key || ''
+        }
+        projects={workspaceProjects}
+        sourceType="scenario-reply"
+        sourceRef={kbDraft?.sourceRef || activeThreadKey}
+        onClose={() => setKbDraft(null)}
+      />
     </section>
   )
 }

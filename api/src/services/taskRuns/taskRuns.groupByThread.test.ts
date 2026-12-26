@@ -3,11 +3,22 @@ jest.mock('src/lib/db', () => ({
   db: {
     taskRun: {
       findMany: jest.fn(),
+      findUnique: jest.fn(),
       count: jest.fn(),
       groupBy: jest.fn(),
     },
     workspaceProject: {
       findFirst: jest.fn(),
+      findMany: jest.fn(),
+    },
+    taskEvent: {
+      findMany: jest.fn(),
+    },
+    scenarioMessage: {
+      findMany: jest.fn(),
+    },
+    taskArtifact: {
+      findMany: jest.fn(),
     },
   },
 }))
@@ -16,9 +27,46 @@ jest.mock('src/lib/deepseekSessionSync', () => ({
   syncDeepSeekSessions: jest.fn().mockResolvedValue(undefined),
 }))
 
+jest.mock('src/lib/localKnowledge', () => ({
+  listLocalKnowledgeNotes: jest.fn(() => [
+    {
+      id: 'kb-1',
+      path: 'vault://knowledge/flock-app/login.md',
+      title: '登录超时排查手册',
+      projectKey: 'flock-app',
+      tags: ['登录'],
+      excerpt: '超时阈值为 10s',
+      content: '超时阈值为 10s，排查连接池。',
+      sourceType: 'scenario-reply',
+      sourceRef: 'scenario:main-chat',
+      createdAt: '2026-12-26T00:00:00Z',
+    },
+  ]),
+}))
+
+jest.mock('src/lib/artifactVault', () => ({
+  isVaultPath: jest.fn((p: string) => p.startsWith('vault://')),
+  resolveVaultFile: jest.fn((p: string) => p),
+  readVaultOrRepoText: jest.fn(() => '# 健康简报\n所有服务正常'),
+}))
+
+jest.mock('src/lib/roleEvaluationDispatch', () => ({
+  resolveRepoRoot: () => '/repo',
+  readTeamAgent: jest.fn(() => null),
+}))
+
+import { UserInputError } from '@cedarjs/graphql-server'
+
+import { readVaultOrRepoText } from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
 
-import { TaskRun, taskRuns } from './taskRuns'
+import {
+  TaskRun,
+  taskRunEvidenceContent,
+  taskRuns,
+  teamWeeklyReport,
+  workspaceSearch,
+} from './taskRuns'
 
 type MockRun = {
   id: string
@@ -27,6 +75,9 @@ type MockRun = {
   platform: string
   externalReference: string | null
   primaryAgent: string
+  projectKey: string | null
+  projectName: string | null
+  task?: { projectId: string | null } | null
   status: string
   currentStage: string
   startedAt: Date
@@ -41,6 +92,9 @@ const makeRun = (overrides: Partial<MockRun> & { id: string }): MockRun => ({
   platform: 'codex',
   externalReference: null,
   primaryAgent: 'main-agent',
+  projectKey: 'digital-team',
+  projectName: '个人数字团队',
+  task: null,
   status: 'COMPLETED',
   currentStage: 'DELIVERY',
   startedAt: new Date('2026-12-25T10:00:00Z'),
@@ -106,6 +160,8 @@ describe('taskRuns groupByThread server pagination', () => {
       id: 'c1',
       platform: 'antigravity',
       externalReference: 'task:abc:sess-c',
+      projectKey: null,
+      projectName: 'Flock 客户端',
       status: 'COMPLETED',
       startedAt: new Date('2026-12-25T09:00:00Z'),
       updatedAt: new Date('2026-12-25T09:05:00Z'),
@@ -116,6 +172,10 @@ describe('taskRuns groupByThread server pagination', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([
+      { id: 'proj-1', key: 'digital-team', name: '个人数字团队' },
+      { id: 'proj-2', key: 'flock-app', name: 'Flock 客户端' },
+    ])
     ;(db.taskRun.findMany as jest.Mock).mockImplementation(
       async (args: {
         select?: unknown
@@ -191,5 +251,247 @@ describe('taskRuns groupByThread server pagination', () => {
     expect(statusLookup.RUNNING).toBe(1)
     expect(statusLookup.FAILED).toBe(1)
     expect(statusLookup.COMPLETED).toBe(1)
+  })
+
+  it('computes cross-facet platformCounts and projectCounts with runningCount and project mapping', async () => {
+    const all = await taskRuns({
+      groupByThread: true,
+      first: 20,
+      skip: 0,
+    })
+
+    expect(all.platformCounts).toEqual([
+      { key: 'codex', count: 2, runningCount: 1 },
+      { key: 'antigravity', count: 1, runningCount: 0 },
+    ])
+    expect(all.projectCounts).toEqual([
+      { key: 'digital-team', count: 2, runningCount: 1 },
+      { key: 'flock-app', count: 1, runningCount: 0 },
+    ])
+
+    const codexOnly = await taskRuns({
+      groupByThread: true,
+      filter: { platform: 'codex' },
+      first: 20,
+      skip: 0,
+    })
+    expect(codexOnly.totalCount).toBe(2)
+    expect(codexOnly.platformCounts).toEqual([
+      { key: 'codex', count: 2, runningCount: 1 },
+      { key: 'antigravity', count: 1, runningCount: 0 },
+    ])
+    expect(codexOnly.projectCounts).toEqual([
+      { key: 'digital-team', count: 2, runningCount: 1 },
+    ])
+
+    const flockOnly = await taskRuns({
+      groupByThread: true,
+      filter: { projectKey: 'flock-app' },
+      first: 20,
+      skip: 0,
+    })
+    expect(flockOnly.totalCount).toBe(1)
+    expect(flockOnly.platformCounts).toEqual([
+      { key: 'antigravity', count: 1, runningCount: 0 },
+    ])
+    expect(flockOnly.projectCounts).toEqual([
+      { key: 'digital-team', count: 2, runningCount: 1 },
+      { key: 'flock-app', count: 1, runningCount: 0 },
+    ])
+  })
+})
+
+describe('taskRunEvidenceContent', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(db.taskRun.findUnique as jest.Mock).mockResolvedValue({
+      id: 'run-ev-1',
+      projectKey: 'digital-team',
+      projectName: '个人数字团队',
+      task: null,
+      events: [
+        {
+          evidence: { path: 'vault://reports/runbooks/health.md' },
+        },
+      ],
+    })
+    ;(db.workspaceProject.findFirst as jest.Mock).mockResolvedValue({
+      repoPath: '/repo',
+    })
+  })
+
+  it('reads recorded evidence paths via readVaultOrRepoText', async () => {
+    const content = await taskRunEvidenceContent({
+      runId: 'run-ev-1',
+      path: 'vault://reports/runbooks/health.md',
+    })
+    expect(content).toContain('健康简报')
+    expect(readVaultOrRepoText).toHaveBeenCalledWith(
+      'vault://reports/runbooks/health.md',
+      expect.objectContaining({ projectRoot: '/repo', repoRoot: '/repo' })
+    )
+  })
+
+  it('rejects unrecorded evidence paths with UserInputError', async () => {
+    await expect(
+      taskRunEvidenceContent({
+        runId: 'run-ev-1',
+        path: 'vault://reports/other.md',
+      })
+    ).rejects.toThrow(UserInputError)
+    expect(readVaultOrRepoText).not.toHaveBeenCalled()
+  })
+})
+
+describe('workspaceSearch and teamWeeklyReport analytics', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it('returns empty results for queries shorter than 2 characters', async () => {
+    const res = await workspaceSearch({ query: 'a' })
+    expect(res).toEqual({
+      runs: [],
+      messages: [],
+      artifacts: [],
+      knowledge: [],
+    })
+    expect(db.taskRun.findMany).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates runs by thread and returns messages & artifacts', async () => {
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'r2',
+        taskId: 't1',
+        title: '登录超时排查',
+        platform: 'codex',
+        externalReference: null,
+        status: 'COMPLETED',
+        primaryAgent: 'main-agent',
+        projectName: 'Flock 客户端',
+        summary: '已定位超时',
+        updatedAt: new Date('2026-12-26T00:00:00Z'),
+      },
+      {
+        id: 'r1',
+        taskId: 't1',
+        title: '登录超时排查',
+        platform: 'codex',
+        externalReference: null,
+        status: 'COMPLETED',
+        primaryAgent: 'main-agent',
+        projectName: 'Flock 客户端',
+        summary: '首轮排查',
+        updatedAt: new Date('2026-12-25T23:50:00Z'),
+      },
+    ])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'm1',
+        threadKey: 'scenario:main-chat',
+        role: 'assistant',
+        content: '关于登录超时问题的完整排查结论如下：超时阈值为 10s。',
+        createdAt: new Date('2026-12-26T00:00:00Z'),
+      },
+    ])
+    ;(db.taskArtifact.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'art1',
+        taskId: 't1',
+        label: '登录超时报告',
+        path: 'vault://reports/login-timeout.md',
+        kind: 'report',
+        createdAt: new Date('2026-12-26T00:00:00Z'),
+      },
+    ])
+
+    const res = await workspaceSearch({ query: '登录超时', limit: 5 })
+    expect(res.runs).toHaveLength(1)
+    expect(res.runs[0].id).toBe('r2')
+    expect(res.messages).toHaveLength(1)
+    expect(res.messages[0].threadKey).toBe('scenario:main-chat')
+    expect(res.artifacts).toHaveLength(1)
+    expect(res.artifacts[0].taskId).toBe('t1')
+    expect(res.knowledge).toHaveLength(1)
+    expect(res.knowledge[0].title).toBe('登录超时排查手册')
+  })
+
+  it('computes byPlatform, byProject, and dailyTrend on teamWeeklyReport', async () => {
+    const start = new Date('2026-12-20T00:00:00')
+    const end = new Date('2026-12-23T00:00:00')
+    const periodRows = [
+      {
+        id: 'w1',
+        taskId: 'wt1',
+        title: '任务一',
+        platform: 'codex',
+        externalReference: null,
+        primaryAgent: 'main-agent',
+        projectKey: 'flock-app',
+        projectName: 'Flock 客户端',
+        status: 'COMPLETED',
+        currentStage: 'DELIVERY',
+        startedAt: new Date('2026-12-20T10:00:00'),
+        updatedAt: new Date('2026-12-20T11:00:00'),
+        completedAt: new Date('2026-12-20T11:00:00'),
+        inputTokens: 1000,
+        outputTokens: 500,
+        diffStat: null,
+        events: [],
+      },
+      {
+        id: 'w2',
+        taskId: 'wt1',
+        title: '任务一',
+        platform: 'codex',
+        externalReference: null,
+        primaryAgent: 'main-agent',
+        projectKey: 'flock-app',
+        projectName: 'Flock 客户端',
+        status: 'COMPLETED',
+        currentStage: 'DELIVERY',
+        startedAt: new Date('2026-12-21T10:00:00'),
+        updatedAt: new Date('2026-12-21T11:00:00'),
+        completedAt: new Date('2026-12-21T11:00:00'),
+        inputTokens: 200,
+        outputTokens: 300,
+        diffStat: null,
+        events: [],
+      },
+    ]
+
+    ;(db.taskRun.groupBy as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.count as jest.Mock).mockResolvedValue(2)
+    ;(db.taskEvent.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.findMany as jest.Mock)
+      .mockResolvedValueOnce([]) // activeTasks in overview
+      .mockResolvedValueOnce(periodRows) // periodTasks
+      .mockResolvedValueOnce([]) // pendingTasks
+
+    const report = await teamWeeklyReport({ range: { from: start, to: end } })
+    expect(report.byPlatform).toEqual([
+      {
+        key: 'codex',
+        label: 'codex',
+        threadCount: 1,
+        turnCount: 2,
+        completedCount: 2,
+        failedCount: 0,
+        totalTokens: 2000,
+        avgTurnsPerThread: 2,
+      },
+    ])
+    expect(report.byProject[0]).toMatchObject({
+      key: 'flock-app',
+      label: 'Flock 客户端',
+      threadCount: 1,
+      turnCount: 2,
+      totalTokens: 2000,
+    })
+    expect(report.dailyTrend).toHaveLength(3)
+    expect(report.dailyTrend[0].totalTokens).toBe(1500)
+    expect(report.dailyTrend[1].totalTokens).toBe(500)
+    expect(report.dailyTrend[2].totalTokens).toBe(0)
   })
 })

@@ -67,6 +67,7 @@ export const schema = gql`
     linkedTaskId: String
     linkedTaskStatus: String
     linkedTaskTitle: String
+    autoDispatchScenarioKey: String
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -116,6 +117,7 @@ export const schema = gql`
     estimatedMinutes: Int
     dueAt: DateTime
     projectId: String
+    autoDispatchScenarioKey: String
   }
 
   input UpdateCalendarTodoInput {
@@ -128,6 +130,7 @@ export const schema = gql`
     estimatedMinutes: Int
     dueAt: DateTime
     projectId: String
+    autoDispatchScenarioKey: String
   }
 
   input DelegateCalendarItemInput {

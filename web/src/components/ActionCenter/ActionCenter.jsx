@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react'
 
-import { Input, Modal, Select } from 'antd'
+import { Input, Modal, Segmented, Select } from 'antd'
 import {
+  Activity,
   AlertTriangle,
+  Archive,
+  CalendarClock,
   CheckCircle2,
   Clock3,
   DatabaseZap,
   Menu,
+  MessageSquare,
   PackageOpen,
   RefreshCw,
   ShieldAlert,
@@ -47,6 +51,32 @@ const REFRESH_RUN = gql`
   }
 `
 
+const ARCHIVE_TASK = gql`
+  mutation ActionCenterArchiveTask($id: ID!) {
+    archiveTask(id: $id) {
+      id
+      archivedAt
+    }
+  }
+`
+
+const ARCHIVE_TASKS = gql`
+  mutation ActionCenterArchiveTasks($ids: [ID!]!) {
+    archiveTasks(ids: $ids)
+  }
+`
+
+const DIGEST_STATUS_LABEL = {
+  DRAFT: '草稿',
+  QUEUED: '排队中',
+  DISPATCHED: '已派发',
+  RUNNING: '运行中',
+  AWAITING_REVIEW: '待验收',
+  AWAITING_APPROVAL: '待批准',
+  DONE: '已完成',
+  FAILED: '失败',
+}
+
 const TYPE_META = {
   blocked: { label: '环境阻塞', icon: AlertTriangle },
   waiting: { label: '待确认', icon: ShieldAlert },
@@ -77,10 +107,14 @@ function ActionCenter({
   model,
   loading,
   projects = [],
+  digests = [],
+  onOpenThread,
+  onOpenRun,
   onNavigate,
   onRefresh,
   onOpenSidebar,
 }) {
+  const [activeTab, setActiveTab] = useState('actions')
   const [projectFilter, setProjectFilter] = useState(null)
   const [toolFilter, setToolFilter] = useState(null)
   const selectedProject = useMemo(
@@ -91,10 +125,23 @@ function ActionCenter({
     () => filterActionCenterModel(model, selectedProject, toolFilter),
     [model, selectedProject, toolFilter]
   )
+  const filteredDigests = useMemo(
+    () =>
+      digests.filter((digest) => {
+        if (selectedProject && digest.projectName !== selectedProject.name) {
+          return false
+        }
+        if (toolFilter && digest.tool !== toolFilter) return false
+        return true
+      }),
+    [digests, selectedProject, toolFilter]
+  )
   const { items, counts } = filteredModel
   const [approvePlan] = useMutation(APPROVE_PLAN)
   const [reviewTask] = useMutation(REVIEW_TASK)
   const [refreshRun] = useMutation(REFRESH_RUN)
+  const [archiveTask] = useMutation(ARCHIVE_TASK)
+  const [archiveTasks] = useMutation(ARCHIVE_TASKS)
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
   const [reviewDialog, setReviewDialog] = useState({
@@ -192,6 +239,34 @@ function ActionCenter({
       () => refreshRun({ variables: { runId: item.runId } }),
       '已按最近一次执行刷新状态'
     )
+  }
+
+  const handleMarkDigestRead = (digest) => {
+    if (!digest.taskId) return
+    runAction(
+      digest,
+      () => archiveTask({ variables: { id: digest.taskId } }),
+      '已将该巡检简报标记为已读'
+    )
+  }
+
+  const handleMarkAllDigestsRead = async () => {
+    const ids = filteredDigests.map((d) => d.taskId).filter(Boolean)
+    if (!ids.length) return
+    setNotice(null)
+    setPending('digests-all')
+    try {
+      await archiveTasks({ variables: { ids } })
+      setNotice({
+        tone: 'success',
+        text: `已将 ${ids.length} 条巡检简报标记为已读`,
+      })
+      onRefresh?.()
+    } catch (error) {
+      setNotice({ tone: 'error', text: error.message || '批量标记已读失败' })
+    } finally {
+      setPending(null)
+    }
   }
 
   const renderInlineActions = (item) => {
@@ -389,7 +464,127 @@ function ActionCenter({
         </p>
       )}
 
-      {loading && items.length === 0 ? (
+      <div className="action-center-tabs">
+        <Segmented
+          aria-label="待处理视图切换"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { label: `待处理事项 (${counts.total})`, value: 'actions' },
+            { label: `巡检简报 (${filteredDigests.length})`, value: 'digests' },
+          ]}
+        />
+        {activeTab === 'digests' &&
+          filteredDigests.some((d) => Boolean(d.taskId)) && (
+            <button
+              type="button"
+              className="runtime-refresh"
+              disabled={pending === 'digests-all'}
+              onClick={() => void handleMarkAllDigestsRead()}
+            >
+              <Archive size={14} aria-hidden="true" />
+              {pending === 'digests-all' ? '处理中…' : '全部标记已读'}
+            </button>
+          )}
+      </div>
+
+      {activeTab === 'actions' && filteredDigests.length > 0 && (
+        <div className="action-digest-banner" role="status">
+          <span className="action-digest-banner-text">
+            <CalendarClock size={14} aria-hidden="true" />
+            <span>
+              有 <strong>{filteredDigests.length}</strong> 条未读定时巡检 /
+              待办自动简报
+            </span>
+          </span>
+          <button type="button" onClick={() => setActiveTab('digests')}>
+            查看巡检简报
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'digests' ? (
+        filteredDigests.length === 0 ? (
+          <div className="action-center-state success">
+            <CheckCircle2 size={24} />
+            <strong>暂无未读巡检简报</strong>
+            <span>定时巡检或待办到点自动触发的只读报告会集中显示在这里。</span>
+          </div>
+        ) : (
+          <section className="action-digest-list" aria-label="巡检简报">
+            {filteredDigests.map((digest) => {
+              const busy = pending === digest.id || pending === 'digests-all'
+              const createdText = digest.createdAt
+                ? new Intl.DateTimeFormat('zh-CN', {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  }).format(new Date(digest.createdAt))
+                : ''
+              return (
+                <article className="action-digest-card" key={digest.id}>
+                  <div className="action-digest-meta">
+                    <span className="action-digest-source">
+                      <CalendarClock size={12} aria-hidden="true" />
+                      {digest.actionLabel}
+                    </span>
+                    <span className="action-agent">{digest.scenarioName}</span>
+                    {digest.tool && (
+                      <span className="action-project">
+                        {TOOL_LABELS[digest.tool] || digest.tool}
+                      </span>
+                    )}
+                    {digest.projectName && (
+                      <span className="action-project">
+                        {digest.projectName}
+                      </span>
+                    )}
+                    <span className="action-project">
+                      {DIGEST_STATUS_LABEL[digest.status] || digest.status}
+                    </span>
+                    {createdText && (
+                      <time className="action-digest-time">{createdText}</time>
+                    )}
+                  </div>
+                  <h2>{digest.title}</h2>
+                  <p>{digest.summary}</p>
+                  <div className="action-digest-actions">
+                    <button
+                      type="button"
+                      onClick={() => onOpenThread?.(digest.threadKey)}
+                    >
+                      <MessageSquare size={13} aria-hidden="true" />
+                      进入场景追问
+                    </button>
+                    {digest.latestRunId && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenRun?.(digest.latestRunId)}
+                      >
+                        <Activity size={13} aria-hidden="true" />
+                        查看线程
+                      </button>
+                    )}
+                    {digest.taskId && (
+                      <button
+                        type="button"
+                        className="is-subtle"
+                        disabled={busy}
+                        onClick={() => handleMarkDigestRead(digest)}
+                      >
+                        <Archive size={13} aria-hidden="true" />
+                        {busy ? '标记中…' : '标记已读'}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </section>
+        )
+      ) : loading && items.length === 0 ? (
         <div className="action-center-state">
           <RefreshCw size={20} className="is-spinning" />
           <strong>正在汇总待处理事项</strong>

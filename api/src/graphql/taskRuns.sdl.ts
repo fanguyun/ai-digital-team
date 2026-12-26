@@ -176,6 +176,70 @@ export const schema = gql`
     totalRuns: Int!
   }
 
+  type WeeklyBreakdownStat {
+    key: String!
+    label: String!
+    threadCount: Int!
+    turnCount: Int!
+    completedCount: Int!
+    failedCount: Int!
+    totalTokens: Float!
+    avgTurnsPerThread: Float!
+  }
+
+  type WeeklyDailyTrend {
+    date: String!
+    threadCount: Int!
+    turnCount: Int!
+    totalTokens: Float!
+  }
+
+  type WorkspaceSearchRunHit {
+    id: ID!
+    title: String!
+    platform: String!
+    status: String!
+    primaryAgent: String!
+    projectName: String
+    summary: String
+    updatedAt: DateTime!
+  }
+
+  type WorkspaceSearchMessageHit {
+    id: ID!
+    threadKey: String!
+    role: String!
+    snippet: String!
+    createdAt: DateTime!
+  }
+
+  type WorkspaceSearchArtifactHit {
+    id: ID!
+    taskId: ID!
+    label: String!
+    path: String!
+    kind: String!
+    createdAt: DateTime!
+  }
+
+  type WorkspaceSearchKnowledgeHit {
+    id: ID!
+    path: String!
+    title: String!
+    projectKey: String!
+    excerpt: String!
+    content: String!
+    tags: [String!]!
+    createdAt: String!
+  }
+
+  type WorkspaceSearchResult {
+    runs: [WorkspaceSearchRunHit!]!
+    messages: [WorkspaceSearchMessageHit!]!
+    artifacts: [WorkspaceSearchArtifactHit!]!
+    knowledge: [WorkspaceSearchKnowledgeHit!]!
+  }
+
   type TeamWeeklyReport {
     from: DateTime!
     to: DateTime!
@@ -193,6 +257,9 @@ export const schema = gql`
     headline: String!
     delivery: TeamDeliveryStat!
     contributions: [WeeklyAgentContribution!]!
+    byPlatform: [WeeklyBreakdownStat!]!
+    byProject: [WeeklyBreakdownStat!]!
+    dailyTrend: [WeeklyDailyTrend!]!
     completed: [WeeklyTaskItem!]!
     failures: [WeeklyTaskItem!]!
     pending: [WeeklyTaskItem!]!
@@ -213,6 +280,14 @@ export const schema = gql`
     pageInfo: TaskRunPageInfo!
     totalCount: Int!
     statusCounts: [TaskRunStatusCount!]!
+    platformCounts: [TaskRunFacetCount!]!
+    projectCounts: [TaskRunFacetCount!]!
+  }
+
+  type TaskRunFacetCount {
+    key: String!
+    count: Int!
+    runningCount: Int!
   }
 
   type TaskRunStatusCount {
@@ -310,11 +385,14 @@ export const schema = gql`
     ): TaskRunConnection! @requireSessionOrRuntimeWriter
     taskRun(id: ID!): TaskRun @requireSessionOrRuntimeWriter
     taskRunTrace(runId: ID!, fullThread: Boolean): TaskRunTrace! @requireAuth
+    taskRunEvidenceContent(runId: ID!, path: String!): String! @requireAuth
     runtimeHealth: RuntimeHealth! @requireAuth
     teamRuntimeOverview(range: RuntimeTimeRange): TeamRuntimeOverview!
       @requireSessionOrTeamReader
     teamWeeklyReport(range: RuntimeTimeRange!): TeamWeeklyReport!
       @requireSessionOrTeamReader
+    workspaceSearch(query: String!, limit: Int = 8): WorkspaceSearchResult!
+      @requireAuth
   }
 
   type Mutation {

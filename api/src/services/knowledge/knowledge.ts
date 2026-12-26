@@ -8,6 +8,11 @@ import {
   normalizePathPrefix,
   probeKnowledgeBridge,
 } from 'src/lib/knowledgeSource'
+import {
+  deleteLocalKnowledgeNote as removeLocalNote,
+  listLocalKnowledgeNotes as readLocalNotes,
+  saveLocalKnowledgeNote as writeLocalNote,
+} from 'src/lib/localKnowledge'
 import { logger } from 'src/lib/logger'
 import { readTeamAgents, resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import {
@@ -377,4 +382,45 @@ export const siyuanNotebooks = async () => {
     timeoutMs: row.timeoutMs,
   })
   return result
+}
+
+export const localKnowledgeNotes = ({
+  projectKey,
+  query,
+  limit = 50,
+}: {
+  projectKey?: string | null
+  query?: string | null
+  limit?: number | null
+} = {}) => readLocalNotes({ projectKey, query, limit })
+
+export const saveLocalKnowledgeNote = ({
+  input,
+}: {
+  input: {
+    title: string
+    content: string
+    projectKey?: string | null
+    tags?: string[] | null
+    sourceType?: string | null
+    sourceRef?: string | null
+  }
+}) => {
+  try {
+    return writeLocalNote(input)
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '保存知识条目失败'
+    )
+  }
+}
+
+export const deleteLocalKnowledgeNote = ({ path }: { path: string }) => {
+  try {
+    return removeLocalNote({ path })
+  } catch (error) {
+    throw new UserInputError(
+      error instanceof Error ? error.message : '删除知识条目失败'
+    )
+  }
 }

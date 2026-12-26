@@ -1,8 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { Button, Card, Segmented, Tag, Typography } from 'antd'
+import {
+  Alert,
+  Button,
+  Card,
+  Drawer,
+  Flex,
+  Segmented,
+  Skeleton,
+  Tag,
+  Typography,
+} from 'antd'
 import {
   ArrowLeft,
+  BookmarkPlus,
   Bot,
   Check,
   CheckCircle2,
@@ -10,7 +21,8 @@ import {
   Clock3,
   Copy,
   FileCheck2,
-  PanelRightClose,
+  FileText,
+  GitBranch,
   PanelRightOpen,
   RefreshCw,
   Terminal,
@@ -18,9 +30,20 @@ import {
   Wrench,
 } from 'lucide-react'
 
-import { useMutation } from '@cedarjs/web'
+import { useMutation, useQuery } from '@cedarjs/web'
 
 import { buildResumeCommand } from 'src/components/AgentToolIcon/AgentToolIcon'
+import {
+  isMarkdownPath,
+  languageForPath,
+} from 'src/components/CodePreview/artifactTree'
+import CodePreview from 'src/components/CodePreview/CodePreview'
+import ConversationWorkbench, {
+  loadWorkbenchWidth,
+} from 'src/components/ConversationWorkbench/ConversationWorkbench'
+import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
+import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeModal'
+import TaskDiffViewer from 'src/components/TaskDiffViewer/TaskDiffViewer'
 import {
   describeWorkflowStage,
   WORKFLOW_STAGES,
@@ -40,6 +63,94 @@ import {
 } from './taskDetailData'
 
 const THREAD_ASIDE_EXPAND_THRESHOLD = 1480
+
+const PREVIEWABLE_EXTENSIONS =
+  /\.(md|txt|json|ya?ml|log|tsx?|jsx?|mjs|cjs|css|html|py|sh|sql|csv)$/i
+
+const isPreviewableFilePath = (value: string) => {
+  const trimmed = value.trim()
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) return false
+  if (trimmed.startsWith('vault://')) return true
+  return PREVIEWABLE_EXTENSIONS.test(trimmed)
+}
+
+const fileBasename = (value: string) => {
+  const normalized = value.replace(/\\/g, '/')
+  const parts = normalized.split('/').filter(Boolean)
+  return parts[parts.length - 1] || value
+}
+
+const WORKTREE_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: '隔离运行中/待收口',
+  MERGE_CONFLICT: '合并冲突',
+  MERGED_CLEANED: '已合并并清理',
+  KEPT_BRANCH: '已保留分支',
+  CLEANED: '已清理',
+  ORPHANED: '待清理',
+}
+
+type PreviewItem = {
+  kind: 'artifact' | 'plan' | 'evidence'
+  id?: string
+  path: string
+  label: string
+}
+
+type LinkedTaskContext = {
+  id: string
+  planPath?: string | null
+  isolationMode?: string | null
+  branchName?: string | null
+  worktreeStatus?: string | null
+  mergedCommit?: string | null
+  artifacts: Array<{
+    id: string
+    kind: string
+    path: string
+    label: string
+  }>
+}
+
+const THREAD_CONTEXT_QUERY = gql`
+  query TaskDetailContext($id: ID!) {
+    taskRun(id: $id) {
+      id
+      taskId
+      task {
+        id
+        planPath
+        isolationMode
+        branchName
+        worktreeStatus
+        mergedCommit
+        artifacts {
+          id
+          kind
+          path
+          label
+        }
+      }
+    }
+  }
+`
+
+const ARTIFACT_CONTENT_QUERY = gql`
+  query TaskDetailArtifactContent($id: ID!) {
+    taskArtifactContent(id: $id)
+  }
+`
+
+const PLAN_CONTENT_QUERY = gql`
+  query TaskDetailPlanContent($taskId: ID!) {
+    taskPlanContent(taskId: $taskId)
+  }
+`
+
+const EVIDENCE_CONTENT_QUERY = gql`
+  query TaskDetailEvidenceContent($runId: ID!, $path: String!) {
+    taskRunEvidenceContent(runId: $runId, path: $path)
+  }
+`
 
 const formatCompactMetric = (value: number, coverage: TokenCoverage) => {
   if (coverage === 'NONE') return '未采集'
@@ -69,6 +180,7 @@ export type TaskDetailTask = {
   platform: string
   externalReference?: string | null
   primaryAgent: string
+  projectKey?: string | null
   status: WorkflowStatus
   currentStage: WorkflowStageName
   summary?: string | null
@@ -142,6 +254,15 @@ const CONTINUE_RUN_SESSION = gql`
   }
 `
 
+const CANCEL_TASK_FROM_DETAIL = gql`
+  mutation CancelTaskFromDetail($id: ID!) {
+    cancelTask(id: $id) {
+      id
+      status
+    }
+  }
+`
+
 export const TaskDetail = ({
   task,
   onBack,
@@ -155,18 +276,111 @@ export const TaskDetail = ({
 }) => {
   const [refreshRun, { loading: refreshing }] = useMutation(REFRESH_RUN)
   const [continueRunSession] = useMutation(CONTINUE_RUN_SESSION)
+  const [cancelTask] = useMutation(CANCEL_TASK_FROM_DETAIL)
   const canRefresh = ['RUNNING', 'QUEUED'].includes(task.status)
   const isRunning = canRefresh
   const [detailMode, setDetailMode] = useState<'thread' | 'stages'>('thread')
   const [openStage, setOpenStage] = useState<WorkflowStageName | null>(null)
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const [activePreview, setActivePreview] = useState<PreviewItem | null>(null)
+  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>(
+    'preview'
+  )
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false)
+  const [kbModalDraft, setKbModalDraft] = useState<{
+    title: string
+    content: string
+    sourceType: string
+    sourceRef: string
+  } | null>(null)
   const threadLayoutRef = useRef<HTMLDivElement | null>(null)
   const prevNarrowRef = useRef<boolean | null>(null)
   const [isNarrowThreadLayout, setIsNarrowThreadLayout] = useState(false)
   const [asideUserOverride, setAsideUserOverride] = useState<boolean | null>(
     null
   )
+  const [workbenchTab, setWorkbenchTab] = useState('overview')
+  const [workbenchWidth, setWorkbenchWidth] = useState(() =>
+    loadWorkbenchWidth(420)
+  )
+  const [selectedWorkbenchArtifact, setSelectedWorkbenchArtifact] =
+    useState<PreviewItem | null>(null)
+  const [externalDraft, setExternalDraft] = useState('')
+  const [workbenchRefreshNonce, setWorkbenchRefreshNonce] = useState(0)
+  const prevRunningRef = useRef(isRunning)
   const asideOpen = asideUserOverride ?? !isNarrowThreadLayout
+
+  useEffect(() => {
+    const wasRunning = prevRunningRef.current
+    prevRunningRef.current = isRunning
+    if (wasRunning && !isRunning) {
+      setWorkbenchRefreshNonce((prev) => prev + 1)
+    }
+  }, [isRunning])
+
+  const { data: contextData } = useQuery<{
+    taskRun?: { task?: LinkedTaskContext | null } | null
+  }>(THREAD_CONTEXT_QUERY, {
+    variables: { id: task.id },
+    skip: !task.id,
+    fetchPolicy: 'cache-and-network',
+  })
+  const linkedTask = contextData?.taskRun?.task ?? null
+
+  const {
+    data: artifactData,
+    loading: artifactLoading,
+    error: artifactError,
+  } = useQuery<{ taskArtifactContent: string }>(ARTIFACT_CONTENT_QUERY, {
+    variables: { id: activePreview?.id },
+    skip: activePreview?.kind !== 'artifact' || !activePreview?.id,
+    fetchPolicy: 'cache-first',
+  })
+
+  const {
+    data: planData,
+    loading: planLoading,
+    error: planError,
+  } = useQuery<{ taskPlanContent: string }>(PLAN_CONTENT_QUERY, {
+    variables: { taskId: linkedTask?.id },
+    skip: activePreview?.kind !== 'plan' || !linkedTask?.id,
+    fetchPolicy: 'cache-first',
+  })
+
+  const {
+    data: evidenceData,
+    loading: evidenceLoading,
+    error: evidenceError,
+  } = useQuery<{ taskRunEvidenceContent: string }>(EVIDENCE_CONTENT_QUERY, {
+    variables: { runId: task.id, path: activePreview?.path },
+    skip: activePreview?.kind !== 'evidence' || !activePreview?.path,
+    fetchPolicy: 'cache-first',
+  })
+
+  const previewLoading =
+    activePreview?.kind === 'artifact'
+      ? artifactLoading
+      : activePreview?.kind === 'plan'
+        ? planLoading
+        : activePreview?.kind === 'evidence'
+          ? evidenceLoading
+          : false
+  const previewError =
+    activePreview?.kind === 'artifact'
+      ? artifactError
+      : activePreview?.kind === 'plan'
+        ? planError
+        : activePreview?.kind === 'evidence'
+          ? evidenceError
+          : undefined
+  const previewContent =
+    activePreview?.kind === 'artifact'
+      ? (artifactData?.taskArtifactContent ?? '')
+      : activePreview?.kind === 'plan'
+        ? (planData?.taskPlanContent ?? '')
+        : activePreview?.kind === 'evidence'
+          ? (evidenceData?.taskRunEvidenceContent ?? '')
+          : ''
 
   useEffect(() => {
     if (detailMode !== 'thread') return
@@ -194,12 +408,9 @@ export const TaskDetail = ({
   const canContinueInApp =
     Boolean(task.taskId) ||
     task.platform === 'codex' ||
-    task.platform === 'antigravity'
-  const dshTerminalResumeCmd =
-    task.platform === 'deepseek-harness' && resumeInfo?.sessionId
-      ? `dsh tui --resume ${resumeInfo.sessionId}`
-      : ''
-  const copyableResumeCmd = dshTerminalResumeCmd || resumeInfo?.command || ''
+    task.platform === 'antigravity' ||
+    task.platform === 'deepseek-harness'
+  const copyableResumeCmd = resumeInfo?.command || ''
   const handleCopyResumeCmd = async () => {
     if (!copyableResumeCmd) return
     try {
@@ -221,13 +432,93 @@ export const TaskDetail = ({
     tokens.output.coverage,
     tokens.cached.coverage,
   ].includes('PARTIAL')
-  const evidence = orderedEvents.flatMap((event) =>
-    evidenceEntries(event.evidence).map((item) => ({
-      eventId: event.id,
-      sequence: event.sequence,
-      value: item,
-    }))
+  const evidence = useMemo(
+    () =>
+      orderedEvents.flatMap((event) =>
+        evidenceEntries(event.evidence).map((item) => ({
+          eventId: event.id,
+          sequence: event.sequence,
+          value: item,
+        }))
+      ),
+    [orderedEvents]
   )
+  const previewItems = useMemo<PreviewItem[]>(() => {
+    const items: PreviewItem[] = []
+    const seenPaths = new Set<string>()
+    const addItem = (item: PreviewItem) => {
+      const normalized = item.path.trim()
+      if (!normalized || seenPaths.has(normalized)) return
+      seenPaths.add(normalized)
+      items.push({ ...item, path: normalized })
+    }
+
+    if (linkedTask?.planPath) {
+      addItem({
+        kind: 'plan',
+        path: linkedTask.planPath,
+        label: '执行方案',
+      })
+    }
+    for (const artifact of linkedTask?.artifacts ?? []) {
+      if (artifact.kind === 'url') continue
+      addItem({
+        kind: 'artifact',
+        id: artifact.id,
+        path: artifact.path,
+        label: artifact.label || fileBasename(artifact.path),
+      })
+    }
+    for (const entry of evidence) {
+      if (!isPreviewableFilePath(entry.value)) continue
+      addItem({
+        kind: 'evidence',
+        path: entry.value,
+        label: fileBasename(entry.value),
+      })
+    }
+    return items
+  }, [evidence, linkedTask])
+  const hasGitDiff = Boolean(
+    linkedTask &&
+    (linkedTask.isolationMode === 'worktree' ||
+      linkedTask.worktreeStatus ||
+      linkedTask.branchName ||
+      linkedTask.mergedCommit)
+  )
+
+  const openPathPreview = (rawPath: string, fallbackLabel?: string) => {
+    const normalized = rawPath.trim().replace(/^file:\/\//i, '')
+    if (!normalized) return
+    const targetBase = fileBasename(normalized)
+    const matched = previewItems.find(
+      (item) =>
+        item.path === normalized ||
+        item.path === rawPath.trim() ||
+        fileBasename(item.path) === targetBase
+    )
+    if (matched) {
+      setSelectedWorkbenchArtifact(matched)
+      setWorkbenchTab('artifacts')
+      setAsideUserOverride(true)
+      return
+    }
+    if (isPreviewableFilePath(normalized)) {
+      setSelectedWorkbenchArtifact({
+        kind: 'evidence',
+        path: normalized,
+        label: fallbackLabel || targetBase,
+      })
+      setWorkbenchTab('artifacts')
+      setAsideUserOverride(true)
+      return
+    }
+    if (previewItems[0]) {
+      setSelectedWorkbenchArtifact(previewItems[0])
+      setWorkbenchTab('artifacts')
+      setAsideUserOverride(true)
+    }
+  }
 
   return (
     <div className="task-detail">
@@ -290,7 +581,15 @@ export const TaskDetail = ({
       </div>
 
       {detailMode === 'thread' && (
-        <div className="task-detail-thread-layout" ref={threadLayoutRef}>
+        <div
+          className={`task-detail-thread-layout has-workbench${asideOpen ? ' is-wb-open' : ''}${isNarrowThreadLayout ? ' is-wb-narrow' : ''}`}
+          ref={threadLayoutRef}
+          style={
+            {
+              '--workbench-width': `${workbenchWidth}px`,
+            } as React.CSSProperties
+          }
+        >
           <div className="task-detail-thread-main">
             <ThreadConversationView
               runId={task.id}
@@ -298,6 +597,31 @@ export const TaskDetail = ({
               agentName={task.primaryAgent}
               isRunning={isRunning}
               fullThread
+              externalDraft={externalDraft}
+              onExternalDraftConsumed={() => setExternalDraft('')}
+              onOpenLog={() => setDetailMode('stages')}
+              onPreviewArtifact={(art: { path: string; label: string }) => {
+                openPathPreview(art.path, art.label)
+              }}
+              onOpenFileLink={(href: string) => {
+                openPathPreview(href)
+              }}
+              onCancelRun={
+                isRunning && task.taskId
+                  ? async () => {
+                      await cancelTask({ variables: { id: task.taskId } })
+                      onRefresh?.()
+                    }
+                  : undefined
+              }
+              onSaveKnowledge={({ content }: { content: string }) => {
+                setKbModalDraft({
+                  title: `${task.title} · 对话沉淀`,
+                  content,
+                  sourceType: 'thread',
+                  sourceRef: task.id,
+                })
+              }}
               onSendFollowUp={
                 canContinueInApp
                   ? async (prompt: string) => {
@@ -308,211 +632,291 @@ export const TaskDetail = ({
                     }
                   : undefined
               }
-              followUpDisabledReason={
-                !canContinueInApp && task.platform === 'deepseek-harness'
-                  ? 'DSH 外部会话暂不支持网页端直接续跑，在终端续接后会自动同步回此处。'
-                  : ''
-              }
-              resumeCommand={dshTerminalResumeCmd}
+              followUpDisabledReason=""
+              resumeCommand=""
             />
           </div>
 
-          <div
-            className={`task-detail-thread-float-rail${asideOpen ? '' : ' is-collapsed'}`}
-          >
-            {!asideOpen ? (
-              <button
-                type="button"
-                className="task-detail-aside-toggle"
-                aria-expanded={false}
-                onClick={() => setAsideUserOverride(true)}
-              >
-                <PanelRightOpen size={14} aria-hidden="true" />
-                <span>线程概览</span>
-              </button>
-            ) : (
-              <aside
-                className={`task-detail-thread-aside${isNarrowThreadLayout ? ' is-overlay' : ''}`}
-                aria-label="线程概览"
-              >
-                <div className="task-detail-aside-header">
-                  <span>线程概览</span>
-                  <button
-                    type="button"
-                    className="task-detail-aside-collapse"
-                    aria-label="收起线程概览"
-                    onClick={() => setAsideUserOverride(false)}
-                  >
-                    <PanelRightClose size={13} aria-hidden="true" />
-                    <span>收起</span>
-                  </button>
-                </div>
-
-                <section className="task-detail-aside-card">
-                  <div className="task-detail-aside-title">
-                    <span>Token 概览</span>
-                    {task.threadTurnCount && task.threadTurnCount > 1 && (
-                      <small>共 {task.threadTurnCount} 轮</small>
-                    )}
-                  </div>
-                  <div className="task-detail-aside-total">
-                    {task.threadTotalTokens != null &&
-                    task.threadTotalTokens > 0
-                      ? task.threadTotalTokens.toLocaleString('zh-CN')
-                      : formatTokenValue(
-                          tokens.total.value,
-                          tokens.total.coverage
-                        )}
-                  </div>
-                  <div className="task-detail-aside-metrics">
-                    <div>
-                      <span>输入</span>
-                      <strong
-                        title={formatTokenValue(
-                          tokens.input.value,
-                          tokens.input.coverage
-                        )}
-                      >
-                        {formatCompactMetric(
-                          tokens.input.value,
-                          tokens.input.coverage
-                        )}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>输出</span>
-                      <strong
-                        title={formatTokenValue(
-                          tokens.output.value,
-                          tokens.output.coverage
-                        )}
-                      >
-                        {formatCompactMetric(
-                          tokens.output.value,
-                          tokens.output.coverage
-                        )}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>缓存</span>
-                      <strong
-                        title={formatTokenValue(
-                          tokens.cached.value,
-                          tokens.cached.coverage
-                        )}
-                      >
-                        {formatCompactMetric(
-                          tokens.cached.value,
-                          tokens.cached.coverage
-                        )}
-                      </strong>
-                    </div>
-                  </div>
-                  {hasPartialTokens && (
-                    <div className="task-detail-aside-note">
-                      部分事件未上报明细
-                    </div>
-                  )}
-                </section>
-
-                <section className="task-detail-aside-card">
-                  <div className="task-detail-aside-title">
-                    <span>阶段进度</span>
-                    <small>点击查看详情</small>
-                  </div>
-                  <div className="task-detail-aside-stages">
-                    {WORKFLOW_STAGES.map((stage, index) => {
-                      const described = describeWorkflowStage(
-                        task,
-                        stage.value,
-                        index
-                      )
-                      const StateIcon =
-                        described.state === 'done'
-                          ? CheckCircle2
-                          : described.state === 'active'
-                            ? CircleDashed
-                            : Clock3
-                      const stateText = {
-                        done: '已完成',
-                        active: '进行中',
-                        waiting: '待确认',
-                        failed: task.status === 'CANCELLED' ? '已取消' : '异常',
-                        next: '未开始',
-                      }[described.state]
-                      return (
-                        <button
-                          type="button"
-                          key={stage.value}
-                          className={`task-detail-aside-stage-btn ${described.state}`}
-                          onClick={() => setOpenStage(stage.value)}
-                        >
-                          <StateIcon size={13} aria-hidden="true" />
-                          <span className="task-detail-aside-stage-name">
-                            {stage.label}
-                          </span>
-                          <span className="task-detail-aside-stage-state">
-                            {stateText}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-
-                <section className="task-detail-aside-card">
-                  <div className="task-detail-aside-title">
-                    <span>岗位与 Skill</span>
-                  </div>
-                  <div className="task-detail-aside-chips">
-                    {participants.map((agent) => (
-                      <Tag key={agent}>{agent}</Tag>
-                    ))}
-                  </div>
-                  <div className="task-detail-aside-chips">
-                    {skills.length ? (
-                      skills.map((skill) => <Tag key={skill}>{skill}</Tag>)
-                    ) : (
-                      <DetailEmpty>未记录 Skill</DetailEmpty>
-                    )}
-                  </div>
-                </section>
-
-                {resumeInfo?.sessionId && (
+          {!asideOpen ? (
+            <button
+              type="button"
+              className="task-detail-aside-toggle is-floating"
+              aria-expanded={false}
+              onClick={() => setAsideUserOverride(true)}
+            >
+              <PanelRightOpen size={14} aria-hidden="true" />
+              <span>工作台</span>
+            </button>
+          ) : (
+            <ConversationWorkbench
+              open={asideOpen}
+              onToggleOpen={() => setAsideUserOverride(false)}
+              width={workbenchWidth}
+              onWidthChange={setWorkbenchWidth}
+              activeTab={workbenchTab}
+              onTabChange={setWorkbenchTab}
+              projectKey={task.projectKey || undefined}
+              projectName={task.projectKey || ''}
+              runId={task.id}
+              taskId={linkedTask?.id || task.taskId || undefined}
+              overviewLabel="概览"
+              refreshNonce={workbenchRefreshNonce}
+              artifacts={previewItems}
+              selectedArtifact={selectedWorkbenchArtifact}
+              onSelectArtifact={(item: PreviewItem | null) =>
+                setSelectedWorkbenchArtifact(item)
+              }
+              onInsertFile={
+                canContinueInApp
+                  ? (file: { name: string; path: string }) => {
+                      setExternalDraft(`请结合文件 \`${file.path}\`：\n\n`)
+                    }
+                  : undefined
+              }
+              onSendPromptToChat={
+                canContinueInApp
+                  ? (prompt: string) => {
+                      setExternalDraft(prompt)
+                    }
+                  : undefined
+              }
+              onSaveKnowledge={(draft: {
+                title: string
+                content: string
+                sourceType: string
+                sourceRef: string
+              }) => {
+                setKbModalDraft(draft)
+              }}
+              className={`task-detail-wb${isNarrowThreadLayout ? ' is-overlay' : ''}`}
+              overviewSlot={
+                <div className="task-detail-aside-sections">
                   <section className="task-detail-aside-card">
                     <div className="task-detail-aside-title">
-                      <span>
-                        <Terminal size={12} aria-hidden="true" /> 本地会话
-                      </span>
+                      <span>Token 概览</span>
+                      {task.threadTurnCount && task.threadTurnCount > 1 && (
+                        <small>共 {task.threadTurnCount} 轮</small>
+                      )}
                     </div>
-                    <div className="task-detail-aside-session">
-                      <code title={resumeInfo.sessionId}>
-                        {resumeInfo.sessionId}
-                      </code>
-                      {copyableResumeCmd && (
-                        <button
-                          type="button"
-                          className="task-detail-aside-copy-btn"
-                          onClick={handleCopyResumeCmd}
-                        >
-                          {copiedCmd ? (
-                            <>
-                              <Check size={12} aria-hidden="true" />{' '}
-                              已复制续接命令
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={12} aria-hidden="true" /> 复制续接命令
-                            </>
+                    <div className="task-detail-aside-total">
+                      {task.threadTotalTokens != null &&
+                      task.threadTotalTokens > 0
+                        ? task.threadTotalTokens.toLocaleString('zh-CN')
+                        : formatTokenValue(
+                            tokens.total.value,
+                            tokens.total.coverage
                           )}
-                        </button>
+                    </div>
+                    <div className="task-detail-aside-metrics">
+                      <div>
+                        <span>输入</span>
+                        <strong
+                          title={formatTokenValue(
+                            tokens.input.value,
+                            tokens.input.coverage
+                          )}
+                        >
+                          {formatCompactMetric(
+                            tokens.input.value,
+                            tokens.input.coverage
+                          )}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>输出</span>
+                        <strong
+                          title={formatTokenValue(
+                            tokens.output.value,
+                            tokens.output.coverage
+                          )}
+                        >
+                          {formatCompactMetric(
+                            tokens.output.value,
+                            tokens.output.coverage
+                          )}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>缓存</span>
+                        <strong
+                          title={formatTokenValue(
+                            tokens.cached.value,
+                            tokens.cached.coverage
+                          )}
+                        >
+                          {formatCompactMetric(
+                            tokens.cached.value,
+                            tokens.cached.coverage
+                          )}
+                        </strong>
+                      </div>
+                    </div>
+                    {hasPartialTokens && (
+                      <div className="task-detail-aside-note">
+                        部分事件未上报明细
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="task-detail-aside-card">
+                    <div className="task-detail-aside-title">
+                      <span>阶段进度</span>
+                      <small>点击查看详情</small>
+                    </div>
+                    <div className="task-detail-aside-stages">
+                      {WORKFLOW_STAGES.map((stage, index) => {
+                        const described = describeWorkflowStage(
+                          task,
+                          stage.value,
+                          index
+                        )
+                        const StateIcon =
+                          described.state === 'done'
+                            ? CheckCircle2
+                            : described.state === 'active'
+                              ? CircleDashed
+                              : Clock3
+                        const stateText = {
+                          done: '已完成',
+                          active: '进行中',
+                          waiting: '待确认',
+                          failed:
+                            task.status === 'CANCELLED' ? '已取消' : '异常',
+                          next: '未开始',
+                        }[described.state]
+                        return (
+                          <button
+                            type="button"
+                            key={stage.value}
+                            className={`task-detail-aside-stage-btn ${described.state}`}
+                            onClick={() => setOpenStage(stage.value)}
+                          >
+                            <StateIcon size={13} aria-hidden="true" />
+                            <span className="task-detail-aside-stage-name">
+                              {stage.label}
+                            </span>
+                            <span className="task-detail-aside-stage-state">
+                              {stateText}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="task-detail-aside-card">
+                    <div className="task-detail-aside-title">
+                      <span>岗位与 Skill</span>
+                    </div>
+                    <div className="task-detail-aside-chips">
+                      {participants.map((agent) => (
+                        <Tag key={agent}>{agent}</Tag>
+                      ))}
+                    </div>
+                    <div className="task-detail-aside-chips">
+                      {skills.length ? (
+                        skills.map((skill) => <Tag key={skill}>{skill}</Tag>)
+                      ) : (
+                        <DetailEmpty>未记录 Skill</DetailEmpty>
                       )}
                     </div>
                   </section>
-                )}
-              </aside>
-            )}
-          </div>
+
+                  {previewItems.length > 0 && (
+                    <section className="task-detail-aside-card">
+                      <div className="task-detail-aside-title">
+                        <span>
+                          <FileText size={12} aria-hidden="true" /> 产物与证据
+                        </span>
+                        <small>{previewItems.length} 项</small>
+                      </div>
+                      <div className="task-detail-aside-artifacts">
+                        {previewItems.map((item) => (
+                          <button
+                            type="button"
+                            key={`${item.kind}-${item.id || item.path}`}
+                            className="task-detail-aside-artifact-btn"
+                            title={item.path}
+                            onClick={() => {
+                              setSelectedWorkbenchArtifact(item)
+                              setWorkbenchTab('artifacts')
+                            }}
+                          >
+                            <FileText size={13} aria-hidden="true" />
+                            <span>{item.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {hasGitDiff && linkedTask && (
+                    <section className="task-detail-aside-card">
+                      <div className="task-detail-aside-title">
+                        <span>
+                          <GitBranch size={12} aria-hidden="true" /> 代码变更
+                        </span>
+                      </div>
+                      <div className="task-detail-aside-diff-meta">
+                        {linkedTask.branchName && (
+                          <code title={linkedTask.branchName}>
+                            {linkedTask.branchName}
+                          </code>
+                        )}
+                        {linkedTask.worktreeStatus && (
+                          <small>
+                            {WORKTREE_STATUS_LABEL[linkedTask.worktreeStatus] ||
+                              linkedTask.worktreeStatus}
+                          </small>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="task-detail-aside-copy-btn"
+                        onClick={() => setDiffDrawerOpen(true)}
+                      >
+                        <GitBranch size={12} aria-hidden="true" /> 审阅代码变更
+                      </button>
+                    </section>
+                  )}
+
+                  {resumeInfo?.sessionId && (
+                    <section className="task-detail-aside-card">
+                      <div className="task-detail-aside-title">
+                        <span>
+                          <Terminal size={12} aria-hidden="true" /> 本地会话
+                        </span>
+                      </div>
+                      <div className="task-detail-aside-session">
+                        <code title={resumeInfo.sessionId}>
+                          {resumeInfo.sessionId}
+                        </code>
+                        {copyableResumeCmd && (
+                          <button
+                            type="button"
+                            className="task-detail-aside-copy-btn"
+                            onClick={handleCopyResumeCmd}
+                          >
+                            {copiedCmd ? (
+                              <>
+                                <Check size={12} aria-hidden="true" />{' '}
+                                已复制续接命令
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={12} aria-hidden="true" />{' '}
+                                复制续接命令
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              }
+            />
+          )}
         </div>
       )}
 
@@ -794,6 +1198,100 @@ export const TaskDetail = ({
         run={task}
         stage={openStage}
         onClose={() => setOpenStage(null)}
+      />
+
+      <Drawer
+        title={activePreview?.label || '产物预览'}
+        open={Boolean(activePreview)}
+        onClose={() => setActivePreview(null)}
+        width={760}
+        extra={
+          activePreview ? (
+            <Flex align="center" gap={8}>
+              {isMarkdownPath(activePreview.path) && (
+                <Segmented
+                  size="small"
+                  aria-label="预览模式"
+                  value={previewMode}
+                  onChange={(value) =>
+                    setPreviewMode(value as 'preview' | 'source')
+                  }
+                  options={[
+                    { label: '渲染', value: 'preview' },
+                    { label: '原文', value: 'source' },
+                  ]}
+                />
+              )}
+              {!previewLoading && !previewError && previewContent && (
+                <Button
+                  size="small"
+                  icon={<BookmarkPlus size={13} aria-hidden="true" />}
+                  onClick={() =>
+                    setKbModalDraft({
+                      title: activePreview.label || task.title,
+                      content: previewContent,
+                      sourceType: activePreview.kind || 'artifact',
+                      sourceRef: activePreview.path || task.id,
+                    })
+                  }
+                >
+                  沉淀知识
+                </Button>
+              )}
+            </Flex>
+          ) : null
+        }
+      >
+        {activePreview && (
+          <div className="task-detail-preview-body">
+            <div className="task-detail-preview-path">
+              <code>{activePreview.path}</code>
+            </div>
+            {previewLoading ? (
+              <Skeleton active paragraph={{ rows: 8 }} />
+            ) : previewError ? (
+              <Alert
+                type="error"
+                showIcon
+                message="读取内容失败"
+                description={previewError.message}
+              />
+            ) : isMarkdownPath(activePreview.path) &&
+              previewMode === 'preview' ? (
+              <MarkdownDocument content={previewContent} />
+            ) : (
+              <CodePreview
+                content={previewContent}
+                language={languageForPath(activePreview.path)}
+              />
+            )}
+          </div>
+        )}
+      </Drawer>
+
+      <Drawer
+        title="代码变更审阅"
+        open={diffDrawerOpen && Boolean(linkedTask)}
+        onClose={() => setDiffDrawerOpen(false)}
+        width={920}
+      >
+        {linkedTask && (
+          <TaskDiffViewer
+            taskId={linkedTask.id}
+            fallbackStatus={linkedTask.worktreeStatus}
+            mergedCommit={linkedTask.mergedCommit}
+          />
+        )}
+      </Drawer>
+
+      <SaveKnowledgeModal
+        open={Boolean(kbModalDraft)}
+        initialTitle={kbModalDraft?.title || task.title}
+        initialContent={kbModalDraft?.content || ''}
+        initialProjectKey={task.projectKey || ''}
+        sourceType={kbModalDraft?.sourceType || 'artifact'}
+        sourceRef={kbModalDraft?.sourceRef || task.id}
+        onClose={() => setKbModalDraft(null)}
       />
     </div>
   )

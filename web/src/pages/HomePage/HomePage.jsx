@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApolloClient } from '@apollo/client'
+import { Modal, Segmented } from 'antd'
 import {
   Activity,
   ArrowRight,
@@ -16,7 +17,6 @@ import {
   Inbox,
   LayoutGrid,
   List,
-  ListChecks,
   Rocket,
   Search,
   Settings,
@@ -178,6 +178,22 @@ const ACTION_CENTER_OVERVIEW = gql`
       id
       name
       updatable
+    }
+    scenarioScheduledDigests(limit: 20) {
+      id
+      taskId
+      threadKey
+      scenarioName
+      actionLabel
+      title
+      status
+      tool
+      agentSlug
+      projectName
+      summary
+      latestRunId
+      createdAt
+      updatedAt
     }
     tasks(
       statuses: [
@@ -388,6 +404,9 @@ function WorkspaceApp() {
   const [taskDraft, setTaskDraft] = useState(null)
   const [taskFilterRequest, setTaskFilterRequest] = useState(null)
   const [taskOpenRequest, setTaskOpenRequest] = useState(initialTaskOpenRequest)
+  const [runOpenId, setRunOpenId] = useState(null)
+  const [scenarioThreadOpenKey, setScenarioThreadOpenKey] = useState(null)
+  const [knowledgePreview, setKnowledgePreview] = useState(null)
   const [runbookOpenId, setRunbookOpenId] = useState(initialRunbookOpenId)
   const [copyNotice, setCopyNotice] = useState('')
   const [copiedCommand, setCopiedCommand] = useState(false)
@@ -626,7 +645,18 @@ function WorkspaceApp() {
     fetchPolicy: 'network-only',
     pollInterval: 2_000,
   })
-  const evaluationTools = evaluationToolsData?.roleEvaluationTools || []
+  const evaluationTools = useMemo(
+    () => evaluationToolsData?.roleEvaluationTools || [],
+    [evaluationToolsData]
+  )
+
+  const liveRuns = useMemo(() => {
+    const nodes =
+      actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || []
+    return nodes.filter(
+      (run) => run.status === 'RUNNING' || run.status === 'QUEUED'
+    )
+  }, [actionCenterData?.taskRuns?.edges])
 
   const actionCenterModel = useMemo(
     () =>
@@ -1122,50 +1152,22 @@ function WorkspaceApp() {
           </button>
           <button
             type="button"
-            className={
-              workspaceView === 'agent-office' ? 'nav-item active' : 'nav-item'
-            }
-            aria-current={workspaceView === 'agent-office' ? 'page' : undefined}
-            title="Agent Office"
-            onClick={() => navigateView('agent-office')}
-          >
-            <Box size={16} aria-hidden="true" />
-            <span className="nav-label">Agent Office</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`}
-            aria-current={workspaceView === 'tasks' ? 'page' : undefined}
-            title="任务"
-            onClick={() => navigateView('tasks')}
-          >
-            <ListChecks size={16} aria-hidden="true" />
-            <span className="nav-label">任务</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${workspaceView === 'calendar' ? 'active' : ''}`}
-            aria-current={workspaceView === 'calendar' ? 'page' : undefined}
-            title="日程与待办"
-            onClick={() => navigateView('calendar')}
-          >
-            <CalendarDays size={16} aria-hidden="true" />
-            <span className="nav-label">日程与待办</span>
-          </button>
-          <button
-            type="button"
             className={`nav-item ${workspaceView === 'runbooks' ? 'active' : ''}`}
             aria-current={workspaceView === 'runbooks' ? 'page' : undefined}
-            title="场景快启"
+            title="场景工作台"
             onClick={() => navigateView('runbooks')}
           >
             <Rocket size={16} aria-hidden="true" />
-            <span className="nav-label">场景快启</span>
+            <span className="nav-label">场景工作台</span>
           </button>
           <button
             type="button"
-            className={`nav-item ${workspaceView === 'runs' ? 'active' : ''}`}
-            aria-current={workspaceView === 'runs' ? 'page' : undefined}
+            className={`nav-item ${workspaceView === 'runs' || workspaceView === 'tasks' ? 'active' : ''}`}
+            aria-current={
+              workspaceView === 'runs' || workspaceView === 'tasks'
+                ? 'page'
+                : undefined
+            }
             title="运行记录"
             onClick={() => navigateView('runs')}
           >
@@ -1186,6 +1188,28 @@ function WorkspaceApp() {
                 {actionCenterModel.counts.total}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${workspaceView === 'calendar' ? 'active' : ''}`}
+            aria-current={workspaceView === 'calendar' ? 'page' : undefined}
+            title="日程与待办"
+            onClick={() => navigateView('calendar')}
+          >
+            <CalendarDays size={16} aria-hidden="true" />
+            <span className="nav-label">日程与待办</span>
+          </button>
+          <button
+            type="button"
+            className={
+              workspaceView === 'agent-office' ? 'nav-item active' : 'nav-item'
+            }
+            aria-current={workspaceView === 'agent-office' ? 'page' : undefined}
+            title="Agent Office"
+            onClick={() => navigateView('agent-office')}
+          >
+            <Box size={16} aria-hidden="true" />
+            <span className="nav-label">Agent Office</span>
           </button>
           <button
             type="button"
@@ -1266,6 +1290,11 @@ function WorkspaceApp() {
           onOpenSettings={() =>
             navigateView('health', { settingsTab: 'appearance' })
           }
+          liveRuns={liveRuns}
+          onOpenLiveRun={(runId) => {
+            setRunOpenId(runId)
+            navigateView('runs')
+          }}
         />
 
         {workspaceView === 'overview' ? (
@@ -1541,6 +1570,15 @@ function WorkspaceApp() {
             model={actionCenterModel}
             loading={actionCenterLoading}
             projects={actionCenterData?.workspaceProjects || []}
+            digests={actionCenterData?.scenarioScheduledDigests || []}
+            onOpenThread={(threadKey) => {
+              setScenarioThreadOpenKey(threadKey)
+              navigateView('runbooks')
+            }}
+            onOpenRun={(runId) => {
+              setRunOpenId(runId)
+              navigateView('runs')
+            }}
             onNavigate={(view, request) => {
               if (request?.runbookId) {
                 setRunbookOpenId(request.runbookId)
@@ -1553,37 +1591,50 @@ function WorkspaceApp() {
             onOpenSidebar={() => setSidebarOpen(true)}
           />
         ) : workspaceView === 'tasks' ? (
-          <TaskBoard
-            onOpenSidebar={() => setSidebarOpen(true)}
-            initialAgentFilter={initialTaskAgent()}
-            createRequest={taskDraft}
-            onCreateRequestHandled={() => setTaskDraft(null)}
-            openRequest={taskOpenRequest}
-            onOpenRequestHandled={() => {
-              setTaskOpenRequest(null)
-              if (typeof window === 'undefined') return
-              try {
-                const url = new URL(window.location.href)
-                if (
-                  url.searchParams.has('taskId') ||
-                  url.searchParams.has('section')
-                ) {
-                  url.searchParams.delete('taskId')
-                  url.searchParams.delete('section')
-                  window.history.replaceState(
-                    window.history.state,
-                    '',
-                    `${url.pathname}${url.search}${url.hash}`
-                  )
+          <>
+            <div className="workspace-subview-bar">
+              <Segmented
+                aria-label="运行记录视图切换"
+                value="tasks"
+                onChange={(value) => navigateView(String(value))}
+                options={[
+                  { label: '执行线程', value: 'runs' },
+                  { label: '任务与归档', value: 'tasks' },
+                ]}
+              />
+            </div>
+            <TaskBoard
+              onOpenSidebar={() => setSidebarOpen(true)}
+              initialAgentFilter={initialTaskAgent()}
+              createRequest={taskDraft}
+              onCreateRequestHandled={() => setTaskDraft(null)}
+              openRequest={taskOpenRequest}
+              onOpenRequestHandled={() => {
+                setTaskOpenRequest(null)
+                if (typeof window === 'undefined') return
+                try {
+                  const url = new URL(window.location.href)
+                  if (
+                    url.searchParams.has('taskId') ||
+                    url.searchParams.has('section')
+                  ) {
+                    url.searchParams.delete('taskId')
+                    url.searchParams.delete('section')
+                    window.history.replaceState(
+                      window.history.state,
+                      '',
+                      `${url.pathname}${url.search}${url.hash}`
+                    )
+                  }
+                } catch {
+                  // Ignore history errors in restricted contexts.
                 }
-              } catch {
-                // Ignore history errors in restricted contexts.
-              }
-            }}
-            filterRequest={taskFilterRequest}
-            onFilterRequestHandled={() => setTaskFilterRequest(null)}
-            onTaskChanged={() => void refetchActionCenter()}
-          />
+              }}
+              filterRequest={taskFilterRequest}
+              onFilterRequestHandled={() => setTaskFilterRequest(null)}
+              onTaskChanged={() => void refetchActionCenter()}
+            />
+          </>
         ) : workspaceView === 'calendar' ? (
           <CalendarWorkspace
             agents={agents}
@@ -1601,6 +1652,8 @@ function WorkspaceApp() {
               navigateView('health', { settingsTab: 'ops-presets' })
             }
             openRunbookId={runbookOpenId}
+            openThreadKey={scenarioThreadOpenKey}
+            onOpenThreadHandled={() => setScenarioThreadOpenKey(null)}
             onOpenRunbookHandled={() => {
               setRunbookOpenId(null)
               if (typeof window === 'undefined') return
@@ -1637,6 +1690,17 @@ function WorkspaceApp() {
           <WeeklyReport onOpenSidebar={() => setSidebarOpen(true)} />
         ) : (
           <>
+            <div className="workspace-subview-bar">
+              <Segmented
+                aria-label="运行记录视图切换"
+                value="runs"
+                onChange={(value) => navigateView(String(value))}
+                options={[
+                  { label: '执行线程', value: 'runs' },
+                  { label: '任务与归档', value: 'tasks' },
+                ]}
+              />
+            </div>
             {runAgent && (
               <button
                 type="button"
@@ -1653,6 +1717,8 @@ function WorkspaceApp() {
               onSystemState={setSystemState}
               onOpenSidebar={() => setSidebarOpen(true)}
               initialAgentFilter={runAgent}
+              openRunId={runOpenId}
+              onOpenRunHandled={() => setRunOpenId(null)}
             />
           </>
         )}
@@ -2017,7 +2083,37 @@ function WorkspaceApp() {
         }}
         onToggleTheme={toggleTheme}
         onCreateTask={startQuickTask}
+        onOpenSearchRun={(runId) => {
+          setRunOpenId(runId)
+          navigateView('runs')
+        }}
+        onOpenSearchThread={(threadKey) => {
+          setScenarioThreadOpenKey(threadKey)
+          navigateView('runbooks')
+        }}
+        onOpenSearchArtifact={(taskId) => {
+          setTaskOpenRequest({ taskId, section: 'artifacts' })
+          navigateView('tasks')
+        }}
+        onOpenSearchKnowledge={(hit) => setKnowledgePreview(hit)}
       />
+      <Modal
+        open={Boolean(knowledgePreview)}
+        title={knowledgePreview?.title || '知识库详情'}
+        footer={null}
+        width={680}
+        onCancel={() => setKnowledgePreview(null)}
+        destroyOnHidden
+      >
+        {knowledgePreview && (
+          <div className="task-detail-preview-body">
+            <div className="task-detail-preview-path">
+              <code>{knowledgePreview.path}</code>
+            </div>
+            <MarkdownDocument content={knowledgePreview.content || ''} />
+          </div>
+        )}
+      </Modal>
       {quickLauncherState.open && (
         <div
           className="modal-backdrop quick-launcher-backdrop"

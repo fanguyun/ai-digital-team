@@ -132,6 +132,7 @@ export const calendarWorkspace = async ({
       : undefined
     return {
       ...todo,
+      autoDispatchScenarioKey: todo.autoDispatchScenarioKey ?? null,
       projectName: todo.projectId
         ? (projectMap.get(todo.projectId) ?? null)
         : null,
@@ -280,6 +281,7 @@ export const createCalendarTodo = async ({
     estimatedMinutes?: number | null
     dueAt?: Date | string | null
     projectId?: string | null
+    autoDispatchScenarioKey?: string | null
   }
 }) => {
   const title = String(input.title || '').trim()
@@ -302,10 +304,12 @@ export const createCalendarTodo = async ({
       estimatedMinutes: estimated,
       dueAt: input.dueAt ? new Date(input.dueAt) : null,
       projectId: input.projectId?.trim() || null,
+      autoDispatchScenarioKey: input.autoDispatchScenarioKey?.trim() || null,
     },
   })
   return {
     ...created,
+    autoDispatchScenarioKey: created.autoDispatchScenarioKey ?? null,
     projectName: null,
     linkedTaskStatus: null,
     linkedTaskTitle: null,
@@ -325,6 +329,7 @@ export const updateCalendarTodo = async ({
     estimatedMinutes?: number | null
     dueAt?: Date | string | null
     projectId?: string | null
+    autoDispatchScenarioKey?: string | null
   }
 }) => {
   const data: Record<string, unknown> = {}
@@ -359,12 +364,16 @@ export const updateCalendarTodo = async ({
   if (input.projectId !== undefined) {
     data.projectId = input.projectId?.trim() || null
   }
+  if (input.autoDispatchScenarioKey !== undefined) {
+    data.autoDispatchScenarioKey = input.autoDispatchScenarioKey?.trim() || null
+  }
   const updated = await db.calendarTodo.update({
     where: { id: input.id },
     data,
   })
   return {
     ...updated,
+    autoDispatchScenarioKey: updated.autoDispatchScenarioKey ?? null,
     projectName: null,
     linkedTaskStatus: null,
     linkedTaskTitle: null,

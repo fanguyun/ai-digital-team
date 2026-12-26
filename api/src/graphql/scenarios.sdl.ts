@@ -6,6 +6,42 @@ export const schema = gql`
     kind: String!
   }
 
+  type ScenarioParameter {
+    key: String!
+    label: String!
+    type: String!
+    placeholder: String!
+    defaultValue: String!
+    options: [String!]!
+    required: Boolean!
+  }
+
+  type ScenarioChainStep {
+    agentSlug: String!
+    name: String!
+    goal: String!
+  }
+
+  type ScenarioSchedule {
+    enabled: Boolean!
+    frequency: String!
+    hour: Int!
+    minute: Int!
+    weekday: Int!
+    intervalHours: Int!
+    prompt: String!
+    lastRunAt: String
+    lastRunKey: String
+  }
+
+  type ScenarioTemplateConfig {
+    guardrailMode: String!
+    confirmNotice: String!
+    parameters: [ScenarioParameter!]!
+    agentChain: [ScenarioChainStep!]!
+    schedule: ScenarioSchedule
+  }
+
   type Scenario {
     id: ID!
     key: String!
@@ -21,6 +57,7 @@ export const schema = gql`
     workflowTemplateKey: String
     systemPrompt: String!
     quickActions: [ScenarioQuickAction!]!
+    templateConfig: ScenarioTemplateConfig!
     readOnly: Boolean!
     builtin: Boolean!
     sortOrder: Int!
@@ -29,6 +66,21 @@ export const schema = gql`
     activeTaskCount: Int!
     createdAt: DateTime!
     updatedAt: DateTime!
+  }
+
+  type ScenarioThreadItem {
+    threadKey: String!
+    title: String!
+    projectId: ID
+    source: String!
+    platform: String
+    runId: ID
+    taskId: ID
+    status: String
+    lastMessagePreview: String
+    lastActivityAt: DateTime
+    activeTaskCount: Int!
+    messageCount: Int!
   }
 
   type ScenarioProjectThread {
@@ -41,6 +93,7 @@ export const schema = gql`
     lastMessagePreview: String
     lastActivityAt: DateTime
     activeTaskCount: Int!
+    threads: [ScenarioThreadItem!]!
   }
 
   type ScenarioTaskSummary {
@@ -83,6 +136,7 @@ export const schema = gql`
   type ScenarioWorkspaceData {
     scenarios: [Scenario!]!
     projectThreads: [ScenarioProjectThread!]!
+    standaloneThreads: [ScenarioThreadItem!]!
   }
 
   type ScenarioThread {
@@ -105,6 +159,40 @@ export const schema = gql`
     kind: String
   }
 
+  input ScenarioParameterInput {
+    key: String!
+    label: String!
+    type: String
+    placeholder: String
+    defaultValue: String
+    options: [String!]
+    required: Boolean
+  }
+
+  input ScenarioChainStepInput {
+    agentSlug: String!
+    name: String
+    goal: String
+  }
+
+  input ScenarioScheduleInput {
+    enabled: Boolean
+    frequency: String
+    hour: Int
+    minute: Int
+    weekday: Int
+    intervalHours: Int
+    prompt: String
+  }
+
+  input ScenarioTemplateConfigInput {
+    guardrailMode: String
+    confirmNotice: String
+    parameters: [ScenarioParameterInput!]
+    agentChain: [ScenarioChainStepInput!]
+    schedule: ScenarioScheduleInput
+  }
+
   input SaveScenarioInput {
     id: ID
     key: String
@@ -120,6 +208,7 @@ export const schema = gql`
     workflowTemplateKey: String
     systemPrompt: String
     quickActions: [ScenarioQuickActionInput!]
+    templateConfig: ScenarioTemplateConfigInput
     readOnly: Boolean
   }
 
@@ -134,11 +223,32 @@ export const schema = gql`
     continueTaskId: ID
     workflowTemplateKey: String
     actionLabel: String
+    parameterValues: JSON
+    confirmed: Boolean
+  }
+
+  type ScenarioScheduledDigest {
+    id: ID!
+    taskId: ID
+    threadKey: String!
+    scenarioName: String!
+    actionLabel: String!
+    title: String!
+    status: String!
+    tool: String
+    agentSlug: String
+    projectName: String
+    summary: String!
+    latestRunId: ID
+    createdAt: DateTime!
+    updatedAt: DateTime!
   }
 
   type Query {
     scenarioWorkspace: ScenarioWorkspaceData! @requireAuth
     scenarioThread(threadKey: String!, limit: Int): ScenarioThread! @requireAuth
+    scenarioScheduledDigests(limit: Int = 20): [ScenarioScheduledDigest!]!
+      @requireAuth
   }
 
   type Mutation {

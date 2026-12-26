@@ -155,9 +155,24 @@ if (!gotLock) {
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        webviewTag: true,
         preload: path.join(__dirname, 'main-preload.cjs'),
       },
     })
+
+    mainWindow.webContents.on(
+      'will-attach-webview',
+      (event, webPreferences, params) => {
+        delete webPreferences.preload
+        webPreferences.nodeIntegration = false
+        webPreferences.contextIsolation = true
+        webPreferences.sandbox = true
+        const src = String(params?.src || '').trim()
+        if (src && !/^https?:\/\//i.test(src)) {
+          event.preventDefault()
+        }
+      }
+    )
 
     mainWindow.webContents.on('will-navigate', (event, url) => {
       if (new URL(url).origin !== runtime.webUrl) event.preventDefault()
@@ -580,6 +595,14 @@ if (!gotLock) {
       app.quit()
     }
     ipcMain.handle('desktop:check-update', () => getUpdateStatus())
+    ipcMain.handle('desktop:open-external', async (_event, targetUrl) => {
+      const raw = String(targetUrl || '').trim()
+      if (!/^https?:\/\//i.test(raw)) {
+        return { ok: false, error: '仅支持打开 http/https 链接' }
+      }
+      await shell.openExternal(raw)
+      return { ok: true }
+    })
     ipcMain.handle('desktop:pick-files', async () => {
       const result = await dialog.showOpenDialog({
         title: '选择本地文件',

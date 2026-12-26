@@ -96,6 +96,16 @@ export const QUERY = gql`
         status
         count
       }
+      platformCounts {
+        key
+        count
+        runningCount
+      }
+      projectCounts {
+        key
+        count
+        runningCount
+      }
     }
     runtimeHealth {
       database {
@@ -188,10 +198,53 @@ type RuntimeHealth = {
   serverTime: string
 }
 
+const SINGLE_TASK_RUN_QUERY = gql`
+  query TaskRuntimeDirectRun($id: ID!) {
+    taskRun(id: $id) {
+      id
+      taskId
+      title
+      platform
+      externalReference
+      primaryAgent
+      projectKey
+      projectName
+      status
+      currentStage
+      summary
+      inputTokens
+      outputTokens
+      cachedTokens
+      version
+      startedAt
+      updatedAt
+      completedAt
+      events {
+        id
+        sequence
+        eventType
+        status
+        stage
+        agent
+        skills
+        summary
+        evidence
+        inputTokens
+        outputTokens
+        cachedTokens
+        modelId
+        createdAt
+      }
+    }
+  }
+`
+
 type TaskRuntimeDashboardProps = {
   onSystemState?: (state: SystemState) => void
   onOpenSidebar?: () => void
   initialAgentFilter?: string | null
+  openRunId?: string | null
+  onOpenRunHandled?: () => void
 }
 
 type SystemState = {
@@ -230,12 +283,20 @@ type StatusCount = {
   count: number
 }
 
+type FacetCount = {
+  key: string
+  count: number
+  runningCount: number
+}
+
 type DashboardData = {
   taskRuns: {
     edges: Array<{ cursor: string; node: TaskRun }>
     pageInfo: { endCursor?: string | null; hasNextPage: boolean }
     totalCount: number
     statusCounts: StatusCount[]
+    platformCounts?: FacetCount[]
+    projectCounts?: FacetCount[]
   }
   runtimeHealth: RuntimeHealth
   workspaceProjects?: WorkspaceProjectOption[]
@@ -354,6 +415,8 @@ const ActivityView = ({
   pendingPage,
   totalCount,
   statusCounts,
+  platformCounts,
+  projectCounts,
   pageLoading,
   status,
   searchInput,
@@ -374,6 +437,8 @@ const ActivityView = ({
   pendingPage: number | null
   totalCount: number
   statusCounts: Record<TaskStatus, number>
+  platformCounts: FacetCount[]
+  projectCounts: FacetCount[]
   pageLoading: boolean
   status: TaskStatus | 'ALL'
   searchInput: string
@@ -424,6 +489,23 @@ const ActivityView = ({
   const selectedTask = taskRuns.find((task) => task.id === selectedTaskId)
   const hasSelectedTask = Boolean(selectedTask)
 
+  const platformCountMap = useMemo(
+    () => new Map(platformCounts.map((entry) => [entry.key, entry])),
+    [platformCounts]
+  )
+  const projectCountMap = useMemo(
+    () => new Map(projectCounts.map((entry) => [entry.key, entry])),
+    [projectCounts]
+  )
+  const allPlatformTotal = useMemo(
+    () => platformCounts.reduce((sum, entry) => sum + entry.count, 0),
+    [platformCounts]
+  )
+  const allPlatformRunning = useMemo(
+    () => platformCounts.reduce((sum, entry) => sum + entry.runningCount, 0),
+    [platformCounts]
+  )
+
   useEffect(() => {
     if (hasSelectedTask) return
     const el = shellRef.current
@@ -463,6 +545,27 @@ const ActivityView = ({
     if (option.value === 'runbook') return '场景快启'
     return option.label
   }
+  const activePlatformEntry = platform ? platformCountMap.get(platform) : null
+  const allProjectTotal = activePlatformEntry
+    ? activePlatformEntry.count
+    : allPlatformTotal
+  const allProjectRunning = activePlatformEntry
+    ? activePlatformEntry.runningCount
+    : allPlatformRunning
+
+  const renderFacetMeta = (count: number, runningCount: number) => (
+    <span className="runtime-facet-meta">
+      {runningCount > 0 && (
+        <span
+          className="runtime-facet-live-dot"
+          role="img"
+          aria-label={`${runningCount} 个运行中`}
+          title={`${runningCount} 个运行中`}
+        />
+      )}
+      <span className="runtime-facet-count">{count}</span>
+    </span>
+  )
 
   return (
     <div
@@ -507,20 +610,27 @@ const ActivityView = ({
                 onClick={() => onPlatformChange(null)}
               >
                 <Layers size={13} aria-hidden="true" />
-                <span>全部工具</span>
+                <span className="runtime-facet-label">全部工具</span>
+                {renderFacetMeta(allPlatformTotal, allPlatformRunning)}
               </button>
-              {PLATFORM_OPTIONS.map((option) => (
-                <button
-                  type="button"
-                  key={option.value}
-                  className={`runtime-facet-item${platform === option.value ? ' active' : ''}`}
-                  title={option.label}
-                  onClick={() => onPlatformChange(option.value)}
-                >
-                  <AgentToolIcon tool={option.value} size={13} />
-                  <span>{facetToolLabel(option)}</span>
-                </button>
-              ))}
+              {PLATFORM_OPTIONS.map((option) => {
+                const stat = platformCountMap.get(option.value)
+                return (
+                  <button
+                    type="button"
+                    key={option.value}
+                    className={`runtime-facet-item${platform === option.value ? ' active' : ''}`}
+                    title={option.label}
+                    onClick={() => onPlatformChange(option.value)}
+                  >
+                    <AgentToolIcon tool={option.value} size={13} />
+                    <span className="runtime-facet-label">
+                      {facetToolLabel(option)}
+                    </span>
+                    {renderFacetMeta(stat?.count ?? 0, stat?.runningCount ?? 0)}
+                  </button>
+                )
+              })}
             </div>
           </section>
 
@@ -534,20 +644,30 @@ const ActivityView = ({
                   onClick={() => onProjectKeyChange(null)}
                 >
                   <Layers size={13} aria-hidden="true" />
-                  <span>全部项目</span>
+                  <span className="runtime-facet-label">全部项目</span>
+                  {renderFacetMeta(allProjectTotal, allProjectRunning)}
                 </button>
-                {projects.map((project) => (
-                  <button
-                    type="button"
-                    key={project.key}
-                    className={`runtime-facet-item${projectKey === project.key ? ' active' : ''}`}
-                    title={project.name}
-                    onClick={() => onProjectKeyChange(project.key)}
-                  >
-                    <Folder size={13} aria-hidden="true" />
-                    <span>{project.name}</span>
-                  </button>
-                ))}
+                {projects.map((project) => {
+                  const stat = projectCountMap.get(project.key)
+                  return (
+                    <button
+                      type="button"
+                      key={project.key}
+                      className={`runtime-facet-item${projectKey === project.key ? ' active' : ''}`}
+                      title={project.name}
+                      onClick={() => onProjectKeyChange(project.key)}
+                    >
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="runtime-facet-label">
+                        {project.name}
+                      </span>
+                      {renderFacetMeta(
+                        stat?.count ?? 0,
+                        stat?.runningCount ?? 0
+                      )}
+                    </button>
+                  )
+                })}
               </div>
             </section>
           )}
@@ -784,8 +904,26 @@ const TaskRuntimeDashboard = ({
   onSystemState,
   onOpenSidebar,
   initialAgentFilter = null,
+  openRunId = null,
+  onOpenRunHandled,
 }: TaskRuntimeDashboardProps) => {
   const [viewMode, setViewMode] = useState<'thread' | 'run'>('thread')
+  const [directRunId, setDirectRunId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!openRunId) return
+    setDirectRunId(openRunId)
+    onOpenRunHandled?.()
+  }, [openRunId, onOpenRunHandled])
+
+  const { data: directRunData } = useQuery<{ taskRun?: TaskRun | null }>(
+    SINGLE_TASK_RUN_QUERY,
+    {
+      variables: { id: directRunId || '' },
+      skip: !directRunId,
+      fetchPolicy: 'cache-and-network',
+    }
+  )
   const [requestedPage, setRequestedPage] = useState(0)
   const [displayedPage, setDisplayedPage] = useState(0)
   const [view, setView] = useState<DashboardData | null>(null)
@@ -971,6 +1109,18 @@ const TaskRuntimeDashboard = ({
     setRequestedPage(targetIndex)
   }
 
+  if (directRunId && directRunData?.taskRun) {
+    return (
+      <section className="workspace-view task-runtime-view">
+        <TaskDetail
+          task={directRunData.taskRun as TaskDetailTask}
+          onBack={() => setDirectRunId(null)}
+          onRefresh={refreshLatest}
+        />
+      </section>
+    )
+  }
+
   if (!view) {
     if (error) return <Failure error={error} onRetry={refreshLatest} />
     if (loading) return <Loading />
@@ -1029,6 +1179,8 @@ const TaskRuntimeDashboard = ({
         }
         totalCount={totalCount}
         statusCounts={statusCounts}
+        platformCounts={view?.taskRuns.platformCounts ?? []}
+        projectCounts={view?.taskRuns.projectCounts ?? []}
         pageLoading={loading}
         status={status}
         searchInput={searchInput}
