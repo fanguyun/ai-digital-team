@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   ArrowDown,
-  ArrowUp,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -17,7 +16,6 @@ import {
   Quote,
   RotateCcw,
   Search,
-  Square,
   Terminal,
   Wrench,
   X,
@@ -29,10 +27,8 @@ import AgentToolIcon, {
   formatToolLabel,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
-import {
-  filterPromptSnippets,
-  loadPromptSnippets,
-} from 'src/components/ScenarioWorkspace/promptSnippets'
+import { composePromptWithContext } from 'src/components/ScenarioWorkspace/promptContext'
+import ScenarioComposer from 'src/components/ScenarioWorkspace/ScenarioComposer'
 import {
   classifyToolCall,
   extractRoutingAndArtifacts,
@@ -60,6 +56,11 @@ const CATEGORY_ICON = {
 
 const DEFAULT_VISIBLE_TURNS = 15
 const LOAD_MORE_TURNS_STEP = 20
+const TERMINAL_FAIL_STATUSES = new Set([
+  'FAILED',
+  'CANCELLED',
+  'ENVIRONMENT_BLOCKED',
+])
 
 const formatClock = (value) => {
   if (!value) return ''
@@ -139,6 +140,8 @@ const ThreadConversationView = ({
   platform,
   agentName,
   isRunning = false,
+  runStatus = '',
+  runSummary = '',
   fullThread = true,
   onSendFollowUp,
   onCancelRun,
@@ -152,6 +155,10 @@ const ThreadConversationView = ({
   onSaveKnowledge,
   externalDraft = '',
   onExternalDraftConsumed,
+  externalAttachedFile = null,
+  onExternalAttachedFileConsumed,
+  skills = [],
+  projectName = '',
   emptyHint = '暂时还没有读到会话消息。',
 }) => {
   const [densityMode, setDensityMode] = useState('compact')
@@ -159,12 +166,15 @@ const ThreadConversationView = ({
   const [expandedSteps, setExpandedSteps] = useState({})
   const [expandedRawPrompts, setExpandedRawPrompts] = useState({})
   const [draft, setDraft] = useState('')
-  const [snippetDismissedText, setSnippetDismissedText] = useState(null)
-  const [snippetIndex, setSnippetIndex] = useState(0)
+  const [attachedFiles, setAttachedFiles] = useState([])
+  const [selectedSkills, setSelectedSkills] = useState([])
+  const [followUpMode, setFollowUpMode] = useState('auto')
+  const [composerFocusNonce, setComposerFocusNonce] = useState(0)
   const [sending, setSending] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [sendError, setSendError] = useState('')
   const [queuedPrompts, setQueuedPrompts] = useState([])
+  const [pendingPrompt, setPendingPrompt] = useState(null)
   const [copiedId, setCopiedId] = useState(null)
   const [copiedResume, setCopiedResume] = useState(false)
   const [isAtBottom, setIsAtBottom] = useState(true)
@@ -179,26 +189,39 @@ const ThreadConversationView = ({
     DEFAULT_VISIBLE_TURNS
   )
 
-  useEffect(() => {
-    setVisibleTurnCount(DEFAULT_VISIBLE_TURNS)
-  }, [runId])
-
   const rootRef = useRef(null)
-  const inputRef = useRef(null)
   const searchInputRef = useRef(null)
   const bottomRef = useRef(null)
   const turnRefs = useRef({})
   const isAtBottomRef = useRef(true)
   const prevLengthRef = useRef(0)
+  const initialScrollDoneForRunRef = useRef(null)
   const prevIsRunningRef = useRef(isRunning)
+  const prevPendingRunningRef = useRef(isRunning)
   const runStartFallbackRef = useRef(null)
+  const pendingPromptRef = useRef(null)
 
-  const { data, loading, error } = useQuery(THREAD_TRACE_QUERY, {
+  useEffect(() => {
+    pendingPromptRef.current = pendingPrompt
+  }, [pendingPrompt])
+
+  const { data, loading, error, refetch } = useQuery(THREAD_TRACE_QUERY, {
     variables: { runId, fullThread },
     skip: !runId,
     fetchPolicy: 'cache-and-network',
-    pollInterval: isRunning ? 3000 : 0,
+    pollInterval: isRunning || Boolean(pendingPrompt) ? 2500 : 0,
   })
+
+  useEffect(() => {
+    setVisibleTurnCount(DEFAULT_VISIBLE_TURNS)
+    prevLengthRef.current = 0
+    const pending = pendingPromptRef.current
+    if (pending && Date.now() - pending.sentAt <= 8000) {
+      void refetch?.()
+    } else if (pending) {
+      setPendingPrompt(null)
+    }
+  }, [runId, refetch])
 
   const trace = data?.taskRunTrace
   const timeline = useMemo(
@@ -211,38 +234,64 @@ const ThreadConversationView = ({
     [timeline, isRunning]
   )
 
-  const promptSnippets = useMemo(() => loadPromptSnippets(), [])
-  const snippetTrigger = useMemo(() => {
-    if (snippetDismissedText !== null && snippetDismissedText === draft) {
-      return null
-    }
-    const match = draft.match(/(?:^|\s)\/([^\s]*)$/)
-    if (!match) return null
-    const rawQuery = match[1] || ''
-    const startIndex = draft.length - `/${rawQuery}`.length
-    const items = filterPromptSnippets(promptSnippets, rawQuery).slice(0, 6)
-    if (items.length === 0) return null
-    return { items, startIndex }
-  }, [draft, snippetDismissedText, promptSnippets])
-
+  // Clear optimistic pending prompt once trace reflects it or run terminates/fails
   useEffect(() => {
-    setSnippetIndex(0)
-  }, [snippetTrigger?.items?.length])
+    const wasRunning = prevPendingRunningRef.current
+    prevPendingRunningRef.current = isRunning
+    if (!pendingPrompt) return
 
-  const applySnippet = (snippet) => {
-    if (!snippetTrigger || !snippet) return
-    const prefix = draft
-      .slice(0, snippetTrigger.startIndex)
-      .replace(/\s+$/, (m) => (m ? ' ' : ''))
-    const next = `${prefix}${snippet.prompt}`
-    setSnippetDismissedText(null)
-    setDraft(next)
-    if (inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.style.height = 'auto'
-      inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 120)}px`
+    if (TERMINAL_FAIL_STATUSES.has(runStatus)) {
+      setPendingPrompt(null)
+      if (runStatus === 'FAILED' || runStatus === 'ENVIRONMENT_BLOCKED') {
+        setSendError(
+          runSummary
+            ? `本轮执行失败：${runSummary}`
+            : '本轮执行失败，请查看执行日志。'
+        )
+      }
+      return
     }
-  }
+
+    const firstLine =
+      pendingPrompt.content
+        .trim()
+        .split('\n')
+        .map((line) => line.trim())
+        .find(Boolean) || ''
+    const needle = firstLine.slice(0, 60)
+    const recentTurns = turns.slice(-3)
+    const matched =
+      Boolean(needle) &&
+      recentTurns.some((turn) => {
+        if (!turn.userItem) return false
+        const text = parseUserPrompt(turn.userItem.data?.content).text
+        return text.includes(needle)
+      })
+    if (matched) {
+      setPendingPrompt(null)
+      return
+    }
+    if (timeline.length > pendingPrompt.baselineCount) {
+      const latestItem = timeline[timeline.length - 1]
+      const latestTs = new Date(latestItem?.data?.createdAt || 0).getTime()
+      if (latestTs >= pendingPrompt.sentAt - 1000) {
+        setPendingPrompt(null)
+        return
+      }
+    }
+    if (wasRunning && !isRunning && Date.now() - pendingPrompt.sentAt > 2000) {
+      void refetch?.()
+      setPendingPrompt(null)
+    }
+  }, [
+    turns,
+    timeline,
+    isRunning,
+    pendingPrompt,
+    runStatus,
+    runSummary,
+    refetch,
+  ])
 
   const lastUserPrompt = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -333,13 +382,29 @@ const ThreadConversationView = ({
   useEffect(() => {
     if (!externalDraft) return
     setDraft(externalDraft)
-    if (inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.style.height = 'auto'
-      inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 120)}px`
-    }
+    setComposerFocusNonce((prev) => prev + 1)
     onExternalDraftConsumed?.()
   }, [externalDraft, onExternalDraftConsumed])
+
+  // Consume external attached file injected from right-pane workbench Files tab
+  useEffect(() => {
+    if (!externalAttachedFile?.path) return
+    setAttachedFiles((prev) =>
+      prev.some((item) => item.path === externalAttachedFile.path)
+        ? prev
+        : [
+            ...prev,
+            {
+              path: externalAttachedFile.path,
+              name:
+                externalAttachedFile.name ||
+                externalAttachedFile.path.split(/[/\\]/).pop() ||
+                externalAttachedFile.path,
+            },
+          ]
+    )
+    onExternalAttachedFileConsumed?.()
+  }, [externalAttachedFile, onExternalAttachedFileConsumed])
 
   // Focus search input when opened
   useEffect(() => {
@@ -378,16 +443,28 @@ const ThreadConversationView = ({
     return () => window.removeEventListener('scroll', handleScroll)
   }, [timeline.length])
 
-  // Smart auto-scroll when new timeline items arrive and user is near bottom
+  // Auto-scroll to bottom on initial load / runId switch, and smoothly follow new items near bottom
   useEffect(() => {
     const prevLen = prevLengthRef.current
     prevLengthRef.current = timeline.length
-    if (timeline.length > prevLen && prevLen > 0 && isAtBottomRef.current) {
+    if (!timeline.length) return
+
+    if (initialScrollDoneForRunRef.current !== runId) {
+      initialScrollDoneForRunRef.current = runId
+      isAtBottomRef.current = true
+      setIsAtBottom(true)
+      if (typeof bottomRef.current?.scrollIntoView === 'function') {
+        bottomRef.current.scrollIntoView({ behavior: 'auto', block: 'end' })
+      }
+      return
+    }
+
+    if (timeline.length > prevLen && isAtBottomRef.current) {
       if (typeof bottomRef.current?.scrollIntoView === 'function') {
         bottomRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' })
       }
     }
-  }, [timeline.length])
+  }, [timeline.length, runId])
 
   const jumpToTurn = (turnId) => {
     setTocOpen(false)
@@ -446,11 +523,7 @@ const ThreadConversationView = ({
   const handleInsertIntoDraft = (text) => {
     if (!onSendFollowUp || !text) return
     setDraft(text)
-    if (inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.style.height = 'auto'
-      inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 120)}px`
-    }
+    setComposerFocusNonce((prev) => prev + 1)
   }
 
   const handleCancel = async () => {
@@ -467,23 +540,48 @@ const ThreadConversationView = ({
   }
 
   const handleSend = async () => {
-    const content = draft.trim()
+    const content = composePromptWithContext({
+      text: draft,
+      attachedFiles,
+      selectedSkills,
+    })
     if (!content || sending || !onSendFollowUp) return
+
+    const prevDraft = draft
+    const prevFiles = attachedFiles
+    const prevSkills = selectedSkills
 
     if (isRunning) {
       setQueuedPrompts((prev) => [...prev, content])
       setDraft('')
-      if (inputRef.current) inputRef.current.style.height = 'auto'
+      setAttachedFiles([])
+      setSelectedSkills([])
       return
     }
 
+    setPendingPrompt({
+      content,
+      sentAt: Date.now(),
+      baselineCount: timeline.length,
+    })
+    setDraft('')
+    setAttachedFiles([])
+    setSelectedSkills([])
     setSending(true)
     setSendError('')
     try {
-      await onSendFollowUp(content)
-      setDraft('')
-      if (inputRef.current) inputRef.current.style.height = 'auto'
+      await (followUpMode === 'readonly'
+        ? onSendFollowUp(content, { readOnly: true })
+        : onSendFollowUp(content))
+      void refetch?.()
+      if (typeof bottomRef.current?.scrollIntoView === 'function') {
+        bottomRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      }
     } catch (err) {
+      setPendingPrompt(null)
+      setDraft(prevDraft)
+      setAttachedFiles(prevFiles)
+      setSelectedSkills(prevSkills)
       setSendError(err instanceof Error ? err.message : '发送失败')
     } finally {
       setSending(false)
@@ -804,17 +902,24 @@ const ThreadConversationView = ({
       )}
 
       <div className="thread-conv-list">
-        {loading && !timeline.length && (
+        {loading && !timeline.length && !pendingPrompt && (
           <p className="thread-conv-empty">正在读取会话对话…</p>
         )}
-        {error && !timeline.length && (
+        {error && !timeline.length && !pendingPrompt && (
           <p className="thread-conv-empty">会话读取失败：{error.message}</p>
         )}
-        {!loading && !error && !timeline.length && (
+        {!loading && !error && !timeline.length && !pendingPrompt && (
           <p className="thread-conv-empty">
             {isRunning
               ? `${toolLabel} 正在启动，稍后将自动显示对话与步骤…`
               : emptyHint}
+          </p>
+        )}
+
+        {trace?.truncated && (
+          <p className="thread-conv-empty">
+            对话较长，仅展示最近部分记录；完整历史可在本地 {toolLabel}{' '}
+            客户端查看。
           </p>
         )}
 
@@ -1154,10 +1259,29 @@ const ThreadConversationView = ({
           )
         })}
 
-        {trace?.truncated && (
-          <p className="thread-conv-empty">
-            对话较长，仅展示前部内容；完整记录可在本地 {toolLabel} 客户端查看。
-          </p>
+        {pendingPrompt && (
+          <section className="thread-turn" aria-live="polite">
+            <div className="scenario-message is-user">
+              <div className="scenario-user-wrap">
+                <div className="scenario-message-bubble">
+                  <div className="scenario-message-text">
+                    {pendingPrompt.content}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="thread-turn-process is-live">
+              <div className="thread-turn-process-toggle">
+                <span
+                  className="scenario-status-dot is-running"
+                  aria-hidden="true"
+                />
+                <span className="thread-turn-process-summary">
+                  已发送，正在派发并等待本机 {toolLabel} 响应…
+                </span>
+              </div>
+            </div>
+          </section>
         )}
 
         <div ref={bottomRef} className="thread-conv-bottom-sentinel" />
@@ -1175,155 +1299,44 @@ const ThreadConversationView = ({
       )}
 
       {onSendFollowUp && (
-        <div className="thread-conv-composer">
-          {queuedPrompts.length > 0 && (
-            <div className="thread-conv-queue">
-              {queuedPrompts.map((item, idx) => (
-                <div
-                  key={`${idx}-${item.slice(0, 12)}`}
-                  className="thread-conv-queue-item"
-                >
-                  <span className="thread-conv-queue-tag">待发队列</span>
-                  <span className="thread-conv-queue-text" title={item}>
-                    {item}
-                  </span>
-                  <button
-                    type="button"
-                    className="thread-conv-queue-btn"
-                    onClick={() => {
-                      setQueuedPrompts((prev) =>
-                        prev.filter((_, i) => i !== idx)
-                      )
-                      handleInsertIntoDraft(item)
-                    }}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    className="thread-conv-queue-btn"
-                    onClick={() =>
-                      setQueuedPrompts((prev) =>
-                        prev.filter((_, i) => i !== idx)
-                      )
-                    }
-                  >
-                    移除
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {sendError && <div className="thread-conv-error">{sendError}</div>}
-          {snippetTrigger && (
-            <div className="thread-conv-snippet-menu" role="listbox">
-              {snippetTrigger.items.map((snip, idx) => (
-                <button
-                  key={snip.id}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === snippetIndex}
-                  className={`thread-conv-snippet-item${idx === snippetIndex ? ' is-active' : ''}`}
-                  onClick={() => applySnippet(snip)}
-                >
-                  <strong>{snip.label}</strong>
-                  <code>/{snip.slug}</code>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="thread-conv-composer-row">
-            <textarea
-              ref={inputRef}
-              rows={1}
-              aria-label="继续追问"
-              className="thread-conv-input"
-              disabled={sending}
-              value={draft}
-              placeholder={
-                isRunning
-                  ? '执行中，可先输入加入待发队列…'
-                  : followUpPlaceholder
-              }
-              onChange={(event) => {
-                setDraft(event.target.value)
-                event.target.style.height = 'auto'
-                event.target.style.height = `${Math.min(event.target.scrollHeight, 120)}px`
-              }}
-              onKeyDown={(event) => {
-                if (snippetTrigger) {
-                  if (event.key === 'ArrowDown') {
-                    event.preventDefault()
-                    setSnippetIndex(
-                      (prev) => (prev + 1) % snippetTrigger.items.length
-                    )
-                    return
-                  }
-                  if (event.key === 'ArrowUp') {
-                    event.preventDefault()
-                    setSnippetIndex(
-                      (prev) =>
-                        (prev - 1 + snippetTrigger.items.length) %
-                        snippetTrigger.items.length
-                    )
-                    return
-                  }
-                  if (event.key === 'Enter' || event.key === 'Tab') {
-                    event.preventDefault()
-                    applySnippet(snippetTrigger.items[snippetIndex])
-                    return
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setSnippetDismissedText(draft)
-                    return
-                  }
-                }
-                if (
-                  event.key === 'ArrowUp' &&
-                  !draft &&
-                  lastUserPrompt &&
-                  event.currentTarget.selectionStart === 0
-                ) {
-                  event.preventDefault()
-                  handleInsertIntoDraft(lastUserPrompt)
-                  return
-                }
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  void handleSend()
-                }
-              }}
-            />
-            {isRunning && onCancelRun && (
-              <button
-                type="button"
-                className="thread-conv-stop"
-                aria-label="停止执行"
-                title="停止执行"
-                disabled={cancelling}
-                onClick={() => void handleCancel()}
-              >
-                <Square size={11} fill="currentColor" aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="button"
-              className="thread-conv-send"
-              aria-label={isRunning ? '加入待发队列' : '发送追问'}
-              title={isRunning ? '加入待发队列' : '发送追问'}
-              disabled={sending || !draft.trim()}
-              onClick={() => void handleSend()}
-            >
-              <ArrowUp size={15} aria-hidden="true" />
-            </button>
-          </div>
-          <div className="thread-conv-composer-hint">
-            {isRunning
-              ? '执行中按 Enter 将加入队列，当前轮完成后自动发送'
-              : 'Enter 发送 · Shift+Enter 换行 · 空框按 ↑ 回填上一条'}
-          </div>
-        </div>
+        <ScenarioComposer
+          value={draft}
+          onChange={setDraft}
+          onSend={handleSend}
+          sending={sending}
+          placeholder={followUpPlaceholder}
+          selectedTool={platform || 'codex'}
+          allowEngineChange={false}
+          selectedMode={followUpMode}
+          onModeChange={setFollowUpMode}
+          isProjectThread
+          currentTitle={projectName || agentName || toolLabel}
+          activeProjectName={projectName || ''}
+          skills={skills}
+          selectedSkills={selectedSkills}
+          onSelectedSkillsChange={setSelectedSkills}
+          attachedFiles={attachedFiles}
+          onAttachedFilesChange={setAttachedFiles}
+          isRunning={isRunning}
+          onCancelActive={onCancelRun ? handleCancel : null}
+          cancelling={cancelling}
+          queuedMessages={queuedPrompts}
+          onEditQueued={(idx) => {
+            const target = queuedPrompts[idx]
+            setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx))
+            if (target) handleInsertIntoDraft(target)
+          }}
+          onCancelQueued={(idx) =>
+            setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx))
+          }
+          lastUserPrompt={lastUserPrompt}
+          sendError={sendError}
+          inputAriaLabel="继续追问"
+          sendAriaLabel={isRunning ? '加入待发队列' : '发送追问'}
+          stopAriaLabel="停止执行"
+          showContextRing={false}
+          focusNonce={composerFocusNonce}
+        />
       )}
 
       {!onSendFollowUp && followUpDisabledReason && (

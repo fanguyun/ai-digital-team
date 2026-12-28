@@ -23,6 +23,7 @@ import {
 
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 
+import { isSkillEnabledForTool } from './promptContext'
 import {
   deletePromptSnippet,
   filterPromptSnippets,
@@ -30,6 +31,14 @@ import {
   savePromptSnippets,
   upsertPromptSnippet,
 } from './promptSnippets'
+
+const shortSkillDesc = (text, max = 28) => {
+  const single = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!single || single === '这个技能没有填写简介。') return ''
+  return single.length > max ? `${single.slice(0, max - 1)}…` : single
+}
 
 const ENGINE_OPTIONS = [
   { value: 'codex', label: 'Codex' },
@@ -75,6 +84,9 @@ const ScenarioComposer = ({
   onContinueTaskChange,
   attachedFiles = [],
   onAttachedFilesChange,
+  skills = [],
+  selectedSkills = [],
+  onSelectedSkillsChange,
   overrideAgentSlug = null,
   onOverrideAgentChange,
   overrideWorkflowKey = null,
@@ -88,9 +100,17 @@ const ScenarioComposer = ({
   onCancelActive,
   cancelling = false,
   queuedMessage = '',
+  queuedMessages = [],
   onCancelQueued,
   onEditQueued,
   lastUserPrompt = '',
+  allowEngineChange = true,
+  sendError = '',
+  inputAriaLabel = '输入场景对话指令',
+  sendAriaLabel,
+  stopAriaLabel = '停止当前任务',
+  showContextRing = true,
+  focusNonce = 0,
 }) => {
   const textareaRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -201,6 +221,51 @@ const ScenarioComposer = ({
           ]
         : []
 
+    const engineShort = ENGINE_SHORT_LABEL[selectedTool] || selectedTool
+    const skillItems = (Array.isArray(skills) ? skills : [])
+      .filter((skill) => {
+        if (!skill?.name) return false
+        if (!q) return true
+        const nameMatch = skill.name.toLowerCase().includes(q)
+        const descMatch = String(skill.description || '')
+          .toLowerCase()
+          .includes(q)
+        const tagMatch = Array.isArray(skill.tags)
+          ? skill.tags.some((t) => String(t).toLowerCase().includes(q))
+          : false
+        return nameMatch || descMatch || tagMatch
+      })
+      .sort((a, b) => {
+        const aEnabled = isSkillEnabledForTool(a, selectedTool) ? 1 : 0
+        const bEnabled = isSkillEnabledForTool(b, selectedTool) ? 1 : 0
+        if (aEnabled !== bEnabled) return bEnabled - aEnabled
+        if (q) {
+          const aPrefix = a.name.toLowerCase().startsWith(q) ? 1 : 0
+          const bPrefix = b.name.toLowerCase().startsWith(q) ? 1 : 0
+          if (aPrefix !== bPrefix) return bPrefix - aPrefix
+        }
+        return a.name.localeCompare(b.name, 'zh-CN')
+      })
+      .map((skill) => {
+        const enabledForCurrent = isSkillEnabledForTool(skill, selectedTool)
+        const desc = shortSkillDesc(skill.description)
+        const alreadySelected = selectedSkills.some(
+          (item) => (item.id || item.name) === (skill.id || skill.name)
+        )
+        return {
+          key: `skill:${skill.id || skill.name}`,
+          type: 'skill',
+          id: skill.id || skill.name,
+          label: `/${skill.name}`,
+          meta: alreadySelected
+            ? '已挂载'
+            : enabledForCurrent
+              ? `${engineShort} Skill${desc ? ` · ${desc}` : ''}`
+              : `技能库${desc ? ` · ${desc}` : ''}`,
+          skill,
+        }
+      })
+
     const snippetItems = filterPromptSnippets(snippets, q).map((snip) => ({
       key: `snippet:${snip.id}`,
       type: 'snippet',
@@ -211,11 +276,12 @@ const ScenarioComposer = ({
     }))
 
     return [
+      ...skillItems,
       ...snippetItems,
       ...actionItems,
       ...workflowItems,
       ...opsEntry,
-    ].slice(0, 10)
+    ].slice(0, 24)
   }, [
     triggerMatch,
     agents,
@@ -225,6 +291,9 @@ const ScenarioComposer = ({
     workflowTemplates,
     isOpsScenario,
     snippets,
+    skills,
+    selectedSkills,
+    selectedTool,
   ])
 
   const menuOpen = Boolean(triggerMatch && menuItems.length > 0)
@@ -232,6 +301,22 @@ const ScenarioComposer = ({
   useEffect(() => {
     setActiveMenuIndex(0)
   }, [triggerMatch?.symbol, triggerMatch?.query])
+
+  // Auto-resize composer textarea after React commits value updates
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (value) {
+      el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+    }
+  }, [value])
+
+  useEffect(() => {
+    if (focusNonce > 0) {
+      textareaRef.current?.focus?.()
+    }
+  }, [focusNonce])
 
   const stripTriggerToken = () => {
     if (!triggerMatch) return value
@@ -248,6 +333,16 @@ const ScenarioComposer = ({
     } else if (item.type === 'project') {
       onProjectChange?.(item.id)
       onChange?.(cleaned)
+    } else if (item.type === 'skill') {
+      if (onSelectedSkillsChange) {
+        const key = item.skill.id || item.skill.name
+        if (!selectedSkills.some((s) => (s.id || s.name) === key)) {
+          onSelectedSkillsChange([...selectedSkills, item.skill])
+        }
+        onChange?.(cleaned)
+      } else {
+        onChange?.(`${cleaned}/${item.skill.name} `)
+      }
     } else if (item.type === 'snippet') {
       onChange?.(`${cleaned}${item.prompt}`)
     } else if (item.type === 'workflow') {
@@ -335,9 +430,24 @@ const ScenarioComposer = ({
       overrideWorkflowKey
     : null
 
+  const modeOptions = useMemo(
+    () =>
+      allowEngineChange
+        ? MODE_OPTIONS
+        : MODE_OPTIONS.filter((opt) => opt.value !== 'plan'),
+    [allowEngineChange]
+  )
+
   const engineLabel = ENGINE_SHORT_LABEL[selectedTool] || selectedTool
   const modeLabel =
-    MODE_OPTIONS.find((opt) => opt.value === selectedMode)?.label || '自动'
+    modeOptions.find((opt) => opt.value === selectedMode)?.label || '自动'
+
+  const effectiveQueuedList =
+    queuedMessages.length > 0
+      ? queuedMessages
+      : queuedMessage
+        ? [queuedMessage]
+        : []
 
   const clampedTurns = Math.max(0, Math.min(maxContextTurns, contextTurns))
   const ringRadius = 7
@@ -422,10 +532,17 @@ const ScenarioComposer = ({
     )
   }
 
+  const removeSelectedSkill = (skillKey) => {
+    onSelectedSkillsChange?.(
+      selectedSkills.filter((item) => (item.id || item.name) !== skillKey)
+    )
+  }
+
   const hasContextChips = Boolean(
     continueTask ||
     overrideAgentName ||
     overrideWorkflowName ||
+    selectedSkills.length > 0 ||
     attachedFiles.length > 0
   )
 
@@ -454,7 +571,7 @@ const ScenarioComposer = ({
         onClick={() => insertSymbol('/')}
       >
         <Workflow size={14} aria-hidden="true" />
-        <span>选择工作流、片段或快捷动作（/）</span>
+        <span>选择 Skill、片段或工作流（/）</span>
       </button>
       <button
         type="button"
@@ -515,63 +632,80 @@ const ScenarioComposer = ({
           style={{ width: '100%' }}
           value={selectedMode}
           onChange={(next) => onModeChange?.(next)}
-          options={MODE_OPTIONS}
+          options={modeOptions}
         />
       </div>
-      <div className="scenario-popover-field">
-        <span className="scenario-popover-label">本轮指定岗位</span>
-        <Select
-          size="small"
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          placeholder="默认跟随场景"
-          style={{ width: '100%' }}
-          value={overrideAgentSlug || undefined}
-          onChange={(next) => onOverrideAgentChange?.(next || null)}
-          options={agents.map((a) => ({ value: a.slug, label: a.name }))}
-        />
-      </div>
-      <div className="scenario-popover-field">
-        <span className="scenario-popover-label">本轮工作流模板</span>
-        <Select
-          size="small"
-          allowClear
-          placeholder="不使用工作流覆盖"
-          style={{ width: '100%' }}
-          value={overrideWorkflowKey || undefined}
-          onChange={(next) => onOverrideWorkflowChange?.(next || null)}
-          options={workflowTemplates
-            .filter((t) => t.enabled !== false)
-            .map((t) => ({ value: t.key, label: t.name }))}
-        />
-      </div>
+      {agents.length > 0 && (
+        <div className="scenario-popover-field">
+          <span className="scenario-popover-label">本轮指定岗位</span>
+          <Select
+            size="small"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="默认跟随场景"
+            style={{ width: '100%' }}
+            value={overrideAgentSlug || undefined}
+            onChange={(next) => onOverrideAgentChange?.(next || null)}
+            options={agents.map((a) => ({ value: a.slug, label: a.name }))}
+          />
+        </div>
+      )}
+      {workflowTemplates.length > 0 && (
+        <div className="scenario-popover-field">
+          <span className="scenario-popover-label">本轮工作流模板</span>
+          <Select
+            size="small"
+            allowClear
+            placeholder="不使用工作流覆盖"
+            style={{ width: '100%' }}
+            value={overrideWorkflowKey || undefined}
+            onChange={(next) => onOverrideWorkflowChange?.(next || null)}
+            options={workflowTemplates
+              .filter((t) => t.enabled !== false)
+              .map((t) => ({ value: t.key, label: t.name }))}
+          />
+        </div>
+      )}
     </div>
   )
 
   const enginePopoverContent = (
     <div className="scenario-popover-panel scenario-engine-popover">
-      <div className="scenario-popover-label">本地执行引擎</div>
-      <div className="scenario-popover-menu">
-        {ENGINE_OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            className={`scenario-popover-item ${selectedTool === opt.value ? 'is-active' : ''}`}
-            onClick={() => {
-              onToolChange?.(opt.value)
-              setEngineOpen(false)
-            }}
-          >
-            <AgentToolIcon tool={opt.value} size={13} />
-            <span>{opt.label}</span>
-          </button>
-        ))}
-      </div>
-      <div className="scenario-popover-divider" />
+      {allowEngineChange ? (
+        <>
+          <div className="scenario-popover-label">本地执行引擎</div>
+          <div className="scenario-popover-menu">
+            {ENGINE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`scenario-popover-item ${selectedTool === opt.value ? 'is-active' : ''}`}
+                onClick={() => {
+                  onToolChange?.(opt.value)
+                  setEngineOpen(false)
+                }}
+              >
+                <AgentToolIcon tool={opt.value} size={13} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="scenario-popover-divider" />
+        </>
+      ) : (
+        <>
+          <div className="scenario-popover-label">当前会话引擎（已锁定）</div>
+          <div className="scenario-popover-item is-active">
+            <AgentToolIcon tool={selectedTool} size={13} />
+            <span>{engineLabel}</span>
+          </div>
+          <div className="scenario-popover-divider" />
+        </>
+      )}
       <div className="scenario-popover-label">权限模式</div>
       <div className="scenario-popover-menu">
-        {MODE_OPTIONS.map((opt) => (
+        {modeOptions.map((opt) => (
           <button
             key={opt.value}
             type="button"
@@ -637,7 +771,9 @@ const ScenarioComposer = ({
             <div className="scenario-mention-header">
               {triggerMatch.symbol === '@'
                 ? '提及岗位或项目'
-                : '快捷命令与工作流'}
+                : skills.length > 0
+                  ? `Skill（优先 ${engineLabel}）· 指令片段与工作流`
+                  : '快捷命令与工作流'}
             </div>
             {menuItems.map((item, index) => (
               <button
@@ -678,30 +814,42 @@ const ScenarioComposer = ({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {queuedMessage && (
-            <div className="scenario-queue-bar">
-              <span className="thread-conv-queue-tag">待发队列</span>
-              <span className="thread-conv-queue-text" title={queuedMessage}>
-                {queuedMessage}
-              </span>
-              {onEditQueued && (
-                <button
-                  type="button"
-                  className="thread-conv-queue-btn"
-                  onClick={onEditQueued}
+          {effectiveQueuedList.length > 0 && (
+            <div className="thread-conv-queue" style={{ marginBottom: 8 }}>
+              {effectiveQueuedList.map((item, idx) => (
+                <div
+                  key={`${idx}-${item.slice(0, 12)}`}
+                  className="scenario-queue-bar"
                 >
-                  编辑
-                </button>
-              )}
-              {onCancelQueued && (
-                <button
-                  type="button"
-                  className="thread-conv-queue-btn"
-                  onClick={onCancelQueued}
-                >
-                  取消
-                </button>
-              )}
+                  <span className="thread-conv-queue-tag">待发队列</span>
+                  <span className="thread-conv-queue-text" title={item}>
+                    {item}
+                  </span>
+                  {onEditQueued && (
+                    <button
+                      type="button"
+                      className="thread-conv-queue-btn"
+                      onClick={() => onEditQueued(idx)}
+                    >
+                      编辑
+                    </button>
+                  )}
+                  {onCancelQueued && (
+                    <button
+                      type="button"
+                      className="thread-conv-queue-btn"
+                      onClick={() => onCancelQueued(idx)}
+                    >
+                      取消
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {sendError && (
+            <div className="thread-conv-error" style={{ marginBottom: 6 }}>
+              {sendError}
             </div>
           )}
           <input
@@ -714,6 +862,27 @@ const ScenarioComposer = ({
           />
           {hasContextChips && (
             <div className="scenario-composer-chips">
+              {selectedSkills.map((skill) => {
+                const skillKey = skill.id || skill.name
+                return (
+                  <Tag
+                    key={skillKey}
+                    className="scenario-context-tag"
+                    title={skill.description || skill.path || skill.name}
+                  >
+                    <Sparkles size={11} aria-hidden="true" />
+                    <span>/{skill.name}</span>
+                    <button
+                      type="button"
+                      className="scenario-context-close"
+                      aria-label={`移除技能 ${skill.name}`}
+                      onClick={() => removeSelectedSkill(skillKey)}
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </Tag>
+                )
+              })}
               {attachedFiles.map((file) => (
                 <Tag
                   key={file.path}
@@ -777,9 +946,10 @@ const ScenarioComposer = ({
           <textarea
             ref={textareaRef}
             className="scenario-composer-input"
-            aria-label="输入场景对话指令"
+            aria-label={inputAriaLabel}
             rows={2}
             value={value}
+            disabled={sending}
             placeholder={composedPlaceholder}
             onChange={(e) => {
               setDismissedText(null)
@@ -846,44 +1016,46 @@ const ScenarioComposer = ({
                 </button>
               </Popover>
 
-              <Tooltip
-                title={`已携带最近上下文 ${clampedTurns}/${maxContextTurns} 条`}
-              >
-                <span
-                  className="scenario-context-ring"
-                  aria-label={`上下文 ${clampedTurns}/${maxContextTurns}`}
+              {showContextRing && (
+                <Tooltip
+                  title={`已携带最近上下文 ${clampedTurns}/${maxContextTurns} 条`}
                 >
-                  <svg width="18" height="18" viewBox="0 0 18 18">
-                    <circle
-                      cx="9"
-                      cy="9"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="var(--border-strong)"
-                      strokeWidth="1.75"
-                    />
-                    <circle
-                      cx="9"
-                      cy="9"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="var(--foreground)"
-                      strokeWidth="1.75"
-                      strokeDasharray={ringCircumference}
-                      strokeDashoffset={ringOffset}
-                      strokeLinecap="round"
-                      transform="rotate(-90 9 9)"
-                    />
-                  </svg>
-                </span>
-              </Tooltip>
+                  <span
+                    className="scenario-context-ring"
+                    aria-label={`上下文 ${clampedTurns}/${maxContextTurns}`}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 18 18">
+                      <circle
+                        cx="9"
+                        cy="9"
+                        r={ringRadius}
+                        fill="none"
+                        stroke="var(--border-strong)"
+                        strokeWidth="1.75"
+                      />
+                      <circle
+                        cx="9"
+                        cy="9"
+                        r={ringRadius}
+                        fill="none"
+                        stroke="var(--foreground)"
+                        strokeWidth="1.75"
+                        strokeDasharray={ringCircumference}
+                        strokeDashoffset={ringOffset}
+                        strokeLinecap="round"
+                        transform="rotate(-90 9 9)"
+                      />
+                    </svg>
+                  </span>
+                </Tooltip>
+              )}
 
               {isRunning && onCancelActive && (
                 <button
                   type="button"
                   className="scenario-stop-btn"
-                  aria-label="停止当前任务"
-                  title="停止当前任务"
+                  aria-label={stopAriaLabel}
+                  title={stopAriaLabel}
                   disabled={cancelling}
                   onClick={() => void onCancelActive()}
                 >
@@ -894,10 +1066,17 @@ const ScenarioComposer = ({
               <button
                 type="button"
                 className="scenario-send-btn"
-                aria-label={isRunning ? '加入待发队列' : '发送指令'}
-                title={isRunning ? '加入待发队列' : '发送指令'}
+                aria-label={
+                  sendAriaLabel || (isRunning ? '加入待发队列' : '发送指令')
+                }
+                title={
+                  sendAriaLabel || (isRunning ? '加入待发队列' : '发送指令')
+                }
                 disabled={
-                  (!value.trim() && attachedFiles.length === 0) || sending
+                  (!value.trim() &&
+                    attachedFiles.length === 0 &&
+                    selectedSkills.length === 0) ||
+                  sending
                 }
                 onClick={() => void onSend?.()}
               >

@@ -38,12 +38,37 @@ export const antigravityBrainRoot = (): string =>
   process.env.ANTIGRAVITY_BRAIN_ROOT ||
   join(homedir(), '.gemini', 'antigravity', 'brain')
 
-export const findAntigravityTranscriptFile = (
+export const antigravityCliRoot = (): string =>
+  process.env.ANTIGRAVITY_CLI_ROOT ||
+  join(homedir(), '.gemini', 'antigravity-cli')
+
+export const antigravityCliBrainRoot = (): string =>
+  process.env.ANTIGRAVITY_CLI_BRAIN_ROOT || join(antigravityCliRoot(), 'brain')
+
+/**
+ * 判断指定会话 ID 是否存在于 agy CLI 本地会话目录中（仅 CLI 自身创建的会话可用 `agy --resume` 续接；
+ * Antigravity 桌面端会话存放在 `~/.gemini/antigravity/conversations/`，CLI 无法直接 --resume）。
+ */
+export const hasAntigravityCliConversation = (
   sessionId: string,
-  root = antigravityBrainRoot()
-): string | null => {
+  cliRoot = antigravityCliRoot()
+): boolean => {
   const id = sessionId.trim()
-  if (!id || id.includes('..') || !SAFE_SESSION_ID.test(id)) return null
+  if (!id || id.includes('..') || !SAFE_SESSION_ID.test(id)) return false
+  const candidates = [
+    join(cliRoot, 'conversations', `${id}.db`),
+    join(cliRoot, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'),
+  ]
+  return candidates.some((target) => {
+    try {
+      return statSync(target).isFile()
+    } catch {
+      return false
+    }
+  })
+}
+
+const findTranscriptInRoot = (id: string, root: string): string | null => {
   const candidate = join(
     root,
     id,
@@ -56,6 +81,21 @@ export const findAntigravityTranscriptFile = (
   } catch {
     return null
   }
+}
+
+export const findAntigravityTranscriptFile = (
+  sessionId: string,
+  root?: string
+): string | null => {
+  const id = sessionId.trim()
+  if (!id || id.includes('..') || !SAFE_SESSION_ID.test(id)) return null
+  if (root !== undefined) {
+    return findTranscriptInRoot(id, root)
+  }
+  return (
+    findTranscriptInRoot(id, antigravityBrainRoot()) ||
+    findTranscriptInRoot(id, antigravityCliBrainRoot())
+  )
 }
 
 export const extractAntigravityUserText = (content: unknown): string => {
@@ -399,15 +439,35 @@ const findRecentTranscripts = async (root: string) => {
 }
 
 export const loadAntigravitySessions = async (
-  root = antigravityBrainRoot(),
+  root?: string,
   now = Date.now()
 ): Promise<DeepSeekSessionSnapshot[]> => {
   if (process.env.NODE_ENV === 'test' && !process.env.ANTIGRAVITY_BRAIN_ROOT) {
     return []
   }
   const teamAgents = digitalTeamAgents()
+  const roots =
+    root !== undefined
+      ? [root]
+      : [antigravityBrainRoot(), antigravityCliBrainRoot()]
+  const bySessionId = new Map<
+    string,
+    { sessionId: string; path: string; modifiedAt: number }
+  >()
+  for (const dir of roots) {
+    for (const entry of await findRecentTranscripts(dir)) {
+      const prev = bySessionId.get(entry.sessionId)
+      if (!prev || entry.modifiedAt > prev.modifiedAt) {
+        bySessionId.set(entry.sessionId, entry)
+      }
+    }
+  }
+  const entries = [...bySessionId.values()]
+    .sort((left, right) => right.modifiedAt - left.modifiedAt)
+    .slice(0, MAX_SESSIONS)
+
   const snapshots: DeepSeekSessionSnapshot[] = []
-  for (const entry of await findRecentTranscripts(root)) {
+  for (const entry of entries) {
     const lines: string[] = []
     try {
       const stream = createInterface({

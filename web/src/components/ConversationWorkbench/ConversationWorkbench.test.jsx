@@ -1,5 +1,7 @@
+import { useLazyQuery } from '@apollo/client'
+
 import { fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
-import { useLazyQuery, useMutation, useQuery } from '@cedarjs/web'
+import { useMutation, useQuery } from '@cedarjs/web'
 
 import ConversationWorkbench from './ConversationWorkbench'
 
@@ -8,12 +10,19 @@ jest.mock('src/components/MarkdownDocument/MarkdownDocument', () => ({
   default: ({ content }) => <pre>{content}</pre>,
 }))
 
+jest.mock('@apollo/client', () => {
+  const actual = jest.requireActual('@apollo/client')
+  return {
+    ...actual,
+    useLazyQuery: jest.fn(),
+  }
+})
+
 jest.mock('@cedarjs/web', () => {
   const actual = jest.requireActual('@cedarjs/web')
   return {
     ...actual,
     useQuery: jest.fn(),
-    useLazyQuery: jest.fn(),
     useMutation: jest.fn(),
   }
 })
@@ -417,5 +426,141 @@ describe('ConversationWorkbench', () => {
       />
     )
     expect(gitRefetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns when staging area is empty on commit message click and supports stage-all-and-generate', async () => {
+    const onSendPromptToChat = jest.fn()
+    const stageMock = jest.fn(() => Promise.resolve({ data: {} }))
+    const gitRefetch = jest.fn(() =>
+      Promise.resolve({
+        data: {
+          projectGitStatus: {
+            files: [
+              {
+                path: 'src/index.ts',
+                indexStatus: 'M',
+                worktreeStatus: ' ',
+                staged: true,
+                untracked: false,
+              },
+            ],
+          },
+        },
+      })
+    )
+    useMutation.mockImplementation((mut) => {
+      const src = mut?.loc?.source?.body || ''
+      if (src.includes('stageWorkbenchFiles')) {
+        return [stageMock, { loading: false }]
+      }
+      return [jest.fn(), { loading: false }]
+    })
+    useQuery.mockImplementation((query) => {
+      const src = query?.loc?.source?.body || ''
+      if (src.includes('projectGitStatus')) {
+        return {
+          data: {
+            projectGitStatus: {
+              valid: true,
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+              error: null,
+              files: [
+                {
+                  path: 'src/index.ts',
+                  indexStatus: ' ',
+                  worktreeStatus: 'M',
+                  staged: false,
+                  untracked: false,
+                },
+              ],
+              commits: [],
+            },
+          },
+          loading: false,
+          error: undefined,
+          refetch: gitRefetch,
+        }
+      }
+      return { data: {}, loading: false, error: undefined, refetch: jest.fn() }
+    })
+
+    render(
+      <ConversationWorkbench
+        open
+        activeTab="git"
+        onTabChange={jest.fn()}
+        onSendPromptToChat={onSendPromptToChat}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '生成提交说明' }))
+    expect(onSendPromptToChat).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/暂存区为空：git-commit-message/)
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '全部暂存并生成' }))
+    await waitFor(() => {
+      expect(stageMock).toHaveBeenCalledWith({
+        variables: expect.objectContaining({ filePaths: [], unstage: false }),
+      })
+      expect(onSendPromptToChat).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /git-commit-message[\s\S]*git diff --cached[\s\S]*src\/index\.ts/
+        )
+      )
+    })
+  })
+
+  it('invokes git-commit-message skill directly when staged files exist', () => {
+    const onSendPromptToChat = jest.fn()
+    useQuery.mockImplementation((query) => {
+      const src = query?.loc?.source?.body || ''
+      if (src.includes('projectGitStatus')) {
+        return {
+          data: {
+            projectGitStatus: {
+              valid: true,
+              branch: 'feat/fix-commit',
+              ahead: 0,
+              behind: 0,
+              error: null,
+              files: [
+                {
+                  path: 'web/src/app.jsx',
+                  indexStatus: 'M',
+                  worktreeStatus: ' ',
+                  staged: true,
+                  untracked: false,
+                },
+              ],
+              commits: [],
+            },
+          },
+          loading: false,
+          error: undefined,
+          refetch: jest.fn(),
+        }
+      }
+      return { data: {}, loading: false, error: undefined, refetch: jest.fn() }
+    })
+
+    render(
+      <ConversationWorkbench
+        open
+        activeTab="git"
+        onTabChange={jest.fn()}
+        onSendPromptToChat={onSendPromptToChat}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '生成提交说明' }))
+    expect(onSendPromptToChat).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /git-commit-message[\s\S]*feat\/fix-commit[\s\S]*git diff --cached[\s\S]*web\/src\/app\.jsx/
+      )
+    )
   })
 })

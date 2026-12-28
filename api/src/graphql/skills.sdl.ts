@@ -11,6 +11,7 @@ export const schema = gql`
     body: String!
     codexEnabled: Boolean!
     dshEnabled: Boolean!
+    agyEnabled: Boolean!
   }
 
   type UpdateInstalledSkillResult {

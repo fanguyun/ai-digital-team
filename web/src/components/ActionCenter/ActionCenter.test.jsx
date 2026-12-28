@@ -1,7 +1,12 @@
 import { fireEvent, render, screen } from '@cedarjs/testing/web'
 
 import ActionCenter from './ActionCenter'
-import { buildActionCenterModel } from './actionItems'
+import {
+  ACTION_DISMISSED_STORAGE_KEY,
+  actionDismissKey,
+  applyDismissedActions,
+  buildActionCenterModel,
+} from './actionItems'
 
 it.each([
   ['WAITING_CONFIRMATION', '预览并确认入库'],
@@ -440,5 +445,90 @@ describe('inline actions', () => {
     expect(archiveFn).toHaveBeenCalledWith({
       variables: { id: 'task-dg-1' },
     })
+  })
+
+  it('支持忽略单条失败项并在已忽略页签中恢复，不删除或归档原任务', () => {
+    window.localStorage.removeItem(ACTION_DISMISSED_STORAGE_KEY)
+    const now = new Date('2026-12-28T04:00:00Z')
+    const model = buildActionCenterModel({
+      now,
+      taskRuns: [
+        {
+          id: 'run-fail-1',
+          title: 'AGY 失败轮次',
+          platform: 'antigravity',
+          primaryAgent: 'main-agent',
+          status: 'FAILED',
+          updatedAt: now.toISOString(),
+        },
+      ],
+    })
+
+    render(<ActionCenter model={model} onNavigate={jest.fn()} />)
+    expect(screen.getByText('AGY 失败轮次')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
+    expect(screen.queryByText('AGY 失败轮次')).not.toBeInTheDocument()
+    expect(screen.getByText(/已忽略该待处理事项/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('已忽略 (1)'))
+    expect(screen.getByText('AGY 失败轮次')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }))
+    fireEvent.click(screen.getByText('待处理事项 (1)'))
+    expect(screen.getByText('AGY 失败轮次')).toBeInTheDocument()
+    window.localStorage.removeItem(ACTION_DISMISSED_STORAGE_KEY)
+  })
+
+  it('支持批量忽略当前失败项并在任务重试更新时间变化后重新显示', () => {
+    window.localStorage.removeItem(ACTION_DISMISSED_STORAGE_KEY)
+    const t1 = '2026-12-28T04:00:00Z'
+    const t2 = '2026-12-28T04:10:00Z'
+    const model = buildActionCenterModel({
+      now: new Date(t1),
+      taskRuns: [
+        {
+          id: 'run-f1',
+          title: '失败项 A',
+          platform: 'codex',
+          primaryAgent: 'main-agent',
+          status: 'FAILED',
+          updatedAt: t1,
+        },
+        {
+          id: 'run-w1',
+          title: '待确认项 B',
+          platform: 'codex',
+          primaryAgent: 'main-agent',
+          status: 'WAITING_CONFIRMATION',
+          updatedAt: t1,
+        },
+      ],
+    })
+
+    render(<ActionCenter model={model} onNavigate={jest.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '忽略当前失败项' }))
+    expect(screen.queryByText('失败项 A')).not.toBeInTheDocument()
+    expect(screen.getByText('待确认项 B')).toBeInTheDocument()
+
+    // Retrying updates `updatedAt`, so key changes and the item re-appears automatically
+    const retriedModel = buildActionCenterModel({
+      now: new Date(t2),
+      taskRuns: [
+        {
+          id: 'run-f1',
+          title: '失败项 A',
+          platform: 'codex',
+          primaryAgent: 'main-agent',
+          status: 'FAILED',
+          updatedAt: t2,
+        },
+      ],
+    })
+    const dismissedKey = actionDismissKey(model.items[1])
+    expect(
+      applyDismissedActions(retriedModel, [dismissedKey]).items
+    ).toHaveLength(1)
+    window.localStorage.removeItem(ACTION_DISMISSED_STORAGE_KEY)
   })
 })

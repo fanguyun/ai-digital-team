@@ -29,7 +29,13 @@ import { Metadata, useMutation, useQuery, useSubscription } from '@cedarjs/web'
 
 import { useAuth } from 'src/auth'
 import ActionCenter from 'src/components/ActionCenter/ActionCenter'
-import { buildActionCenterModel } from 'src/components/ActionCenter/actionItems'
+import {
+  actionDismissKey,
+  applyDismissedActions,
+  buildActionCenterModel,
+  loadDismissedActionKeys,
+  saveDismissedActionKeys,
+} from 'src/components/ActionCenter/actionItems'
 import AgentCurrentTasks, {
   groupActiveTasksByAgent,
 } from 'src/components/AgentCurrentTasks/AgentCurrentTasks'
@@ -658,18 +664,52 @@ function WorkspaceApp() {
     )
   }, [actionCenterData?.taskRuns?.edges])
 
+  const [dismissedActionKeys, setDismissedActionKeys] = useState(() =>
+    loadDismissedActionKeys()
+  )
+
   const actionCenterModel = useMemo(
     () =>
-      buildActionCenterModel({
-        tasks: actionCenterData?.tasks || [],
-        taskRuns:
-          actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || [],
-        runtimeHealth: actionCenterData?.runtimeHealth,
-        skills: actionCenterData?.installedSkills || [],
-        queryError: actionCenterError,
-      }),
-    [actionCenterData, actionCenterError]
+      applyDismissedActions(
+        buildActionCenterModel({
+          tasks: actionCenterData?.tasks || [],
+          taskRuns:
+            actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || [],
+          runtimeHealth: actionCenterData?.runtimeHealth,
+          skills: actionCenterData?.installedSkills || [],
+          queryError: actionCenterError,
+        }),
+        dismissedActionKeys
+      ),
+    [actionCenterData, actionCenterError, dismissedActionKeys]
   )
+
+  const handleDismissActionItems = (targets) => {
+    const keysToAdd = (targets || []).map(actionDismissKey).filter(Boolean)
+    if (!keysToAdd.length) return
+    setDismissedActionKeys((prev) => {
+      const next = [...new Set([...prev, ...keysToAdd])]
+      saveDismissedActionKeys(next)
+      return next
+    })
+  }
+
+  const handleRestoreActionItems = (targets) => {
+    const removeSet = new Set(
+      (targets || []).map(actionDismissKey).filter(Boolean)
+    )
+    if (!removeSet.size) return
+    setDismissedActionKeys((prev) => {
+      const next = prev.filter((k) => !removeSet.has(k))
+      saveDismissedActionKeys(next)
+      return next
+    })
+  }
+
+  const handleClearDismissedActions = () => {
+    setDismissedActionKeys([])
+    saveDismissedActionKeys([])
+  }
 
   useSubscription(AGENT_RUNTIME_CHANGED, {
     skip: !showRuntime,
@@ -1589,6 +1629,9 @@ function WorkspaceApp() {
             }}
             onRefresh={() => refetchActionCenter()}
             onOpenSidebar={() => setSidebarOpen(true)}
+            onDismissItems={handleDismissActionItems}
+            onRestoreItems={handleRestoreActionItems}
+            onClearDismissed={handleClearDismissedActions}
           />
         ) : workspaceView === 'tasks' ? (
           <>

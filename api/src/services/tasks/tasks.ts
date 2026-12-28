@@ -13,6 +13,7 @@ import {
   type TaskMode,
   type TaskPromptInput,
 } from 'src/lib/agentDispatch'
+import { hasAntigravityCliConversation } from 'src/lib/antigravitySessions'
 import {
   isVaultPath,
   readVaultOrRepoText,
@@ -1054,7 +1055,7 @@ export const dispatchTask = async ({
   }
 
   const { repoRoot } = requireAgent(row.agentSlug)
-  const reworkNote = text(note, 2000, '修改要求')
+  const reworkNote = text(note, 4000, '修改要求')
 
   const sourceRuns = await db.taskRun.findMany({
     where: {
@@ -1420,7 +1421,7 @@ export const dispatchTask = async ({
       resumeSessionIdOverride.trim()
         ? resumeSessionIdOverride.trim()
         : null
-    const resumeSessionId =
+    const rawResumeSessionId =
       overrideResume ||
       (!confirmationRunId &&
       !retryEnvironment &&
@@ -1429,6 +1430,12 @@ export const dispatchTask = async ({
         ? parseSessionReference(sourceRuns[0].externalReference).sessionId ||
           null
         : null)
+    const resumeSessionId =
+      tool === 'antigravity' &&
+      rawResumeSessionId &&
+      !hasAntigravityCliConversation(rawResumeSessionId)
+        ? null
+        : rawResumeSessionId
     const isNativeResumeFollowUp = Boolean(
       resumeSessionId &&
       reworkNote &&
@@ -1496,7 +1503,13 @@ export const dispatchTask = async ({
       if (!claimed.count) throw new UserInputError('任务已取消或状态已变化')
       await transaction.taskRun.updateMany({
         where: { id: run.id, status: 'QUEUED' },
-        data: { pid: spawned.pid, status: 'RUNNING' },
+        data: {
+          pid: spawned.pid,
+          status: 'RUNNING',
+          ...(resumeSessionId
+            ? { externalReference: `task:${run.id}:${resumeSessionId}` }
+            : {}),
+        },
       })
       await transaction.taskEvent.create({
         data: {

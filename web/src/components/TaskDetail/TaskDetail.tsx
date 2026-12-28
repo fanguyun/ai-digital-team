@@ -43,6 +43,7 @@ import ConversationWorkbench, {
 } from 'src/components/ConversationWorkbench/ConversationWorkbench'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
 import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeModal'
+import { COMPOSER_SKILLS_QUERY } from 'src/components/ScenarioWorkspace/promptContext'
 import TaskDiffViewer from 'src/components/TaskDiffViewer/TaskDiffViewer'
 import {
   describeWorkflowStage,
@@ -327,6 +328,12 @@ export const TaskDetail = ({
   })
   const linkedTask = contextData?.taskRun?.task ?? null
 
+  const { data: skillsData } = useQuery<{ installedSkills?: unknown[] }>(
+    COMPOSER_SKILLS_QUERY,
+    { fetchPolicy: 'cache-first' }
+  )
+  const installedSkills = skillsData?.installedSkills || []
+
   const {
     data: artifactData,
     loading: artifactLoading,
@@ -596,7 +603,11 @@ export const TaskDetail = ({
               platform={task.platform}
               agentName={task.primaryAgent}
               isRunning={isRunning}
+              runStatus={task.status}
+              runSummary={task.summary || ''}
               fullThread
+              skills={installedSkills}
+              projectName={task.projectKey || ''}
               externalDraft={externalDraft}
               onExternalDraftConsumed={() => setExternalDraft('')}
               onOpenLog={() => setDetailMode('stages')}
@@ -624,9 +635,16 @@ export const TaskDetail = ({
               }}
               onSendFollowUp={
                 canContinueInApp
-                  ? async (prompt: string) => {
+                  ? async (
+                      prompt: string,
+                      options?: { readOnly?: boolean }
+                    ) => {
                       await continueRunSession({
-                        variables: { runId: task.id, prompt, readOnly: false },
+                        variables: {
+                          runId: task.id,
+                          prompt,
+                          readOnly: Boolean(options?.readOnly),
+                        },
                       })
                       onRefresh?.()
                     }

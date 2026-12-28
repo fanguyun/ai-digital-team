@@ -5,6 +5,7 @@ import path from 'node:path'
 import {
   extractAntigravityUserText,
   findAntigravityTranscriptFile,
+  hasAntigravityCliConversation,
   loadAntigravitySessions,
   summarizeAntigravityLines,
 } from './antigravitySessions'
@@ -268,6 +269,64 @@ describe('antigravitySessions', () => {
       if (originalRoot === undefined) delete process.env.ANTIGRAVITY_BRAIN_ROOT
       else process.env.ANTIGRAVITY_BRAIN_ROOT = originalRoot
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('distinguishes CLI conversations and searches both app and CLI brain roots', () => {
+    const temp = mkdtempSync(path.join(tmpdir(), 'agy-dual-'))
+    const appBrain = path.join(temp, 'app-brain')
+    const cliRoot = path.join(temp, 'cli-root')
+    const cliBrain = path.join(cliRoot, 'brain')
+    const origApp = process.env.ANTIGRAVITY_BRAIN_ROOT
+    const origCli = process.env.ANTIGRAVITY_CLI_ROOT
+    const origCliBrain = process.env.ANTIGRAVITY_CLI_BRAIN_ROOT
+
+    try {
+      const appLogDir = path.join(
+        appBrain,
+        'conv-desktop',
+        '.system_generated',
+        'logs'
+      )
+      const cliLogDir = path.join(
+        cliBrain,
+        'conv-cli',
+        '.system_generated',
+        'logs'
+      )
+      const cliConvDir = path.join(cliRoot, 'conversations')
+      mkdirSync(appLogDir, { recursive: true })
+      mkdirSync(cliLogDir, { recursive: true })
+      mkdirSync(cliConvDir, { recursive: true })
+
+      writeFileSync(path.join(appLogDir, 'transcript.jsonl'), '{}')
+      writeFileSync(path.join(cliLogDir, 'transcript.jsonl'), '{}')
+      writeFileSync(path.join(cliConvDir, 'conv-cli-db.db'), '')
+
+      process.env.ANTIGRAVITY_BRAIN_ROOT = appBrain
+      process.env.ANTIGRAVITY_CLI_ROOT = cliRoot
+      process.env.ANTIGRAVITY_CLI_BRAIN_ROOT = cliBrain
+
+      expect(hasAntigravityCliConversation('conv-desktop', cliRoot)).toBe(false)
+      expect(hasAntigravityCliConversation('conv-cli', cliRoot)).toBe(true)
+      expect(hasAntigravityCliConversation('conv-cli-db', cliRoot)).toBe(true)
+      expect(hasAntigravityCliConversation('../bad', cliRoot)).toBe(false)
+
+      expect(findAntigravityTranscriptFile('conv-desktop')).toBe(
+        path.join(appLogDir, 'transcript.jsonl')
+      )
+      expect(findAntigravityTranscriptFile('conv-cli')).toBe(
+        path.join(cliLogDir, 'transcript.jsonl')
+      )
+    } finally {
+      if (origApp === undefined) delete process.env.ANTIGRAVITY_BRAIN_ROOT
+      else process.env.ANTIGRAVITY_BRAIN_ROOT = origApp
+      if (origCli === undefined) delete process.env.ANTIGRAVITY_CLI_ROOT
+      else process.env.ANTIGRAVITY_CLI_ROOT = origCli
+      if (origCliBrain === undefined)
+        delete process.env.ANTIGRAVITY_CLI_BRAIN_ROOT
+      else process.env.ANTIGRAVITY_CLI_BRAIN_ROOT = origCliBrain
+      rmSync(temp, { recursive: true, force: true })
     }
   })
 })

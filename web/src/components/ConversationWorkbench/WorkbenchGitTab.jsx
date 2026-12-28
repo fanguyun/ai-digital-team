@@ -153,12 +153,71 @@ const WorkbenchGitTab = ({
     return `请帮我审查当前分支「${status?.branch || 'HEAD'}」的未提交变更，重点检查潜在 Bug、安全隐患与可简化之处：\n${fileList || '（请直接运行 git diff 查看）'}`
   }
 
-  const buildCommitMsgPrompt = () => {
-    const fileList = files
-      .slice(0, 12)
-      .map((f) => `- ${f.path}`)
+  const buildCommitMsgPrompt = (stagedFiles) => {
+    const list = stagedFiles
+      .slice(0, 15)
+      .map((f) => `- ${f.indexStatus || 'M'} ${f.path}`)
       .join('\n')
-    return `请基于当前工作区变更（分支 ${status?.branch || 'HEAD'}），按 Conventional Commits 规范拟定一条简洁准确的中文 commit message：\n${fileList || '（请结合 git diff --cached / git diff）'}`
+    const more =
+      stagedFiles.length > 15
+        ? `\n- ...共 ${stagedFiles.length} 个已暂存文件`
+        : ''
+    return [
+      `请使用本地 git-commit-message skill（~/.gemini/config/skills/git-commit-message/SKILL.md），查看当前仓库（分支 ${status?.branch || 'HEAD'}）暂存区 diff（git diff --cached），生成可直接使用的 Conventional Commits 中文提交说明。`,
+      '要求：仅基于已暂存改动生成，不要执行 git add 或 git commit，将最终 commit message 放在单个代码块中便于复制。',
+      list ? `当前已暂存文件：\n${list}${more}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  }
+
+  const handleGenerateCommitMessage = () => {
+    if (!onSendPromptToChat) return
+    const stagedFiles = files.filter((f) => f.staged)
+    if (stagedFiles.length > 0) {
+      setGitFeedback(null)
+      onSendPromptToChat(buildCommitMsgPrompt(stagedFiles))
+      return
+    }
+    if (files.length === 0) {
+      setGitFeedback({
+        tone: 'info',
+        text: '当前工作区没有未提交改动，无需生成提交说明。',
+      })
+      return
+    }
+    setGitFeedback({
+      tone: 'info',
+      action: 'stage-and-generate',
+      text: '暂存区为空：git-commit-message 仅基于已暂存改动（git diff --cached）生成说明，请先暂存文件。',
+    })
+  }
+
+  const handleStageAllAndGenerate = async () => {
+    if (!onSendPromptToChat || staging) return
+    try {
+      await stageFilesMutation({
+        variables: {
+          projectId: projectId || undefined,
+          projectKey: projectKey || undefined,
+          filePaths: [],
+          unstage: false,
+        },
+      })
+      const refreshed = await refetch()
+      const refreshedFiles = refreshed?.data?.projectGitStatus?.files || []
+      const nextStaged =
+        refreshedFiles.length > 0
+          ? refreshedFiles.filter((f) => f.staged)
+          : files.map((f) => ({ ...f, staged: true }))
+      setGitFeedback(null)
+      onSendPromptToChat(buildCommitMsgPrompt(nextStaged))
+    } catch (err) {
+      setGitFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : '暂存操作失败',
+      })
+    }
   }
 
   return (
@@ -197,7 +256,7 @@ const WorkbenchGitTab = ({
           <button
             type="button"
             className="wb-chip-btn"
-            onClick={() => onSendPromptToChat(buildCommitMsgPrompt())}
+            onClick={handleGenerateCommitMessage}
           >
             <span>生成提交说明</span>
           </button>
@@ -209,7 +268,17 @@ const WorkbenchGitTab = ({
           className={`wb-notice${gitFeedback.tone === 'error' ? ' is-error' : ''}`}
           role="status"
         >
-          {gitFeedback.text}
+          <span>{gitFeedback.text}</span>
+          {gitFeedback.action === 'stage-and-generate' && (
+            <button
+              type="button"
+              className="wb-chip-btn wb-notice-action"
+              disabled={staging}
+              onClick={() => void handleStageAllAndGenerate()}
+            >
+              全部暂存并生成
+            </button>
+          )}
         </div>
       )}
 

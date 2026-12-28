@@ -55,6 +55,7 @@ runStep('Web unit tests', jestBin, [
   'web/src/components/ThreadConversation/threadTurns.test.js',
   'web/src/components/ThreadConversation/ThreadConversationView.test.jsx',
   'web/src/components/ConversationWorkbench/ConversationWorkbench.test.jsx',
+  'web/src/components/CapabilityHealthCenter/CapabilityHealthCenter.test.jsx',
 ])
 
 runStep('ESLint core workbench files', eslintBin, [
@@ -72,6 +73,9 @@ runStep('ESLint core workbench files', eslintBin, [
   'api/src/services/scenarios/scenarios.test.ts',
   'api/src/services/calendar/calendar.ts',
   'web/src/components/AgentToolIcon/AgentToolIcon.jsx',
+  'web/src/components/CapabilityHealthCenter/CapabilityHealthCenter.jsx',
+  'web/src/components/CapabilityHealthCenter/CapabilityHealthCenter.test.jsx',
+  'web/src/components/AppearanceSettings/AppearanceSettings.jsx',
   'web/src/components/ActionCenter/ActionCenter.jsx',
   'web/src/components/ActionCenter/ActionCenter.test.jsx',
   'web/src/components/CalendarWorkspace/CalendarWorkspace.jsx',

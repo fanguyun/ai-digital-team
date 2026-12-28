@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { useLazyQuery } from '@apollo/client'
 import {
   Check,
   ChevronRight,
@@ -15,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 
-import { useLazyQuery, useQuery } from '@cedarjs/web'
+import { useQuery } from '@cedarjs/web'
 
 import { tokenizeCodeByLine } from 'src/components/MarkdownDocument/codeHighlight'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'

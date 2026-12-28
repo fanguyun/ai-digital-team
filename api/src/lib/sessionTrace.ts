@@ -57,6 +57,9 @@ const TOOL_TEXT_MAX = 200
 const DEFAULT_MESSAGE_LIMIT = 40
 const DEFAULT_TOOL_LIMIT = 80
 
+const sliceTail = <T>(items: T[], limit: number) =>
+  items.length > limit ? (limit > 0 ? items.slice(-limit) : []) : items
+
 /** 命中这些词的参数/结果不回显，避免把密钥类内容渲染到页面上 */
 const SENSITIVE_PATTERN =
   /(\.env\b|secret|token|password|passwd|credential|api[-_]?key)/i
@@ -232,7 +235,6 @@ export const parseDshTrace = (
   const tools: SessionTraceTool[] = []
   const calls = new Map<string, SessionTraceTool>()
   let currentTurn: number | undefined
-  let truncated = false
 
   const inTurn = (recordTurn: number | undefined) => {
     if (turn === undefined) return true
@@ -262,10 +264,6 @@ export const parseDshTrace = (
     if (record.type === 'user/message') {
       const text = stripSystemReminders(textBlocks(data.content, ['text']))
       if (!text || HARNESS_META_MESSAGE.test(text)) continue
-      if (messages.length >= messageLimit) {
-        truncated = true
-        continue
-      }
       messages.push({
         role: 'user',
         content: clip(text, messageChars),
@@ -280,10 +278,6 @@ export const parseDshTrace = (
       // 只取可见文本：reasoning 块是模型内部推理，不进执行过程
       const text = textBlocks(message.content, ['text'])
       if (!text) continue
-      if (messages.length >= messageLimit) {
-        truncated = true
-        continue
-      }
       messages.push({
         role: 'assistant',
         content: clip(text, messageChars),
@@ -294,10 +288,6 @@ export const parseDshTrace = (
     }
 
     if (record.type === 'tool/call') {
-      if (tools.length >= toolLimit) {
-        truncated = true
-        continue
-      }
       const name =
         typeof data.name === 'string' && data.name.trim() ? data.name : 'tool'
       const rawArguments =
@@ -339,11 +329,12 @@ export const parseDshTrace = (
     }
   }
 
+  const truncated = messages.length > messageLimit || tools.length > toolLimit
   return {
     turn,
     source: 'dsh',
-    messages,
-    tools,
+    messages: sliceTail(messages, messageLimit),
+    tools: sliceTail(tools, toolLimit),
     truncated,
   }
 }
@@ -376,7 +367,6 @@ export const parseAntigravityTrace = (
   const tools: SessionTraceTool[] = []
   const pendingTools: SessionTraceTool[] = []
   let currentTurn = 0
-  let truncated = false
 
   const inTurn = () => turn === undefined || currentTurn === turn
 
@@ -399,10 +389,6 @@ export const parseAntigravityTrace = (
       if (!inTurn()) continue
       const text = extractAntigravityUserText(record.content)
       if (!text) continue
-      if (messages.length >= messageLimit) {
-        truncated = true
-        continue
-      }
       messages.push({
         role: 'user',
         content: clip(text, messageChars),
@@ -419,10 +405,6 @@ export const parseAntigravityTrace = (
         for (const rawCall of record.tool_calls) {
           if (!rawCall || typeof rawCall !== 'object') continue
           const call = rawCall as { name?: unknown; args?: unknown }
-          if (tools.length >= toolLimit) {
-            truncated = true
-            continue
-          }
           const name =
             typeof call.name === 'string' && call.name.trim()
               ? call.name.trim()
@@ -451,16 +433,12 @@ export const parseAntigravityTrace = (
       const content =
         typeof record.content === 'string' ? record.content.trim() : ''
       if (content) {
-        if (messages.length >= messageLimit) {
-          truncated = true
-        } else {
-          messages.push({
-            role: 'assistant',
-            content: clip(content, messageChars),
-            createdAt,
-            step,
-          })
-        }
+        messages.push({
+          role: 'assistant',
+          content: clip(content, messageChars),
+          createdAt,
+          step,
+        })
       }
       continue
     }
@@ -476,11 +454,12 @@ export const parseAntigravityTrace = (
     }
   }
 
+  const truncated = messages.length > messageLimit || tools.length > toolLimit
   return {
     turn,
     source: 'antigravity',
-    messages,
-    tools,
+    messages: sliceTail(messages, messageLimit),
+    tools: sliceTail(tools, toolLimit),
     truncated,
   }
 }
@@ -519,7 +498,6 @@ export const parseCodexTrace = (
   const messages: SessionTraceMessage[] = []
   const tools: SessionTraceTool[] = []
   const calls = new Map<string, SessionTraceTool>()
-  let truncated = false
 
   for (const line of lines) {
     if (!line.trim()) continue
@@ -541,10 +519,6 @@ export const parseCodexTrace = (
         textBlocks(payload.content, ['input_text', 'output_text', 'text'])
       )
       if (!content || isInjectedUserMessage(role, content)) continue
-      if (messages.length >= messageLimit) {
-        truncated = true
-        continue
-      }
       messages.push({
         role,
         content: clip(content, messageChars),
@@ -560,10 +534,6 @@ export const parseCodexTrace = (
       const redacted = looksSensitive(
         typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs ?? '')
       )
-      if (tools.length >= toolLimit) {
-        truncated = true
-        continue
-      }
       const entry: SessionTraceTool = {
         name,
         detail: redacted ? '已隐藏内容' : clip(detail, toolChars),
@@ -598,10 +568,11 @@ export const parseCodexTrace = (
     }
   }
 
+  const truncated = messages.length > messageLimit || tools.length > toolLimit
   return {
     source: 'codex',
-    messages,
-    tools,
+    messages: sliceTail(messages, messageLimit),
+    tools: sliceTail(tools, toolLimit),
     truncated,
   }
 }

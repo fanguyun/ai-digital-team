@@ -9,16 +9,24 @@ import {
   CheckCircle2,
   Clock3,
   DatabaseZap,
+  EyeOff,
   Menu,
   MessageSquare,
   PackageOpen,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
 } from 'lucide-react'
 
 import { useMutation } from '@cedarjs/web'
 
-import { filterActionCenterModel } from './actionItems'
+import {
+  actionDismissKey,
+  applyDismissedActions,
+  filterActionCenterModel,
+  loadDismissedActionKeys,
+  saveDismissedActionKeys,
+} from './actionItems'
 
 const APPROVE_PLAN = gql`
   mutation ActionCenterApprovePlan(
@@ -113,17 +121,31 @@ function ActionCenter({
   onNavigate,
   onRefresh,
   onOpenSidebar,
+  onDismissItems,
+  onRestoreItems,
+  onClearDismissed,
 }) {
   const [activeTab, setActiveTab] = useState('actions')
   const [projectFilter, setProjectFilter] = useState(null)
   const [toolFilter, setToolFilter] = useState(null)
+  const [localDismissedKeys, setLocalDismissedKeys] = useState(() =>
+    loadDismissedActionKeys()
+  )
+  const isControlledDismiss = typeof onDismissItems === 'function'
+  const effectiveModel = useMemo(
+    () =>
+      isControlledDismiss
+        ? model
+        : applyDismissedActions(model, localDismissedKeys),
+    [isControlledDismiss, model, localDismissedKeys]
+  )
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === projectFilter) || null,
     [projectFilter, projects]
   )
   const filteredModel = useMemo(
-    () => filterActionCenterModel(model, selectedProject, toolFilter),
-    [model, selectedProject, toolFilter]
+    () => filterActionCenterModel(effectiveModel, selectedProject, toolFilter),
+    [effectiveModel, selectedProject, toolFilter]
   )
   const filteredDigests = useMemo(
     () =>
@@ -137,6 +159,11 @@ function ActionCenter({
     [digests, selectedProject, toolFilter]
   )
   const { items, counts } = filteredModel
+  const dismissedItems = filteredModel.dismissedItems || []
+  const failedItems = useMemo(
+    () => items.filter((item) => item.type === 'failed'),
+    [items]
+  )
   const [approvePlan] = useMutation(APPROVE_PLAN)
   const [reviewTask] = useMutation(REVIEW_TASK)
   const [refreshRun] = useMutation(REFRESH_RUN)
@@ -267,6 +294,60 @@ function ActionCenter({
     } finally {
       setPending(null)
     }
+  }
+
+  const handleDismiss = (targets) => {
+    const list = (Array.isArray(targets) ? targets : [targets]).filter(Boolean)
+    if (!list.length) return
+    if (isControlledDismiss) {
+      onDismissItems(list)
+    } else {
+      setLocalDismissedKeys((prev) => {
+        const next = [...new Set([...prev, ...list.map(actionDismissKey)])]
+        saveDismissedActionKeys(next)
+        return next
+      })
+    }
+    setNotice({
+      tone: 'success',
+      text:
+        list.length === 1
+          ? '已忽略该待处理事项（原线程与记录已保留），可在「已忽略」中随时恢复。'
+          : `已忽略 ${list.length} 条失败事项（原线程与记录已保留），可在「已忽略」中随时恢复。`,
+    })
+  }
+
+  const handleRestore = (targets) => {
+    const list = (Array.isArray(targets) ? targets : [targets]).filter(Boolean)
+    if (!list.length) return
+    if (typeof onRestoreItems === 'function') {
+      onRestoreItems(list)
+    } else {
+      const removeSet = new Set(list.map(actionDismissKey))
+      setLocalDismissedKeys((prev) => {
+        const next = prev.filter((k) => !removeSet.has(k))
+        saveDismissedActionKeys(next)
+        return next
+      })
+    }
+    setNotice({
+      tone: 'success',
+      text:
+        list.length === 1
+          ? '已恢复该待处理事项。'
+          : `已恢复 ${list.length} 条待处理事项。`,
+    })
+  }
+
+  const handleClearDismissed = () => {
+    if (typeof onClearDismissed === 'function') {
+      onClearDismissed()
+    } else {
+      setLocalDismissedKeys([])
+      saveDismissedActionKeys([])
+    }
+    setActiveTab('actions')
+    setNotice({ tone: 'success', text: '已恢复全部已忽略事项。' })
   }
 
   const renderInlineActions = (item) => {
@@ -472,8 +553,36 @@ function ActionCenter({
           options={[
             { label: `待处理事项 (${counts.total})`, value: 'actions' },
             { label: `巡检简报 (${filteredDigests.length})`, value: 'digests' },
+            ...(dismissedItems.length > 0 || activeTab === 'dismissed'
+              ? [
+                  {
+                    label: `已忽略 (${dismissedItems.length})`,
+                    value: 'dismissed',
+                  },
+                ]
+              : []),
           ]}
         />
+        {activeTab === 'actions' && failedItems.length > 0 && (
+          <button
+            type="button"
+            className="runtime-refresh"
+            onClick={() => handleDismiss(failedItems)}
+          >
+            <EyeOff size={14} aria-hidden="true" />
+            忽略当前失败项
+          </button>
+        )}
+        {activeTab === 'dismissed' && dismissedItems.length > 0 && (
+          <button
+            type="button"
+            className="runtime-refresh"
+            onClick={handleClearDismissed}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            全部恢复
+          </button>
+        )}
         {activeTab === 'digests' &&
           filteredDigests.some((d) => Boolean(d.taskId)) && (
             <button
@@ -503,7 +612,87 @@ function ActionCenter({
         </div>
       )}
 
-      {activeTab === 'digests' ? (
+      {activeTab === 'dismissed' ? (
+        dismissedItems.length === 0 ? (
+          <div className="action-center-state success">
+            <CheckCircle2 size={24} />
+            <strong>暂无已忽略事项</strong>
+            <span>
+              被忽略的待处理事项不会删除原线程或归档任务，可随时恢复。
+            </span>
+          </div>
+        ) : (
+          <section className="action-list" aria-label="已忽略事项">
+            {dismissedItems.map((item) => {
+              const meta = TYPE_META[item.type]
+              const Icon = meta.icon
+              return (
+                <article
+                  className={`action-card priority-${item.priority}`}
+                  key={item.id}
+                >
+                  <div className={`action-icon type-${item.type}`}>
+                    <Icon size={18} />
+                  </div>
+                  <div className="action-card-body">
+                    <div className="action-card-heading">
+                      <span className={`action-type type-${item.type}`}>
+                        {meta.label}
+                      </span>
+                      <span className="action-agent">{item.agent}</span>
+                      {item.tool && (
+                        <span className="action-project">
+                          {TOOL_LABELS[item.tool] || item.tool}
+                        </span>
+                      )}
+                      {item.projectName && (
+                        <span className="action-project">
+                          {item.projectName}
+                        </span>
+                      )}
+                    </div>
+                    <h2>{item.title}</h2>
+                    <p>{item.description}</p>
+                  </div>
+                  <div className="action-card-side">
+                    <span>{item.meta}</span>
+                    <div className="action-card-buttons">
+                      <button
+                        type="button"
+                        className="is-subtle"
+                        onClick={() => handleRestore(item)}
+                      >
+                        <RotateCcw size={12} aria-hidden="true" />
+                        恢复
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          item.action === 'refresh'
+                            ? onRefresh()
+                            : onNavigate(
+                                item.action,
+                                item.taskId
+                                  ? {
+                                      taskId: item.taskId,
+                                      section: item.section,
+                                    }
+                                  : item.runbookId
+                                    ? { runbookId: item.runbookId }
+                                    : null
+                              )
+                        }
+                      >
+                        {item.actionLabel}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </section>
+        )
+      ) : activeTab === 'digests' ? (
         filteredDigests.length === 0 ? (
           <div className="action-center-state success">
             <CheckCircle2 size={24} />
@@ -639,6 +828,13 @@ function ActionCenter({
                   <span>{item.meta}</span>
                   <div className="action-card-buttons">
                     {renderInlineActions(item)}
+                    <button
+                      type="button"
+                      className="is-subtle"
+                      onClick={() => handleDismiss(item)}
+                    >
+                      忽略
+                    </button>
                     <button
                       type="button"
                       onClick={() =>

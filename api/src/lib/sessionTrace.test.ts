@@ -208,12 +208,13 @@ describe('dsh trace parsing', () => {
     })
   })
 
-  it('flags truncation when the message budget is exceeded', () => {
+  it('flags truncation and keeps latest messages when budget is exceeded', () => {
     const lines = [1, 2, 3, 4, 5].map((index) =>
       userMessage(`第 ${index} 条`, 1, index)
     )
     const trace = parseDshTrace(lines, 1, { messages: 2 })
     expect(trace.messages).toHaveLength(2)
+    expect(trace.messages.map((m) => m.content)).toEqual(['第 4 条', '第 5 条'])
     expect(trace.truncated).toBe(true)
   })
 
@@ -297,6 +298,24 @@ describe('codex trace parsing', () => {
       result: 'On branch main',
       redacted: false,
     })
+  })
+
+  it('keeps latest messages when codex message budget is exceeded', () => {
+    const lines = [1, 2, 3, 4].map((index) =>
+      record({
+        type: 'response_item',
+        timestamp: `2026-12-25T05:00:0${index}Z`,
+        payload: {
+          type: 'message',
+          role: index % 2 === 1 ? 'user' : 'assistant',
+          content: [{ type: 'input_text', text: `codex-${index}` }],
+        },
+      })
+    )
+
+    const trace = parseCodexTrace(lines, { messages: 2 })
+    expect(trace.truncated).toBe(true)
+    expect(trace.messages.map((m) => m.content)).toEqual(['codex-3', 'codex-4'])
   })
 })
 
@@ -382,6 +401,27 @@ describe('antigravity trace parsing', () => {
       result: '已隐藏内容',
       redacted: true,
     })
+  })
+
+  it('keeps latest messages when antigravity message budget is exceeded', () => {
+    const lines = [1, 2, 3, 4].flatMap((index) => [
+      record({
+        step_index: index * 2 - 1,
+        type: 'USER_INPUT',
+        created_at: `2026-12-25T05:00:0${index}Z`,
+        content: `<USER_REQUEST>\nagy-u-${index}\n</USER_REQUEST>`,
+      }),
+      record({
+        step_index: index * 2,
+        type: 'PLANNER_RESPONSE',
+        created_at: `2026-12-25T05:00:0${index}Z`,
+        content: `agy-a-${index}`,
+      }),
+    ])
+
+    const trace = parseAntigravityTrace(lines, undefined, { messages: 2 })
+    expect(trace.truncated).toBe(true)
+    expect(trace.messages.map((m) => m.content)).toEqual(['agy-u-4', 'agy-a-4'])
   })
 })
 

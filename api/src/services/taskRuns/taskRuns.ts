@@ -9,6 +9,7 @@ import type {
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
+import { hasAntigravityCliConversation } from 'src/lib/antigravitySessions'
 import {
   isVaultPath,
   readVaultOrRepoText,
@@ -1597,10 +1598,34 @@ export const continueRunSession = async ({
       })
     : null
 
+  const canNativeResume =
+    run.platform !== 'antigravity' || hasAntigravityCliConversation(sessionId)
+
+  let effectivePrompt = trimmed
+  if (!canNativeResume) {
+    const recentTrace = await readSessionTurnTrace({
+      tool: run.platform,
+      sessionId,
+      projectRoot: repoRoot,
+      limits: { messages: 8, tools: 0, messageChars: 800 },
+    })
+    const contextLines = recentTrace.messages
+      .map(
+        (msg) =>
+          `${msg.role === 'user' ? '用户' : '助手'}：${msg.content.trim()}`
+      )
+      .filter(Boolean)
+      .join('\n')
+    const contextBlock = contextLines
+      ? `## 原会话近期上下文（供衔接参考）\n${contextLines.slice(0, 2200)}\n\n`
+      : ''
+    effectivePrompt = `${contextBlock}## 本轮请求\n${trimmed}`.slice(0, 3800)
+  }
+
   const created = await createTask({
     input: {
       title: run.title.slice(0, 120),
-      brief: trimmed,
+      brief: effectivePrompt,
       acceptance: '基于原会话上下文直接回应本轮追问，输出清晰结论与改动说明。',
       agentSlug,
       priority: 'P1',
@@ -1608,6 +1633,7 @@ export const continueRunSession = async ({
       useKnowledge: true,
       mode: 'auto',
       projectId: matchedProject?.id ?? null,
+      isolationMode: 'shared',
     },
   })
 
@@ -1615,8 +1641,9 @@ export const continueRunSession = async ({
     id: created.id,
     tool: run.platform,
     mode: 'auto',
-    note: trimmed,
-    resumeSessionIdOverride: sessionId,
+    ...(canNativeResume
+      ? { note: trimmed, resumeSessionIdOverride: sessionId }
+      : {}),
   })
 }
 

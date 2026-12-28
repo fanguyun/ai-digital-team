@@ -44,10 +44,7 @@ const AppearanceSettings = () => {
   }
 
   return (
-    <div
-      className="appearance-settings ant-card ant-card-bordered"
-      style={{ padding: 20 }}
-    >
+    <div className="appearance-settings settings-panel-card">
       <div className="appearance-settings-head">
         <div>
           <h2>外观与主题</h2>

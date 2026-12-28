@@ -147,4 +147,23 @@ tags:
 
     expect(collectInstalledSkills(config)).toEqual([])
   })
+
+  it('检测 Antigravity skills 目录下的 agyEnabled 部署状态', () => {
+    const config = makeConfig()
+    const agyRoot = path.join(path.dirname(config.libraryRoot), 'agy')
+    fs.mkdirSync(agyRoot, { recursive: true })
+    config.agyRoot = agyRoot
+
+    makeSkill(config.libraryRoot, 'alpha', '---\nname: alpha\n---\n\n甲\n')
+    makeSkill(config.libraryRoot, 'beta', '---\nname: beta\n---\n\n乙\n')
+    deploy(agyRoot, 'alpha')
+
+    const byName = Object.fromEntries(
+      collectInstalledSkills(config).map((skill) => [
+        skill.name,
+        skill.agyEnabled,
+      ])
+    )
+    expect(byName).toEqual({ alpha: true, beta: false })
+  })
 })

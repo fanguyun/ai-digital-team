@@ -303,16 +303,78 @@ const matchesWorkspaceProject = (item, project) => {
   return false
 }
 
-export const filterActionCenterModel = (model, project, tool = null) => {
-  if (!project && !tool) return model
-  const items = (model?.items || []).filter((item) => {
-    if (project && !matchesWorkspaceProject(item, project)) return false
-    if (tool && item.tool !== tool) return false
-    return true
-  })
+export const ACTION_DISMISSED_STORAGE_KEY = 'flock.actionCenter.dismissed.v1'
+const MAX_DISMISSED_KEYS = 500
+
+export const actionDismissKey = (item) =>
+  `${item?.id || ''}:${item?.updatedAt || ''}`
+
+export const loadDismissedActionKeys = () => {
+  if (typeof window === 'undefined' || !window.localStorage) return []
+  try {
+    const raw = window.localStorage.getItem(ACTION_DISMISSED_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.filter((k) => typeof k === 'string' && k))]
+  } catch {
+    return []
+  }
+}
+
+export const saveDismissedActionKeys = (keys = []) => {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    const unique = [...new Set(keys.filter((k) => typeof k === 'string' && k))]
+    window.localStorage.setItem(
+      ACTION_DISMISSED_STORAGE_KEY,
+      JSON.stringify(unique.slice(-MAX_DISMISSED_KEYS))
+    )
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export const applyDismissedActions = (model, dismissedKeys = []) => {
+  const keySet =
+    dismissedKeys instanceof Set ? dismissedKeys : new Set(dismissedKeys || [])
+  const sourceItems = model?.items || []
+  const items = []
+  const dismissedItems = []
+  for (const item of sourceItems) {
+    if (keySet.has(actionDismissKey(item))) {
+      dismissedItems.push(item)
+    } else {
+      items.push(item)
+    }
+  }
   return {
     ...model,
     items,
+    dismissedItems,
+    counts: countActionItems(items),
+    dismissedCount: dismissedItems.length,
+  }
+}
+
+export const filterActionCenterModel = (model, project, tool = null) => {
+  if (!project && !tool) return model
+  const matches = (item) => {
+    if (project && !matchesWorkspaceProject(item, project)) return false
+    if (tool && item.tool !== tool) return false
+    return true
+  }
+  const items = (model?.items || []).filter(matches)
+  const hasDismissed = Array.isArray(model?.dismissedItems)
+  const dismissedItems = hasDismissed
+    ? model.dismissedItems.filter(matches)
+    : undefined
+  return {
+    ...model,
+    items,
+    ...(hasDismissed
+      ? { dismissedItems, dismissedCount: dismissedItems.length }
+      : {}),
     counts: countActionItems(items),
   }
 }

@@ -22,12 +22,15 @@ export type InstalledSkill = {
   codexEnabled: boolean
   /** 是否已部署到 DeepSeek Harness（~/.dsh/skills 下存在同名条目） */
   dshEnabled: boolean
+  /** 是否已部署到 Antigravity（~/.gemini/config/skills 下存在同名条目） */
+  agyEnabled: boolean
 }
 
 export type SkillScanConfig = {
   libraryRoot: string
   codexRoot: string
   dshRoot: string
+  agyRoot?: string
 }
 
 /** 技能库来源的统一标记 */
@@ -45,6 +48,9 @@ export const defaultSkillScanConfig = (
   codexRoot:
     process.env.CODEX_SKILLS_DIR || path.join(homeDir, '.codex', 'skills'),
   dshRoot: process.env.DSH_SKILLS_DIR || path.join(homeDir, '.dsh', 'skills'),
+  agyRoot:
+    process.env.ANTIGRAVITY_SKILLS_DIR ||
+    path.join(homeDir, '.gemini', 'config', 'skills'),
 })
 
 const readScalar = (frontmatter: string, key: string) => {
@@ -168,6 +174,9 @@ export const collectInstalledSkills = (
       body: parsed.body.slice(0, 12000),
       codexEnabled: exists(path.join(config.codexRoot, entry.name)),
       dshEnabled: exists(path.join(config.dshRoot, entry.name)),
+      agyEnabled: config.agyRoot
+        ? exists(path.join(config.agyRoot, entry.name))
+        : false,
     })
   }
 

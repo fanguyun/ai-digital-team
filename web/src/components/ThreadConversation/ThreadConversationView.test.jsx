@@ -87,6 +87,7 @@ describe('ThreadConversationView', () => {
       data: { taskRunTrace: BASE_TRACE },
       loading: false,
       error: undefined,
+      refetch: jest.fn(),
     })
   })
 
@@ -290,5 +291,365 @@ describe('ThreadConversationView', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(input.value).toContain('审查当前工作区改动')
+  })
+
+  it('auto-resizes composer textarea after React commits externalDraft', async () => {
+    const onConsumed = jest.fn()
+    const multiLine = '第一行\n第二行\n第三行\n第四行'
+
+    const { rerender } = render(
+      <ThreadConversationView
+        runId="run-draft"
+        platform="codex"
+        agentName="main-agent"
+        onSendFollowUp={jest.fn(() => Promise.resolve())}
+        externalDraft=""
+        onExternalDraftConsumed={onConsumed}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    Object.defineProperty(input, 'scrollHeight', {
+      configurable: true,
+      get: () => (input.value.includes('\n') ? 108 : 24),
+    })
+
+    rerender(
+      <ThreadConversationView
+        runId="run-draft"
+        platform="codex"
+        agentName="main-agent"
+        onSendFollowUp={jest.fn(() => Promise.resolve())}
+        externalDraft={multiLine}
+        onExternalDraftConsumed={onConsumed}
+      />
+    )
+
+    await waitFor(() => {
+      expect(input).toHaveValue(multiLine)
+      expect(input).toHaveStyle({ height: '108px' })
+    })
+    expect(onConsumed).toHaveBeenCalled()
+  })
+
+  it('shows optimistic pending prompt across runId switch and clears when synced in trace', async () => {
+    const refetchMock = jest.fn()
+    const onSendFollowUp = jest.fn(() => Promise.resolve())
+    const traceWithFollowUp = {
+      ...BASE_TRACE,
+      messages: [
+        ...BASE_TRACE.messages,
+        {
+          role: 'user',
+          content: '生成提交说明',
+          createdAt: new Date().toISOString(),
+          step: 8,
+        },
+      ],
+    }
+
+    useQuery.mockReturnValue({
+      data: { taskRunTrace: BASE_TRACE },
+      loading: false,
+      error: undefined,
+      refetch: refetchMock,
+    })
+
+    const { rerender } = render(
+      <ThreadConversationView
+        runId="run-old"
+        platform="codex"
+        agentName="main-agent"
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    fireEvent.change(input, { target: { value: '生成提交说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送追问' }))
+
+    await waitFor(() => {
+      expect(onSendFollowUp).toHaveBeenCalledWith('生成提交说明')
+      expect(refetchMock).toHaveBeenCalled()
+    })
+    expect(screen.getByText('生成提交说明')).toBeInTheDocument()
+    expect(
+      screen.getByText('已发送，正在派发并等待本机 Codex 响应…')
+    ).toBeInTheDocument()
+
+    // Simulate parent switching runId right after continueRunSession creates new run
+    rerender(
+      <ThreadConversationView
+        runId="run-new"
+        platform="codex"
+        agentName="main-agent"
+        isRunning
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+    expect(
+      screen.getByText('已发送，正在派发并等待本机 Codex 响应…')
+    ).toBeInTheDocument()
+
+    // Simulate trace catching up with the new user prompt
+    useQuery.mockReturnValue({
+      data: { taskRunTrace: traceWithFollowUp },
+      loading: false,
+      error: undefined,
+      refetch: refetchMock,
+    })
+    rerender(
+      <ThreadConversationView
+        runId="run-new"
+        platform="codex"
+        agentName="main-agent"
+        isRunning
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+    await waitFor(() => {
+      expect(
+        screen.queryByText('已发送，正在派发并等待本机 Codex 响应…')
+      ).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('生成提交说明')).toBeInTheDocument()
+  })
+
+  it('auto-scrolls to the latest turn on initial load and when switching runId', () => {
+    const scrollIntoViewMock = jest.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    try {
+      const { rerender } = render(
+        <ThreadConversationView
+          runId="run-first"
+          platform="codex"
+          agentName="main-agent"
+        />
+      )
+
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: 'auto',
+        block: 'end',
+      })
+
+      scrollIntoViewMock.mockClear()
+      rerender(
+        <ThreadConversationView
+          runId="run-second"
+          platform="codex"
+          agentName="main-agent"
+        />
+      )
+
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: 'auto',
+        block: 'end',
+      })
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('lists matching engine skills first on / and attaches selected skill on send', async () => {
+    const onSendFollowUp = jest.fn(() => Promise.resolve())
+    const mockSkills = [
+      {
+        id: '技能库:dsh-only',
+        name: 'dsh-only',
+        description: '仅 DSH 启用',
+        tags: [],
+        path: '/skills/dsh-only',
+        codexEnabled: false,
+        dshEnabled: true,
+        agyEnabled: false,
+      },
+      {
+        id: '技能库:git-commit-message',
+        name: 'git-commit-message',
+        description: '根据暂存区生成提交说明',
+        tags: ['git'],
+        path: '/skills/git-commit-message',
+        codexEnabled: true,
+        dshEnabled: false,
+        agyEnabled: true,
+      },
+    ]
+
+    render(
+      <ThreadConversationView
+        runId="run-skills"
+        platform="codex"
+        agentName="main-agent"
+        skills={mockSkills}
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    fireEvent.change(input, { target: { value: '/' } })
+
+    const options = screen.getAllByRole('option')
+    expect(options[0]).toHaveTextContent('/git-commit-message')
+    expect(options[0]).toHaveTextContent('Codex Skill')
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByText('/git-commit-message')).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '请帮我生成提交说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送追问' }))
+
+    await waitFor(() => {
+      expect(onSendFollowUp).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /git-commit-message（\/skills\/git-commit-message\/SKILL\.md）[\s\S]*请帮我生成提交说明/
+        )
+      )
+    })
+  })
+
+  it('attaches external file as chip and appends path on send', async () => {
+    const onSendFollowUp = jest.fn(() => Promise.resolve())
+    const onConsumed = jest.fn()
+
+    render(
+      <ThreadConversationView
+        runId="run-files"
+        platform="codex"
+        agentName="main-agent"
+        externalAttachedFile={{ name: 'demo.ts', path: '/repo/src/demo.ts' }}
+        onExternalAttachedFileConsumed={onConsumed}
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    expect(
+      screen.getByRole('button', { name: '移除文件 demo.ts' })
+    ).toBeInTheDocument()
+    expect(onConsumed).toHaveBeenCalled()
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    fireEvent.change(input, { target: { value: '请检查这个文件' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送追问' }))
+
+    await waitFor(() => {
+      expect(onSendFollowUp).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /请检查这个文件[\s\S]*附件文件：\n- \/repo\/src\/demo\.ts/
+        )
+      )
+    })
+  })
+
+  it('clears pending prompt and surfaces error when runStatus becomes FAILED', async () => {
+    const onSendFollowUp = jest.fn(() => Promise.resolve())
+
+    const { rerender } = render(
+      <ThreadConversationView
+        runId="run-fail"
+        platform="antigravity"
+        agentName="main-agent"
+        isRunning={false}
+        runStatus="COMPLETED"
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    fireEvent.change(input, { target: { value: '帮我生成提交说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送追问' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('已发送，正在派发并等待本机 AGY 响应…')
+      ).toBeInTheDocument()
+    })
+
+    rerender(
+      <ThreadConversationView
+        runId="run-fail-new"
+        platform="antigravity"
+        agentName="main-agent"
+        isRunning={false}
+        runStatus="FAILED"
+        runSummary="trajectory not found"
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('已发送，正在派发并等待本机 AGY 响应…')
+      ).not.toBeInTheDocument()
+    })
+    expect(
+      screen.getByText('本轮执行失败：trajectory not found')
+    ).toBeInTheDocument()
+  })
+
+  it('clears pending prompt when trace contains wrapped follow-up text', async () => {
+    const onSendFollowUp = jest.fn(() => Promise.resolve())
+    const wrappedTrace = {
+      ...BASE_TRACE,
+      messages: [
+        ...BASE_TRACE.messages,
+        {
+          role: 'user',
+          content: '## 本轮续聊请求\n检查暂存区改动并生成提交说明',
+          createdAt: new Date().toISOString(),
+          step: 9,
+        },
+      ],
+    }
+
+    useQuery.mockReturnValue({
+      data: { taskRunTrace: BASE_TRACE },
+      loading: false,
+      error: undefined,
+      refetch: jest.fn(),
+    })
+
+    const { rerender } = render(
+      <ThreadConversationView
+        runId="run-wrap"
+        platform="codex"
+        agentName="main-agent"
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '继续追问' })
+    fireEvent.change(input, {
+      target: { value: '检查暂存区改动并生成提交说明' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送追问' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('已发送，正在派发并等待本机 Codex 响应…')
+      ).toBeInTheDocument()
+    })
+
+    useQuery.mockReturnValue({
+      data: { taskRunTrace: wrappedTrace },
+      loading: false,
+      error: undefined,
+      refetch: jest.fn(),
+    })
+    rerender(
+      <ThreadConversationView
+        runId="run-wrap"
+        platform="codex"
+        agentName="main-agent"
+        onSendFollowUp={onSendFollowUp}
+      />
+    )
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('已发送，正在派发并等待本机 Codex 响应…')
+      ).not.toBeInTheDocument()
+    })
   })
 })

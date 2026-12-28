@@ -53,6 +53,10 @@ import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeM
 import InlineRunTrace from 'src/components/ThreadConversation/InlineRunTrace'
 import ThreadConversationView from 'src/components/ThreadConversation/ThreadConversationView'
 
+import {
+  COMPOSER_SKILLS_QUERY,
+  composePromptWithContext,
+} from './promptContext'
 import ScenarioComposer from './ScenarioComposer'
 import ScenarioEditorDrawer from './ScenarioEditorDrawer'
 import {
@@ -75,6 +79,15 @@ const parseProjectIdFromThreadKey = (threadKey) => {
   const rest = key.slice('project:'.length)
   const colonIdx = rest.indexOf(':')
   return (colonIdx === -1 ? rest : rest.slice(0, colonIdx)) || undefined
+}
+
+const pickLatestRun = (runs) => {
+  if (!Array.isArray(runs) || runs.length === 0) return null
+  return [...runs].sort((a, b) => {
+    const aTime = new Date(a?.startedAt || a?.updatedAt || 0).getTime()
+    const bTime = new Date(b?.startedAt || b?.updatedAt || 0).getTime()
+    return bTime - aTime
+  })[0]
 }
 
 export const SCENARIO_WORKSPACE_QUERY = gql`
@@ -349,6 +362,12 @@ const CONTINUE_LOCAL_RUN_SESSION = gql`
     continueRunSession(runId: $runId, prompt: $prompt, readOnly: $readOnly) {
       id
       status
+      runs {
+        id
+        status
+        startedAt
+        updatedAt
+      }
     }
   }
 `
@@ -524,6 +543,7 @@ const ScenarioWorkspace = ({
   const [selectedProjectId, setSelectedProjectId] = useState(undefined)
   const [continueTask, setContinueTask] = useState(null)
   const [attachedFiles, setAttachedFiles] = useState([])
+  const [selectedSkills, setSelectedSkills] = useState([])
   const [overrideAgentSlug, setOverrideAgentSlug] = useState(null)
   const [overrideWorkflowKey, setOverrideWorkflowKey] = useState(null)
   const [errorBanner, setErrorBanner] = useState('')
@@ -537,6 +557,8 @@ const ScenarioWorkspace = ({
   const [draftThreads, setDraftThreads] = useState([])
   const [threadPrefs, setThreadPrefs] = useState(() => loadThreadPrefs())
   const [localRunDraft, setLocalRunDraft] = useState('')
+  const [localRunAttachedFile, setLocalRunAttachedFile] = useState(null)
+  const [localRunFallback, setLocalRunFallback] = useState(null)
   const [workbenchRefreshNonce, setWorkbenchRefreshNonce] = useState(0)
   const prevActivityRunningRef = useRef(false)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -627,6 +649,14 @@ const ScenarioWorkspace = ({
     refetch: refetchWorkspace,
   } = useQuery(SCENARIO_WORKSPACE_QUERY, { fetchPolicy: 'cache-and-network' })
 
+  const { data: skillsData } = useQuery(COMPOSER_SKILLS_QUERY, {
+    fetchPolicy: 'cache-first',
+  })
+  const installedSkills = useMemo(
+    () => skillsData?.installedSkills || [],
+    [skillsData]
+  )
+
   const scenarios = useMemo(
     () => workspaceData?.scenarioWorkspace?.scenarios || [],
     [workspaceData]
@@ -690,8 +720,30 @@ const ScenarioWorkspace = ({
       )
       if (hit) return hit
     }
+    if (localRunFallback && localRunFallback.threadKey === activeThreadKey) {
+      return localRunFallback
+    }
     return null
-  }, [activeThreadKey, projectThreads, standaloneThreads])
+  }, [activeThreadKey, projectThreads, standaloneThreads, localRunFallback])
+
+  useEffect(() => {
+    if (!localRunFallback) return
+    if (activeThreadKey !== localRunFallback.threadKey) {
+      setLocalRunFallback(null)
+      return
+    }
+    const foundInStandalone = standaloneThreads.some(
+      (item) => item.threadKey === localRunFallback.threadKey
+    )
+    const foundInProject = projectThreads.some((pt) =>
+      (pt.threads || []).some(
+        (item) => item.threadKey === localRunFallback.threadKey
+      )
+    )
+    if (foundInStandalone || foundInProject) {
+      setLocalRunFallback(null)
+    }
+  }, [activeThreadKey, localRunFallback, standaloneThreads, projectThreads])
 
   const isLocalRunThread = Boolean(activeThreadKey.startsWith('run:'))
 
@@ -728,6 +780,7 @@ const ScenarioWorkspace = ({
     }
     setContinueTask(null)
     setAttachedFiles([])
+    setSelectedSkills([])
     setOverrideAgentSlug(null)
     setOverrideWorkflowKey(null)
     setErrorBanner('')
@@ -758,6 +811,12 @@ const ScenarioWorkspace = ({
     thread?.tasks?.some((item) => ACTIVE_STATUS_SET.has(item.status))
   )
 
+  const hasActiveLocalRun = Boolean(
+    isLocalRunThread &&
+    activeLocalRun &&
+    ACTIVE_STATUS_SET.has(activeLocalRun.status)
+  )
+
   useEffect(() => {
     if (!hasActiveTask || !activeThreadKey) return undefined
     const timer = setInterval(() => {
@@ -766,6 +825,14 @@ const ScenarioWorkspace = ({
     }, 3000)
     return () => clearInterval(timer)
   }, [hasActiveTask, activeThreadKey, refetchThread, refetchWorkspace])
+
+  useEffect(() => {
+    if (!hasActiveLocalRun) return undefined
+    const timer = setInterval(() => {
+      void refetchWorkspace()
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [hasActiveLocalRun, refetchWorkspace])
 
   useEffect(() => {
     const count = thread?.messages?.length || 0
@@ -1029,6 +1096,7 @@ const ScenarioWorkspace = ({
       })
       setContinueTask(null)
       if (hasFiles) setAttachedFiles([])
+      if (clearDraft) setSelectedSkills([])
       setOverrideAgentSlug(null)
       setOverrideWorkflowKey(null)
       setParamDrawerOpen(false)
@@ -1046,18 +1114,22 @@ const ScenarioWorkspace = ({
   ) => {
     const rawText = (overrideContent ?? draftInput).trim()
     const hasFiles = overrideContent === undefined && attachedFiles.length > 0
-    if ((!rawText && !hasFiles) || sending) return
-    const fileAppendix = hasFiles
-      ? `\n\n附件文件：\n${attachedFiles.map((f) => `- ${f.path}`).join('\n')}`
-      : ''
-    const text = hasFiles
-      ? `${rawText || '请结合以下本地文件进行分析处理：'}${fileAppendix}`
-      : rawText
+    const hasSkills = overrideContent === undefined && selectedSkills.length > 0
+    if ((!rawText && !hasFiles && !hasSkills) || sending) return
+    const text =
+      overrideContent === undefined
+        ? composePromptWithContext({
+            text: rawText,
+            attachedFiles,
+            selectedSkills,
+          })
+        : rawText
 
     if (overrideContent === undefined && hasActiveTask && !actionLabel) {
       setQueuedMessage(text)
       setDraftInput('')
       if (hasFiles) setAttachedFiles([])
+      if (hasSkills) setSelectedSkills([])
       return
     }
 
@@ -1323,9 +1395,17 @@ const ScenarioWorkspace = ({
               runId={activeLocalRun.runId}
               platform={activeLocalRun.platform}
               isRunning={ACTIVE_STATUS_SET.has(activeLocalRun.status)}
+              runStatus={activeLocalRun.status || ''}
+              runSummary={activeLocalRun.lastMessagePreview || ''}
               fullThread
+              skills={installedSkills}
+              projectName={activeProject?.name || ''}
               externalDraft={localRunDraft}
               onExternalDraftConsumed={() => setLocalRunDraft('')}
+              externalAttachedFile={localRunAttachedFile}
+              onExternalAttachedFileConsumed={() =>
+                setLocalRunAttachedFile(null)
+              }
               onCancelRun={
                 ACTIVE_STATUS_SET.has(activeLocalRun.status) &&
                 activeLocalRun.taskId
@@ -1365,14 +1445,39 @@ const ScenarioWorkspace = ({
                   sourceRef: activeLocalRun.threadKey,
                 })
               }}
-              onSendFollowUp={async (prompt) => {
-                await continueRunSessionMutation({
+              onSendFollowUp={async (prompt, options) => {
+                const baseRun = activeLocalRun
+                const res = await continueRunSessionMutation({
                   variables: {
-                    runId: activeLocalRun.runId,
+                    runId: baseRun.runId,
                     prompt,
-                    readOnly: false,
+                    readOnly: Boolean(options?.readOnly),
                   },
                 })
+                const task = res?.data?.continueRunSession
+                const latestRun = pickLatestRun(task?.runs)
+                if (
+                  !latestRun?.id &&
+                  (task?.status === 'ENVIRONMENT_BLOCKED' ||
+                    task?.status === 'QUEUED')
+                ) {
+                  throw new Error(
+                    `当前任务处于${task.status === 'ENVIRONMENT_BLOCKED' ? '环境阻塞' : '排队'}状态，请在任务看板查看详情。`
+                  )
+                }
+                if (latestRun?.id) {
+                  const nextThreadKey = `run:${latestRun.id}`
+                  setLocalRunFallback({
+                    ...baseRun,
+                    runId: latestRun.id,
+                    taskId: task?.id || baseRun.taskId,
+                    threadKey: nextThreadKey,
+                    status: latestRun.status || 'RUNNING',
+                  })
+                  if (nextThreadKey !== activeThreadKey) {
+                    setActiveThreadKey(nextThreadKey)
+                  }
+                }
                 await refetchWorkspace()
               }}
             />
@@ -1774,6 +1879,9 @@ const ScenarioWorkspace = ({
               onContinueTaskChange={setContinueTask}
               attachedFiles={attachedFiles}
               onAttachedFilesChange={setAttachedFiles}
+              skills={installedSkills}
+              selectedSkills={selectedSkills}
+              onSelectedSkillsChange={setSelectedSkills}
               overrideAgentSlug={overrideAgentSlug}
               onOverrideAgentChange={setOverrideAgentSlug}
               overrideWorkflowKey={overrideWorkflowKey}
@@ -1827,7 +1935,7 @@ const ScenarioWorkspace = ({
         onSelectArtifact={setSelectedWorkbenchArtifact}
         onInsertFile={(file) => {
           if (isLocalRunThread) {
-            setLocalRunDraft(`请结合文件 \`${file.path}\`：\n\n`)
+            setLocalRunAttachedFile(file)
             return
           }
           setAttachedFiles((prev) =>
