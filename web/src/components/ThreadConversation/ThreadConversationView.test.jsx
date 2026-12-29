@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
+import { act, fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
 import { useQuery } from '@cedarjs/web'
 
 import ThreadConversationView from './ThreadConversationView'
@@ -586,6 +586,7 @@ describe('ThreadConversationView', () => {
     expect(
       screen.getByText('本轮执行失败：trajectory not found')
     ).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue('帮我生成提交说明')
   })
 
   it('clears pending prompt when trace contains wrapped follow-up text', async () => {
@@ -651,5 +652,74 @@ describe('ThreadConversationView', () => {
         screen.queryByText('已发送，正在派发并等待本机 Codex 响应…')
       ).not.toBeInTheDocument()
     })
+  })
+
+  it('shows right-edge scroll dock with 回到顶部 and 回到底部 buttons when scrolled away', () => {
+    const observers = []
+    const origIO = global.IntersectionObserver
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    const scrollIntoViewMock = jest.fn()
+
+    global.IntersectionObserver = class {
+      constructor(cb) {
+        this.cb = cb
+        this.targets = []
+        observers.push(this)
+      }
+      observe(target) {
+        this.targets.push(target)
+      }
+      disconnect() {}
+    }
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    try {
+      useQuery.mockReturnValue({
+        data: {
+          taskRunTrace: {
+            turn: 1,
+            source: 'codex',
+            messages: [
+              { role: 'user', content: '第一轮提问' },
+              { role: 'assistant', content: '第一轮回复' },
+              { role: 'user', content: '第二轮提问' },
+            ],
+            tools: [],
+            truncated: false,
+          },
+        },
+        loading: false,
+        error: undefined,
+        refetch: jest.fn(),
+      })
+
+      render(<ThreadConversationView runId="run-scroll" platform="codex" />)
+
+      act(() => {
+        for (const obs of observers) {
+          obs.cb([{ isIntersecting: false }])
+        }
+      })
+
+      const topBtn = screen.getByRole('button', { name: '回到顶部' })
+      const bottomBtn = screen.getByRole('button', { name: '回到底部' })
+      scrollIntoViewMock.mockClear()
+
+      fireEvent.click(topBtn)
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      })
+
+      scrollIntoViewMock.mockClear()
+      fireEvent.click(bottomBtn)
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'end',
+      })
+    } finally {
+      global.IntersectionObserver = origIO
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
   })
 })

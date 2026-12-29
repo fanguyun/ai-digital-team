@@ -13,8 +13,25 @@ const waitLabel = (minutes) => {
   return `${Math.floor(hours / 24)} 天未更新`
 }
 
+export const extractRunSessionKey = (run) => {
+  if (!run) return null
+  const ref =
+    typeof run.externalReference === 'string'
+      ? run.externalReference.trim()
+      : ''
+  if (ref) {
+    const synced = ref.match(/^(?:codex|dsh|agy)-task:([^:]+)/)
+    if (synced?.[1]) return `${run.platform || ''}:${synced[1]}`
+    const dispatched = ref.match(/^task:[^:]+:(.+)$/)
+    if (dispatched?.[1]) return `${run.platform || ''}:${dispatched[1]}`
+  }
+  if (run.taskId) return `task:${run.taskId}`
+  return null
+}
+
 export const buildActionCenterModel = ({
   taskRuns = [],
+  completedRuns = [],
   tasks = [],
   runtimeHealth,
   skills = [],
@@ -124,12 +141,52 @@ export const buildActionCenterModel = ({
   }
 
   const actionableTaskIds = new Set(items.map((item) => item.taskId))
+
+  const latestHealthyBySession = new Map()
+  const recordHealthyRun = (run) => {
+    const key = extractRunSessionKey(run)
+    if (!key) return
+    const ts = new Date(run.updatedAt || 0).getTime()
+    if (!Number.isFinite(ts)) return
+    const prev = latestHealthyBySession.get(key) ?? -Infinity
+    if (ts > prev) latestHealthyBySession.set(key, ts)
+  }
+  for (const run of completedRuns) recordHealthyRun(run)
+  for (const run of taskRuns) {
+    if (['COMPLETED', 'RUNNING', 'QUEUED'].includes(run.status)) {
+      recordHealthyRun(run)
+    }
+  }
+
+  const latestFailedBySession = new Map()
+  for (const run of taskRuns) {
+    if (run.status !== 'FAILED') continue
+    if (run.taskId && actionableTaskIds.has(run.taskId)) continue
+    const key = extractRunSessionKey(run)
+    if (!key) continue
+    const ts = new Date(run.updatedAt || 0).getTime()
+    const prev = latestFailedBySession.get(key)
+    if (!prev || ts > prev.ts) {
+      latestFailedBySession.set(key, { id: run.id, ts })
+    }
+  }
+
   for (const task of taskRuns) {
     if (
       task.taskId &&
       (task.status === 'FAILED' || actionableTaskIds.has(task.taskId))
     )
       continue
+    if (task.status === 'FAILED') {
+      const sessionKey = extractRunSessionKey(task)
+      if (sessionKey) {
+        const failedTs = new Date(task.updatedAt || 0).getTime()
+        const healthyTs = latestHealthyBySession.get(sessionKey)
+        if (healthyTs !== undefined && healthyTs > failedTs) continue
+        const latestFailed = latestFailedBySession.get(sessionKey)
+        if (latestFailed && latestFailed.id !== task.id) continue
+      }
+    }
     const runbookId =
       typeof task.externalReference === 'string' &&
       task.externalReference.startsWith('runbook:')

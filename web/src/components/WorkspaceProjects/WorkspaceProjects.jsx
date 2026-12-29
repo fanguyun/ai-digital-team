@@ -12,7 +12,14 @@ import {
   Select,
   Tag,
 } from 'antd'
-import { FolderGit2, GitBranch, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
@@ -137,10 +144,17 @@ const WorkspaceProjects = () => {
     setModalOpen(true)
   }
 
-  const handleProbe = async () => {
-    const repoPath = form.getFieldValue('repoPath')
+  const canPickDirectory =
+    typeof window !== 'undefined' &&
+    typeof window.flockDesktop?.pickDirectory === 'function'
+
+  const handleProbe = async (overrideRepoPath) => {
+    const repoPath =
+      typeof overrideRepoPath === 'string'
+        ? overrideRepoPath
+        : form.getFieldValue('repoPath')
     if (!String(repoPath || '').trim()) {
-      setProbeState({ valid: false, error: '请先输入本地 Git 仓库绝对路径' })
+      setProbeState({ valid: false, error: '请先选择或输入本地 Git 仓库目录' })
       return
     }
     setProbing(true)
@@ -163,6 +177,28 @@ const WorkspaceProjects = () => {
       setProbeState({ valid: false, error: probeError.message })
     } finally {
       setProbing(false)
+    }
+  }
+
+  const handlePickDirectory = async () => {
+    if (!window.flockDesktop?.pickDirectory) return
+    try {
+      const currentPath = form.getFieldValue('repoPath')
+      const picked = await window.flockDesktop.pickDirectory({
+        title: '选择本地 Git 仓库目录',
+        defaultPath:
+          typeof currentPath === 'string' && currentPath.trim()
+            ? currentPath.trim()
+            : undefined,
+      })
+      if (!picked) return
+      form.setFieldsValue({ repoPath: picked })
+      await handleProbe(picked)
+    } catch (pickError) {
+      setProbeState({
+        valid: false,
+        error: pickError instanceof Error ? pickError.message : '选择目录失败',
+      })
     }
   }
 
@@ -355,19 +391,36 @@ const WorkspaceProjects = () => {
         destroyOnHidden
       >
         <Form form={form} layout="vertical">
-          <Form.Item
-            name="repoPath"
-            label="本地 Git 仓库绝对路径"
-            rules={[{ required: true, message: '请输入仓库绝对路径' }]}
-          >
+          <Form.Item label="本地 Git 仓库绝对路径" required>
             <Flex gap={8}>
-              <Input
-                disabled={Boolean(editing)}
-                placeholder="/Users/fan/my-project"
-                onBlur={() => {
-                  if (!editing) void handleProbe()
-                }}
-              />
+              <Form.Item
+                name="repoPath"
+                noStyle
+                rules={[
+                  { required: true, message: '请选择或输入仓库绝对路径' },
+                ]}
+              >
+                <Input
+                  style={{ flex: 1 }}
+                  disabled={Boolean(editing)}
+                  placeholder="/Users/fan/my-project"
+                  onBlur={() => {
+                    if (!editing && form.getFieldValue('repoPath')?.trim()) {
+                      void handleProbe()
+                    }
+                  }}
+                />
+              </Form.Item>
+              {!editing && canPickDirectory && (
+                <Button
+                  type="primary"
+                  icon={<FolderOpen size={14} />}
+                  loading={probing}
+                  onClick={() => void handlePickDirectory()}
+                >
+                  选择目录
+                </Button>
+              )}
               {!editing && (
                 <Button loading={probing} onClick={() => void handleProbe()}>
                   探测仓库

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   ArrowDown,
+  ArrowUp,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -178,6 +179,7 @@ const ThreadConversationView = ({
   const [copiedId, setCopiedId] = useState(null)
   const [copiedResume, setCopiedResume] = useState(false)
   const [isAtBottom, setIsAtBottom] = useState(true)
+  const [isAtTop, setIsAtTop] = useState(true)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
   const [tocOpen, setTocOpen] = useState(false)
@@ -191,6 +193,7 @@ const ThreadConversationView = ({
 
   const rootRef = useRef(null)
   const searchInputRef = useRef(null)
+  const topRef = useRef(null)
   const bottomRef = useRef(null)
   const turnRefs = useRef({})
   const isAtBottomRef = useRef(true)
@@ -241,7 +244,9 @@ const ThreadConversationView = ({
     if (!pendingPrompt) return
 
     if (TERMINAL_FAIL_STATUSES.has(runStatus)) {
+      const failedContent = pendingPrompt.content
       setPendingPrompt(null)
+      setDraft((prev) => (prev.trim() ? prev : failedContent))
       if (runStatus === 'FAILED' || runStatus === 'ENVIRONMENT_BLOCKED') {
         setSendError(
           runSummary
@@ -443,6 +448,32 @@ const ThreadConversationView = ({
     return () => window.removeEventListener('scroll', handleScroll)
   }, [timeline.length])
 
+  // Track whether the top sentinel is visible in viewport
+  useEffect(() => {
+    const sentinel = topRef.current
+    if (!sentinel) return undefined
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0]
+          setIsAtTop(Boolean(entry?.isIntersecting))
+        },
+        { threshold: 0.1 }
+      )
+      observer.observe(sentinel)
+      return () => observer.disconnect()
+    }
+
+    const handleScroll = () => {
+      const rect = sentinel.getBoundingClientRect()
+      setIsAtTop(rect.top >= -120)
+    }
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    handleScroll()
+    return () => window.removeEventListener('scroll', handleScroll)
+  }, [timeline.length])
+
   // Auto-scroll to bottom on initial load / runId switch, and smoothly follow new items near bottom
   useEffect(() => {
     const prevLen = prevLengthRef.current
@@ -510,6 +541,13 @@ const ThreadConversationView = ({
     navigator.clipboard?.writeText(resumeCommand).catch(() => {})
     setCopiedResume(true)
     setTimeout(() => setCopiedResume(false), 1500)
+  }
+
+  const handleJumpToTop = () => {
+    setIsAtTop(true)
+    if (typeof topRef.current?.scrollIntoView === 'function') {
+      topRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   }
 
   const handleJumpToBottom = () => {
@@ -611,6 +649,7 @@ const ThreadConversationView = ({
 
   const toolLabel = formatToolLabel(platform, true)
   const hasAnyProcess = turns.some((turn) => turn.processItems.length > 0)
+  const showJumpTop = !isAtTop && timeline.length > 0
   const showJumpBottom = !isAtBottom && timeline.length >= 3
   const hiddenTurnCount =
     !normalizedQuery && turns.length > visibleTurnCount
@@ -902,6 +941,7 @@ const ThreadConversationView = ({
       )}
 
       <div className="thread-conv-list">
+        <div ref={topRef} className="thread-conv-top-sentinel" />
         {loading && !timeline.length && !pendingPrompt && (
           <p className="thread-conv-empty">正在读取会话对话…</p>
         )}
@@ -1287,15 +1327,38 @@ const ThreadConversationView = ({
         <div ref={bottomRef} className="thread-conv-bottom-sentinel" />
       </div>
 
-      {showJumpBottom && (
-        <button
-          type="button"
-          className="thread-conv-jump-bottom"
-          onClick={handleJumpToBottom}
+      {(showJumpTop || showJumpBottom) && (
+        <div
+          className="thread-conv-scroll-dock"
+          role="group"
+          aria-label="对话滚动导航"
         >
-          <ArrowDown size={13} aria-hidden="true" />
-          <span>{isRunning ? '有新进展 · 回到底部' : '回到底部'}</span>
-        </button>
+          {showJumpTop && (
+            <button
+              type="button"
+              className="scroll-dock-btn"
+              aria-label="回到顶部"
+              title="回到顶部"
+              onClick={handleJumpToTop}
+            >
+              <ArrowUp size={15} aria-hidden="true" />
+            </button>
+          )}
+          {showJumpBottom && (
+            <button
+              type="button"
+              className="scroll-dock-btn"
+              aria-label={isRunning ? '有新进展 · 回到底部' : '回到底部'}
+              title={isRunning ? '有新进展 · 回到底部' : '回到底部'}
+              onClick={handleJumpToBottom}
+            >
+              <ArrowDown size={15} aria-hidden="true" />
+              {isRunning && (
+                <span className="scroll-dock-btn-dot" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
       )}
 
       {onSendFollowUp && (

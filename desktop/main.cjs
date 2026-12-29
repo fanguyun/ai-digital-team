@@ -615,6 +615,22 @@ if (!gotLock) {
         name: path.basename(filePath),
       }))
     })
+    ipcMain.handle('desktop:pick-directory', async (_event, options) => {
+      const opts = options && typeof options === 'object' ? options : {}
+      const result = await dialog.showOpenDialog({
+        title:
+          typeof opts.title === 'string' && opts.title.trim()
+            ? opts.title.trim()
+            : '选择本地目录',
+        properties: ['openDirectory'],
+        defaultPath:
+          typeof opts.defaultPath === 'string' && opts.defaultPath.trim()
+            ? opts.defaultPath.trim()
+            : runtime?.workspace || undefined,
+      })
+      if (result.canceled || !Array.isArray(result.filePaths)) return null
+      return result.filePaths[0] || null
+    })
     ipcMain.handle('desktop:choose-releases-dir', async () => {
       const result = await dialog.showOpenDialog({
         title: '选择桌面端构建产物目录（dist-desktop）',

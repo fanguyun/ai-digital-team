@@ -23,6 +23,7 @@ import {
 
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 
+import ComposerActivityPet from './ComposerActivityPet'
 import { isSkillEnabledForTool } from './promptContext'
 import {
   deletePromptSnippet,
@@ -814,6 +815,10 @@ const ScenarioComposer = ({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          <ComposerActivityPet
+            active={Boolean(isRunning || sending)}
+            label={sending ? '派发中' : '执行中'}
+          />
           {effectiveQueuedList.length > 0 && (
             <div className="thread-conv-queue" style={{ marginBottom: 8 }}>
               {effectiveQueuedList.map((item, idx) => (
@@ -1102,11 +1107,12 @@ const ScenarioComposer = ({
             >
               <button
                 type="button"
-                className="scenario-foot-btn"
+                className={`scenario-foot-btn ${activeProjectName ? 'is-selected' : ''}`}
                 aria-label="切换关联项目"
               >
                 <Folder size={12.5} aria-hidden="true" />
-                <span>{activeProjectName || currentTitle}</span>
+                <span>{activeProjectName || '选择工作区'}</span>
+                <ChevronDown size={12} aria-hidden="true" />
               </button>
             </Popover>
           ) : (

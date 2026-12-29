@@ -154,6 +154,7 @@ const TrayPopover = () => {
               key={task.id}
               type="button"
               className="tray-popover-task"
+              title={task.title || '未命名任务'}
               onClick={() => runAction('open-task', task)}
             >
               <span className="tray-popover-tag">

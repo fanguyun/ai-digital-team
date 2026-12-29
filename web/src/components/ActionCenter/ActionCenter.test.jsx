@@ -531,4 +531,50 @@ describe('inline actions', () => {
     ).toHaveLength(1)
     window.localStorage.removeItem(ACTION_DISMISSED_STORAGE_KEY)
   })
+
+  it('自动隐藏被后续成功轮次覆盖的旧失败项，并对同会话连续失败去重', () => {
+    const model = buildActionCenterModel({
+      now: new Date('2026-12-28T07:00:00Z'),
+      taskRuns: [
+        {
+          id: 'run-fail-recovered',
+          title: '已恢复旧失败',
+          platform: 'antigravity',
+          primaryAgent: 'main-agent',
+          externalReference: 'task:run-fail-recovered:sess-1',
+          status: 'FAILED',
+          updatedAt: '2026-12-28T04:00:00Z',
+        },
+        {
+          id: 'run-fail-old',
+          title: '连续失败-旧',
+          platform: 'codex',
+          primaryAgent: 'main-agent',
+          externalReference: 'task:run-fail-old:sess-2',
+          status: 'FAILED',
+          updatedAt: '2026-12-28T05:00:00Z',
+        },
+        {
+          id: 'run-fail-new',
+          title: '连续失败-新',
+          platform: 'codex',
+          primaryAgent: 'main-agent',
+          externalReference: 'task:run-fail-new:sess-2',
+          status: 'FAILED',
+          updatedAt: '2026-12-28T05:30:00Z',
+        },
+      ],
+      completedRuns: [
+        {
+          id: 'run-ok-1',
+          platform: 'antigravity',
+          externalReference: 'agy-task:sess-1:8',
+          taskId: null,
+          updatedAt: '2026-12-28T06:00:00Z',
+        },
+      ],
+    })
+
+    expect(model.items.map((item) => item.title)).toEqual(['连续失败-新'])
+  })
 })
