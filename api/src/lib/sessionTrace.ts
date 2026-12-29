@@ -584,12 +584,14 @@ export const readSessionTurnTrace = async ({
   turn,
   projectRoot,
   limits,
+  preferFull = false,
 }: {
   tool: string | null | undefined
   sessionId: string
   turn?: number
   projectRoot: string
   limits?: TraceLimits
+  preferFull?: boolean
 }): Promise<SessionTurnTrace> => {
   const source = traceSource(tool)
   if (!sessionId || source === 'none') return emptyTrace(source)
@@ -612,7 +614,9 @@ export const readSessionTurnTrace = async ({
     }
 
     if (source === 'antigravity') {
-      const filePath = findAntigravityTranscriptFile(sessionId)
+      const filePath = findAntigravityTranscriptFile(sessionId, undefined, {
+        preferFull,
+      })
       if (!filePath) return emptyTrace('antigravity')
       const text = await readFile(filePath, 'utf8')
       return parseAntigravityTrace(text.split(/\r?\n/), turn, resolvedLimits)

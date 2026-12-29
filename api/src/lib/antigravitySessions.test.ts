@@ -318,6 +318,19 @@ describe('antigravitySessions', () => {
       expect(findAntigravityTranscriptFile('conv-cli')).toBe(
         path.join(cliLogDir, 'transcript.jsonl')
       )
+
+      const fullPath = path.join(appLogDir, 'transcript_full.jsonl')
+      writeFileSync(fullPath, '{}\n')
+      expect(
+        findAntigravityTranscriptFile('conv-desktop', undefined, {
+          preferFull: true,
+        })
+      ).toBe(fullPath)
+      expect(
+        findAntigravityTranscriptFile('conv-cli', undefined, {
+          preferFull: true,
+        })
+      ).toBe(path.join(cliLogDir, 'transcript.jsonl'))
     } finally {
       if (origApp === undefined) delete process.env.ANTIGRAVITY_BRAIN_ROOT
       else process.env.ANTIGRAVITY_BRAIN_ROOT = origApp
@@ -328,5 +341,61 @@ describe('antigravitySessions', () => {
       else process.env.ANTIGRAVITY_CLI_BRAIN_ROOT = origCliBrain
       rmSync(temp, { recursive: true, force: true })
     }
+  })
+
+  it('keeps the latest turn snapshot when a reused conversation repeats the same title', () => {
+    const now = Date.parse('2026-12-29T02:10:00Z')
+    const lines = [
+      line({
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-09T02:00:00Z',
+        content:
+          '<USER_REQUEST>\n每天北京时间10:00交付每日早报\n</USER_REQUEST>',
+      }),
+      line({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-09T02:05:00Z',
+        content:
+          '本次使用：未使用子 Agent；Skill：main-agent；原因：旧一轮早报',
+      }),
+      line({
+        step_index: 2,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-29T02:00:00Z',
+        content:
+          '<USER_REQUEST>\n每天北京时间10:00交付每日早报\n</USER_REQUEST>',
+      }),
+      line({
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-29T02:06:00Z',
+        content: '本次使用：未使用子 Agent；Skill：main-agent；原因：今日早报',
+      }),
+    ]
+
+    const snapshots = summarizeAntigravityLines(
+      lines,
+      'conv-reused',
+      now,
+      TEAM_AGENTS
+    )
+    expect(snapshots).toHaveLength(1)
+    expect(snapshots[0]).toMatchObject({
+      sessionId: 'conv-reused:2',
+      platform: 'antigravity',
+      status: 'COMPLETED',
+    })
+    expect(snapshots[0].startedAt.toISOString()).toBe(
+      '2026-12-09T02:00:00.000Z'
+    )
+    expect(snapshots[0].updatedAt.toISOString()).toBe(
+      '2026-12-29T02:06:00.000Z'
+    )
   })
 })

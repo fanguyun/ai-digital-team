@@ -9,6 +9,11 @@ jest.mock('@cedarjs/web', () => ({
   useMutation: jest.fn(),
 }))
 
+jest.mock('src/components/MarkdownDocument/MarkdownDocument', () => ({
+  __esModule: true,
+  default: ({ content }) => <div data-testid="md-preview">{content}</div>,
+}))
+
 const originalMessageChannel = global.MessageChannel
 beforeAll(() => {
   window.matchMedia = jest.fn().mockImplementation((query) => ({
@@ -410,6 +415,82 @@ describe('CalendarWorkspace', () => {
           }),
         },
       })
+    )
+  }, 15000)
+
+  it('shows both history output drawer and conversation entries for scheduled automations', async () => {
+    const onOpenRun = jest.fn()
+    const fixture = {
+      ...buildFixture(),
+      automations: [
+        {
+          id: 'codex:daily-brief',
+          source: 'codex',
+          editable: false,
+          threadKey: 'run:run-codex-1',
+          name: '每日综合早报',
+          tool: 'codex',
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: {
+            kind: 'DAILY',
+            hour: 10,
+            minute: 0,
+            weekdays: [],
+            summary: '每天 10:00',
+          },
+        },
+      ],
+    }
+    const outputs = [
+      {
+        id: 'native:codex:1',
+        title: '每日早报 | 2026-12-29',
+        preview: '今日重点摘要',
+        content: '## 每日早报\n今日内容正文。',
+        status: 'COMPLETED',
+        origin: 'native',
+        tool: 'codex',
+        createdAt: '2026-12-29T02:00:00.000Z',
+        threadKey: 'run:run-codex-1',
+        runId: 'run-codex-1',
+        taskId: 'task-1',
+      },
+    ]
+
+    setupMocks()
+    useQuery.mockImplementation((doc) => {
+      const op = doc?.definitions?.[0]?.name?.value
+      if (op === 'AutomationOutputs') {
+        return {
+          data: { automationOutputs: outputs },
+          loading: false,
+          error: null,
+          refetch: jest.fn().mockResolvedValue({ data: {} }),
+        }
+      }
+      return {
+        data: fixture,
+        loading: false,
+        refetch: jest.fn().mockResolvedValue({ data: {} }),
+      }
+    })
+
+    render(
+      <CalendarWorkspace
+        agents={[{ slug: 'main-agent', name: '数字总经理' }]}
+        onOpenRun={onOpenRun}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '对话' }))
+    expect(onOpenRun).toHaveBeenCalledWith('run-codex-1')
+
+    fireEvent.click(screen.getByRole('button', { name: '历史输出' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('md-preview')).toHaveTextContent(
+        '今日内容正文。'
+      )
     )
   }, 15000)
 })

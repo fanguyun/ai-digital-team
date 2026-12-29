@@ -68,33 +68,39 @@ export const hasAntigravityCliConversation = (
   })
 }
 
-const findTranscriptInRoot = (id: string, root: string): string | null => {
-  const candidate = join(
-    root,
-    id,
-    '.system_generated',
-    'logs',
-    'transcript.jsonl'
-  )
-  try {
-    return statSync(candidate).isFile() ? candidate : null
-  } catch {
-    return null
+const findTranscriptInRoot = (
+  id: string,
+  root: string,
+  preferFull = false
+): string | null => {
+  const candidates = preferFull
+    ? ['transcript_full.jsonl', 'transcript.jsonl']
+    : ['transcript.jsonl']
+  for (const name of candidates) {
+    const candidate = join(root, id, '.system_generated', 'logs', name)
+    try {
+      if (statSync(candidate).isFile()) return candidate
+    } catch {
+      continue
+    }
   }
+  return null
 }
 
 export const findAntigravityTranscriptFile = (
   sessionId: string,
-  root?: string
+  root?: string,
+  options?: { preferFull?: boolean }
 ): string | null => {
   const id = sessionId.trim()
   if (!id || id.includes('..') || !SAFE_SESSION_ID.test(id)) return null
+  const preferFull = Boolean(options?.preferFull)
   if (root !== undefined) {
-    return findTranscriptInRoot(id, root)
+    return findTranscriptInRoot(id, root, preferFull)
   }
   return (
-    findTranscriptInRoot(id, antigravityBrainRoot()) ||
-    findTranscriptInRoot(id, antigravityCliBrainRoot())
+    findTranscriptInRoot(id, antigravityBrainRoot(), preferFull) ||
+    findTranscriptInRoot(id, antigravityCliBrainRoot(), preferFull)
   )
 }
 
@@ -364,21 +370,54 @@ export const summarizeAntigravityLines = (
     }
   }
 
-  const seenTitles = new Set<string>()
-  const snapshots: DeepSeekSessionSnapshot[] = []
+  const byTitle = new Map<string, DeepSeekSessionSnapshot>()
 
   for (const turn of turns) {
     if (!turn.title) continue
     if (!teamProject && !sessionUsedTeam && !turn.usedTeam) continue
     const titleKey = taskTitleKey(turn.title)
-    if (!titleKey || seenTitles.has(titleKey)) continue
-    seenTitles.add(titleKey)
+    if (!titleKey) continue
 
     const started = new Date(turn.startedAt ?? now)
     const updated = new Date(turn.updatedAt ?? turn.startedAt ?? now)
     const running = !turn.finished && now - updated.getTime() < ACTIVE_WINDOW_MS
+    const existing = byTitle.get(titleKey)
 
-    snapshots.push({
+    if (existing) {
+      byTitle.set(titleKey, {
+        ...existing,
+        sessionId: `${sessionId}:${turn.turn}`,
+        cwdName: cwdName || existing.cwdName,
+        cwdPath: cwdPath || existing.cwdPath,
+        primaryAgent: turn.primaryAgent || existing.primaryAgent,
+        startedAt:
+          started.getTime() < existing.startedAt.getTime()
+            ? started
+            : existing.startedAt,
+        updatedAt:
+          updated.getTime() >= existing.updatedAt.getTime()
+            ? updated
+            : existing.updatedAt,
+        status: running ? 'RUNNING' : 'COMPLETED',
+        stage: running ? 'EXECUTION' : 'DELIVERY',
+        modelId: turn.modelId || existing.modelId,
+        inputTokens:
+          turn.inputTokens !== undefined
+            ? turn.inputTokens
+            : existing.inputTokens,
+        outputTokens:
+          turn.outputTokens !== undefined
+            ? turn.outputTokens
+            : existing.outputTokens,
+        cachedTokens:
+          turn.cachedTokens !== undefined
+            ? turn.cachedTokens
+            : existing.cachedTokens,
+      })
+      continue
+    }
+
+    byTitle.set(titleKey, {
       sessionId: `${sessionId}:${turn.turn}`,
       platform: 'antigravity',
       title: turn.title,
@@ -396,7 +435,7 @@ export const summarizeAntigravityLines = (
     })
   }
 
-  return snapshots
+  return [...byTitle.values()]
 }
 
 const findRecentTranscripts = async (root: string) => {
