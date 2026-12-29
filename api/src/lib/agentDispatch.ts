@@ -281,7 +281,7 @@ export const buildTaskCommand = ({
         '-p',
         prompt,
         '--mode',
-        readOnly ? 'plan' : 'accept-edits',
+        readOnly ? 'plan' : 'auto',
         '--sandbox',
         '--output-format',
         'stream-json',

@@ -59,9 +59,11 @@ import { UserInputError } from '@cedarjs/graphql-server'
 
 import { readVaultOrRepoText } from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
+import * as localAgentState from 'src/lib/localAgentState'
 
 import {
   TaskRun,
+  taskRun,
   taskRunEvidenceContent,
   taskRuns,
   teamWeeklyReport,
@@ -493,5 +495,130 @@ describe('workspaceSearch and teamWeeklyReport analytics', () => {
     expect(report.dailyTrend[0].totalTokens).toBe(1500)
     expect(report.dailyTrend[1].totalTokens).toBe(500)
     expect(report.dailyTrend[2].totalTokens).toBe(0)
+  })
+
+  it('returns read-only metadata and empty events for synthetic native session IDs', async () => {
+    const spy = jest
+      .spyOn(localAgentState, 'findNativeAgentSession')
+      .mockReturnValueOnce({
+        platform: 'codex',
+        sessionId: 'cx-native-1',
+        title: 'Codex 原生线程',
+        summary: '正在排查',
+        cwdPath: '/Users/fan/account',
+        projectPath: '/Users/fan/account',
+        projectName: 'account',
+        status: 'COMPLETED',
+        startedAt: new Date('2026-12-29T01:00:00.000Z'),
+        updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+        turnCount: 3,
+        inputTokens: null,
+        outputTokens: null,
+        cachedTokens: null,
+        totalTokens: 9000,
+      })
+
+    try {
+      const result = taskRun({ id: 'codex-session:cx-native-1' })
+      expect(result).toMatchObject({
+        id: 'codex-session:cx-native-1',
+        platform: 'codex',
+        externalReference: 'codex-task:cx-native-1',
+        projectKey: 'account',
+        projectName: 'account',
+        threadTurnCount: 3,
+        threadTotalTokens: 9000,
+      })
+      const events = await TaskRun.events(
+        {},
+        { root: { id: 'codex-session:cx-native-1' } }
+      )
+      expect(events).toEqual([])
+      expect(db.taskRun.findUnique).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('includes deduplicated native Codex/DSH/AGY threads in workspaceSearch', async () => {
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'db-run-1',
+        taskId: null,
+        title: '充值中心管理优化',
+        platform: 'codex',
+        externalReference: 'codex-task:cx-dup',
+        status: 'COMPLETED',
+        primaryAgent: 'main-agent',
+        projectName: 'game-master-console',
+        summary: '已同步',
+        updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+      },
+    ])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([])
+    ;(db.taskArtifact.findMany as jest.Mock).mockResolvedValueOnce([])
+
+    const spy = jest
+      .spyOn(localAgentState, 'loadAllNativeAgentStates')
+      .mockReturnValueOnce({
+        codex: {
+          projects: [],
+          threads: [
+            {
+              platform: 'codex',
+              sessionId: 'cx-dup',
+              title: '充值中心管理优化',
+              summary: '重复项应被跳过',
+              cwdPath: '/Users/fan/game-master-console',
+              projectPath: '/Users/fan/game-master-console',
+              projectName: 'game-master-console',
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:00:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+              turnCount: 1,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: null,
+            },
+          ],
+        },
+        dsh: {
+          projects: [],
+          threads: [
+            {
+              platform: 'deepseek-harness',
+              sessionId: 'dsh-search-1',
+              title: '充值中心埋点核验',
+              summary: '核验完毕',
+              cwdPath: '/Users/fan/game-master-console',
+              projectPath: '/Users/fan/game-master-console',
+              projectName: 'game-master-console',
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:00:00.000Z'),
+              updatedAt: new Date('2026-12-29T03:00:00.000Z'),
+              turnCount: 2,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: null,
+            },
+          ],
+        },
+        antigravity: {
+          projects: [],
+          threads: [],
+        },
+      })
+
+    try {
+      const result = await workspaceSearch({ query: '充值中心', limit: 8 })
+      expect(result.runs.map((r) => r.id)).toEqual([
+        'dsh-session:dsh-search-1',
+        'db-run-1',
+      ])
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

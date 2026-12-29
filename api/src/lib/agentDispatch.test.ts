@@ -215,7 +215,7 @@ it('workflow workers cannot inherit runtime writing or database credentials', ()
 })
 
 describe('antigravity dispatch command', () => {
-  it('uses plan mode for read-only tasks and accept-edits + sandbox for writable tasks', () => {
+  it('uses plan mode for read-only tasks and auto + sandbox for writable tasks', () => {
     const readOnlyCmd = buildTaskCommand({
       tool: 'antigravity',
       bin: '/usr/local/bin/agy',
@@ -250,7 +250,7 @@ describe('antigravity dispatch command', () => {
       '-p',
       '执行改动',
       '--mode',
-      'accept-edits',
+      'auto',
       '--sandbox',
       '--output-format',
       'stream-json',

@@ -70,6 +70,12 @@ jest.mock('src/lib/sessionTrace', () => ({
     if (parts[0] === 'codex-task' && parts[1]) {
       return { sessionId: parts[1], platform: 'codex' }
     }
+    if (parts[0] === 'dsh-task' && parts[1]) {
+      return { sessionId: parts[1], platform: 'dsh' }
+    }
+    if (parts[0] === 'agy-task' && parts[1]) {
+      return { sessionId: parts[1], platform: 'antigravity' }
+    }
     if (parts[0] === 'task' && parts.length >= 3) {
       return { sessionId: parts.slice(2).join(':') }
     }
@@ -97,6 +103,7 @@ jest.mock('src/lib/sessionTrace', () => ({
 }))
 
 import { db } from 'src/lib/db'
+import * as localAgentState from 'src/lib/localAgentState'
 import { readThreadMessages } from 'src/lib/roleEvaluationSessions'
 import {
   createResearchWorkflow,
@@ -852,6 +859,89 @@ describe('scenarios service', () => {
     expect(second).toEqual({ scenarioTriggered: 0, todoTriggered: 0 })
   })
 
+  it('dispatches AUTOMATION kind schedules on matching weekdays and hides them from scenarioWorkspace', async () => {
+    // 2026-12-28 is Monday (getDay() === 1)
+    const monday = new Date('2026-12-28T10:05:00')
+    const automationRow = makeScenarioRow({
+      id: 'sc-auto-1',
+      key: 'auto-weekday-check',
+      name: '工作日早间巡检',
+      kind: 'AUTOMATION',
+      defaultTool: 'deepseek-harness',
+      agentSlug: 'platform-operations-agent',
+      defaultProjectId: 'proj-1',
+      readOnly: false,
+      templateConfigJson: JSON.stringify({
+        guardrailMode: 'NONE',
+        confirmNotice: '',
+        parameters: [],
+        agentChain: [],
+        schedule: {
+          enabled: true,
+          frequency: 'WEEKLY',
+          hour: 10,
+          minute: 0,
+          weekday: 1,
+          weekdays: [1, 3, 5],
+          intervalHours: 6,
+          skills: ['base-guidelines'],
+          prompt: '执行工作日巡检',
+          lastRunAt: null,
+          lastRunKey: null,
+        },
+      }),
+    })
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValueOnce([automationRow])
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValueOnce(automationRow)
+    ;(db.scenario.update as jest.Mock).mockResolvedValueOnce(automationRow)
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({})
+    ;(db.workspaceProject.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'proj-1',
+      key: 'demo',
+      name: 'Demo',
+    })
+    ;(createTask as jest.Mock).mockResolvedValueOnce({ id: 'task-auto-1' })
+    ;(dispatchTask as jest.Mock).mockResolvedValue({})
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.calendarTodo.findMany as jest.Mock).mockResolvedValueOnce([])
+
+    const res = await sweepScheduledScenarios({ now: monday })
+    expect(res).toEqual({ scenarioTriggered: 1, todoTriggered: 0 })
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          agentSlug: 'platform-operations-agent',
+          projectId: 'proj-1',
+          readOnly: false,
+          brief: expect.stringContaining('base-guidelines'),
+        }),
+      })
+    )
+    expect(dispatchTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'task-auto-1',
+        tool: 'deepseek-harness',
+      })
+    )
+
+    // Verify scenarioWorkspace excludes AUTOMATION kind rows
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValueOnce([
+      makeScenarioRow({
+        id: 'sc-normal',
+        key: 'normal-chat',
+        kind: 'CHAT_AGENT',
+      }),
+      automationRow,
+    ])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValueOnce([])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([])
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValueOnce([])
+
+    const ws = await scenarioWorkspace()
+    expect(ws.scenarios.map((s) => s.key)).toEqual(['normal-chat'])
+  })
+
   it('returns only unarchived scheduled/auto-dispatched scenario digests', async () => {
     ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValueOnce([
       {
@@ -1089,7 +1179,13 @@ describe('scenarios service', () => {
           createdAt: new Date('2026-12-26T01:00:00.000Z'),
         },
       ])
-    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'task-existing',
+        status: 'COMPLETED',
+        runs: [{ platform: 'codex' }],
+      },
+    ])
     ;(db.taskRun.findMany as jest.Mock).mockResolvedValue([
       {
         id: 'run-dup',
@@ -1134,10 +1230,10 @@ describe('scenarios service', () => {
         task: null,
       },
       {
-        id: 'run-solo',
+        id: 'run-other-repo',
         title: '外部项目排查',
         platform: 'antigravity',
-        externalReference: 'antigravity:s-solo',
+        externalReference: 'antigravity:s-other',
         status: 'COMPLETED',
         summary: '已给出建议',
         taskId: null,
@@ -1145,6 +1241,48 @@ describe('scenarios service', () => {
         projectName: '其他仓库',
         startedAt: new Date('2026-12-26T02:00:00.000Z'),
         updatedAt: new Date('2026-12-26T02:00:00.000Z'),
+        task: null,
+      },
+      {
+        id: 'run-dsh-discovered',
+        title: '梳理商品埋点',
+        platform: 'deepseek-harness',
+        externalReference: 'dsh-task:s-gmc',
+        status: 'COMPLETED',
+        summary: 'DeepSeek Harness · game-master-console',
+        taskId: null,
+        projectKey: null,
+        projectName: null,
+        startedAt: new Date('2026-12-26T02:30:00.000Z'),
+        updatedAt: new Date('2026-12-26T02:30:00.000Z'),
+        task: null,
+      },
+      {
+        id: 'run-solo',
+        title: '无项目问答',
+        platform: 'codex',
+        externalReference: 'codex-task:s-solo',
+        status: 'COMPLETED',
+        summary: 'Codex',
+        taskId: null,
+        projectKey: null,
+        projectName: null,
+        startedAt: new Date('2026-12-26T01:40:00.000Z'),
+        updatedAt: new Date('2026-12-26T01:40:00.000Z'),
+        task: null,
+      },
+      {
+        id: 'run-home-dir',
+        title: '家目录临时问答',
+        platform: 'codex',
+        externalReference: 'codex-task:s-home',
+        status: 'COMPLETED',
+        summary: 'Codex · tmp',
+        taskId: null,
+        projectKey: null,
+        projectName: null,
+        startedAt: new Date('2026-12-26T01:30:00.000Z'),
+        updatedAt: new Date('2026-12-26T01:30:00.000Z'),
         task: null,
       },
     ])
@@ -1159,11 +1297,318 @@ describe('scenarios service', () => {
       messageCount: 2,
       activeTaskCount: 1,
     })
-    expect(ws.standaloneThreads).toHaveLength(1)
-    expect(ws.standaloneThreads[0]).toMatchObject({
-      threadKey: 'run:run-solo',
-      source: 'local-run',
+    expect(projThreads[1]).toMatchObject({
+      threadKey: 'project:p1:t-1',
+      source: 'scenario',
+      platform: 'codex',
+    })
+
+    const discoveredGmc = ws.projectThreads.find(
+      (p) => p.projectId === 'local:game-master-console'
+    )
+    expect(discoveredGmc).toMatchObject({
+      projectId: 'local:game-master-console',
+      projectKey: 'game-master-console',
+      projectName: 'game-master-console',
+      gitValid: false,
+      defaultBranch: '',
+      threadKey: 'local-project:game-master-console',
+    })
+    expect(discoveredGmc?.threads).toHaveLength(1)
+    expect(discoveredGmc?.threads[0]).toMatchObject({
+      threadKey: 'run:run-dsh-discovered',
+      projectId: null,
+      platform: 'deepseek-harness',
+    })
+
+    const discoveredOther = ws.projectThreads.find(
+      (p) => p.projectId === 'local:other-repo'
+    )
+    expect(discoveredOther).toMatchObject({
+      projectId: 'local:other-repo',
+      projectKey: 'other-repo',
+      projectName: '其他仓库',
+      gitValid: false,
+    })
+    expect(discoveredOther?.threads[0]).toMatchObject({
+      threadKey: 'run:run-other-repo',
+      projectId: null,
       platform: 'antigravity',
     })
+
+    expect(ws.standaloneThreads.map((t) => t.threadKey)).toEqual([
+      'run:run-solo',
+      'run:run-home-dir',
+    ])
+  })
+
+  it('merges authoritative Codex/DSH/AGY native projects and threads with cross-agent path dedup', async () => {
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValue([makeScenarioRow()])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'p1',
+        key: 'digital-team',
+        name: '个人数字团队',
+        repoPath: '/Users/fan/ai-digital-team',
+        defaultBranch: 'main',
+      },
+    ])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'run-codex-existing',
+        title: '已有任务运行',
+        platform: 'codex',
+        externalReference: 'codex-task:cx-1',
+        status: 'RUNNING',
+        summary: 'Codex · wo-x',
+        taskId: null,
+        projectKey: null,
+        projectName: null,
+        startedAt: new Date('2026-12-29T01:00:00.000Z'),
+        updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+        task: null,
+      },
+    ])
+
+    const spy = jest
+      .spyOn(localAgentState, 'loadAllNativeAgentStates')
+      .mockReturnValueOnce({
+        codex: {
+          projects: [
+            {
+              platform: 'codex',
+              name: 'account',
+              rootPath: '/Users/fan/account',
+              position: 0,
+            },
+            {
+              platform: 'codex',
+              name: 'books',
+              rootPath: '/Users/fan/Downloads/books',
+              position: 1,
+            },
+          ],
+          threads: [
+            {
+              platform: 'codex',
+              sessionId: 'cx-1',
+              title: '独立提问（修正 wo-x）',
+              summary: '摘要',
+              cwdPath: '/Users/fan/Documents/Codex/2026-11-19/wo-x',
+              projectPath: null,
+              projectName: null,
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:00:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+              turnCount: 2,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: 500,
+            },
+            {
+              platform: 'codex',
+              sessionId: 'cx-acc',
+              title: 'Codex 账号优化',
+              summary: null,
+              cwdPath: '/Users/fan/account',
+              projectPath: '/Users/fan/account',
+              projectName: 'account',
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:00:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:30:00.000Z'),
+              turnCount: 1,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: 1200,
+            },
+          ],
+        },
+        dsh: {
+          projects: [
+            {
+              platform: 'deepseek-harness',
+              name: 'Account',
+              rootPath: '/Users/fan/account',
+              position: 0,
+            },
+          ],
+          threads: [
+            {
+              platform: 'deepseek-harness',
+              sessionId: 'dsh-acc',
+              title: 'DSH 账号迁移',
+              summary: null,
+              cwdPath: '/Users/fan/account',
+              projectPath: '/Users/fan/account',
+              projectName: 'Account',
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:10:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:10:00.000Z'),
+              turnCount: 4,
+              inputTokens: 100,
+              outputTokens: 50,
+              cachedTokens: 0,
+              totalTokens: 150,
+            },
+          ],
+        },
+        antigravity: {
+          projects: [
+            {
+              platform: 'antigravity',
+              name: 'ai-digital-team',
+              rootPath: '/Users/fan/ai-digital-team',
+              position: 0,
+            },
+          ],
+          threads: [
+            {
+              platform: 'antigravity',
+              sessionId: 'agy-team',
+              title: 'AGY 侧栏对齐',
+              summary: null,
+              cwdPath: '/Users/fan/ai-digital-team',
+              projectPath: '/Users/fan/ai-digital-team',
+              projectName: 'ai-digital-team',
+              status: 'RUNNING',
+              startedAt: new Date('2026-12-29T02:40:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:50:00.000Z'),
+              turnCount: 8,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: null,
+            },
+          ],
+        },
+      })
+
+    try {
+      const ws = await scenarioWorkspace()
+      // Registered project picks up AGY native thread + platform
+      const reg = ws.projectThreads.find((p) => p.projectId === 'p1')
+      expect(reg?.platforms).toEqual(['antigravity'])
+      expect(reg?.threads[0]).toMatchObject({
+        threadKey: 'run:agy-session:agy-team',
+        runId: 'agy-session:agy-team',
+        projectId: 'p1',
+        status: 'RUNNING',
+        activeTaskCount: 1,
+      })
+
+      // Same path across Codex and DSH merges into one discovered project
+      const acc = ws.projectThreads.find((p) => p.projectKey === 'account')
+      expect(acc?.platforms.sort()).toEqual(['codex', 'deepseek-harness'])
+      expect(acc?.threads.map((t) => t.runId)).toEqual([
+        'codex-session:cx-acc',
+        'dsh-session:dsh-acc',
+      ])
+      expect(acc?.threads[0].projectId).toBeNull()
+
+      // Empty Codex project preserved with platform tag
+      const books = ws.projectThreads.find((p) => p.projectKey === 'books')
+      expect(books).toMatchObject({
+        gitValid: false,
+        platforms: ['codex'],
+        threads: [],
+      })
+
+      // Existing TaskRun cx-1 relocated to standalone (no fake wo-x project)
+      expect(
+        ws.projectThreads.find((p) => p.projectKey === 'wo-x')
+      ).toBeUndefined()
+      expect(ws.standaloneThreads).toHaveLength(1)
+      expect(ws.standaloneThreads[0]).toMatchObject({
+        threadKey: 'run:run-codex-existing',
+        runId: 'run-codex-existing',
+        title: '独立提问（修正 wo-x）',
+        activeTaskCount: 1,
+        messageCount: 2,
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('preserves FAILED status and native timestamp/order when merging a failed follow-up TaskRun', async () => {
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValue([makeScenarioRow()])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'run-dsh-failed',
+        title: 'Strapi 模型方案',
+        platform: 'deepseek-harness',
+        externalReference: 'dsh-task:dsh-fail-1',
+        status: 'FAILED',
+        summary: 'session does not exist',
+        taskId: 't-fail',
+        projectKey: null,
+        projectName: null,
+        startedAt: new Date('2026-12-29T06:48:00.000Z'),
+        updatedAt: new Date('2026-12-29T06:48:05.000Z'),
+        task: null,
+      },
+    ])
+
+    const nativeUpdated = new Date('2026-10-16T08:01:00.000Z')
+    const spy = jest
+      .spyOn(localAgentState, 'loadAllNativeAgentStates')
+      .mockReturnValueOnce({
+        codex: { projects: [], threads: [] },
+        antigravity: { projects: [], threads: [] },
+        dsh: {
+          projects: [
+            {
+              platform: 'deepseek-harness',
+              name: 'Game-official-website',
+              rootPath: '/Users/fan/game-official-website',
+              position: 7,
+            },
+          ],
+          threads: [
+            {
+              platform: 'deepseek-harness',
+              sessionId: 'dsh-fail-1',
+              title: 'Strapi集合数据接口合并模型方案',
+              summary: '原始摘要',
+              cwdPath: '/Users/fan/game-official-website',
+              projectPath: '/Users/fan/game-official-website',
+              projectName: 'Game-official-website',
+              status: 'COMPLETED',
+              startedAt: nativeUpdated,
+              updatedAt: nativeUpdated,
+              turnCount: 2,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: null,
+              nativeOrder: 3,
+            },
+          ],
+        },
+      })
+
+    try {
+      const ws = await scenarioWorkspace()
+      const proj = ws.projectThreads.find(
+        (p) => p.projectKey === 'game-official-website'
+      )
+      expect(proj?.nativePositions).toEqual({ 'deepseek-harness': 7 })
+      expect(proj?.threads[0]).toMatchObject({
+        runId: 'run-dsh-failed',
+        status: 'FAILED',
+        lastMessagePreview: 'session does not exist',
+        lastActivityAt: nativeUpdated,
+        nativeOrder: 3,
+      })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

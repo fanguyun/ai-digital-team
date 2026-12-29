@@ -17,6 +17,13 @@ import {
 } from 'src/lib/artifactVault'
 import { db, lockTaskRun, storageProvider } from 'src/lib/db'
 import { syncDeepSeekSessions } from 'src/lib/deepseekSessionSync'
+import {
+  findNativeAgentSession,
+  formatSyntheticSessionRunId,
+  loadAllNativeAgentStates,
+  normalizeDirPath,
+  parseSyntheticSessionRunId,
+} from 'src/lib/localAgentState'
 import { listLocalKnowledgeNotes } from 'src/lib/localKnowledge'
 import { readTeamAgent, resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import { sessionIdFromLog } from 'src/lib/roleEvaluationSessions'
@@ -601,11 +608,55 @@ export const taskRuns = async (
   }
 }
 
-export const taskRun = ({ id }: { id: string }) =>
-  db.taskRun.findUnique({
+export const taskRun = ({ id }: { id: string }) => {
+  const synthetic = parseSyntheticSessionRunId(id)
+  if (synthetic) {
+    const session = findNativeAgentSession(
+      synthetic.platform,
+      synthetic.sessionId
+    )
+    if (!session) return null
+    const externalReference =
+      synthetic.platform === 'codex'
+        ? `codex-task:${synthetic.sessionId}`
+        : synthetic.platform === 'antigravity'
+          ? `agy-task:${synthetic.sessionId}`
+          : `dsh-task:${synthetic.sessionId}`
+    return {
+      id,
+      title: session.title,
+      platform: session.platform,
+      externalReference,
+      primaryAgent: 'main-agent',
+      status: session.status,
+      currentStage: session.status === 'RUNNING' ? 'EXECUTION' : 'DELIVERY',
+      summary: session.summary,
+      logPath: null,
+      mode: 'auto',
+      dirtyAtDispatch: false,
+      projectKey: session.projectPath
+        ? path.basename(session.projectPath)
+        : null,
+      projectName: session.projectName,
+      continuationStatus: null,
+      inputTokens: session.inputTokens,
+      outputTokens: session.outputTokens,
+      cachedTokens: session.cachedTokens,
+      version: 1,
+      startedAt: session.startedAt,
+      updatedAt: session.updatedAt,
+      completedAt: session.status === 'COMPLETED' ? session.updatedAt : null,
+      taskId: null,
+      events: [],
+      threadTurnCount: session.turnCount,
+      threadTotalTokens: session.totalTokens,
+    }
+  }
+  return db.taskRun.findUnique({
     where: { id },
     include: { events: { orderBy: { sequence: 'asc' } } },
   })
+}
 
 export const runtimeHealth = async (
   _args: unknown,
@@ -1484,10 +1535,12 @@ export const TaskRun = {
   },
 
   events: (_obj: unknown, { root }: { root: { id: string } }) =>
-    db.taskEvent.findMany({
-      where: { taskRunId: root.id },
-      orderBy: { sequence: 'asc' },
-    }),
+    parseSyntheticSessionRunId(root.id)
+      ? []
+      : db.taskEvent.findMany({
+          where: { taskRunId: root.id },
+          orderBy: { sequence: 'asc' },
+        }),
   // 只读关联：阶段详情要拿需求、方案路径和产物，但不触发 reconcileTask
   task: (_obj: unknown, { root }: { root: { taskId?: string | null } }) =>
     root.taskId
@@ -1522,6 +1575,17 @@ export const taskRunTrace = async ({
   runId: string
   fullThread?: boolean | null
 }) => {
+  const synthetic = parseSyntheticSessionRunId(runId)
+  if (synthetic) {
+    return readSessionTurnTrace({
+      tool: synthetic.platform,
+      sessionId: synthetic.sessionId,
+      turn: undefined,
+      projectRoot: resolveRepoRoot(),
+      preferFull: synthetic.platform === 'antigravity',
+    })
+  }
+
   const run = await db.taskRun.findUnique({ where: { id: runId } })
   if (!run) throw new UserInputError('执行记录不存在')
 
@@ -1562,6 +1626,86 @@ export const continueRunSession = async ({
     throw new UserInputError('追问内容不能超过 4000 个字符')
   }
 
+  const synthetic = parseSyntheticSessionRunId(runId)
+  if (synthetic) {
+    const repoRoot = resolveRepoRoot()
+    const session = findNativeAgentSession(
+      synthetic.platform,
+      synthetic.sessionId
+    )
+    const allProjects =
+      (await db.workspaceProject?.findMany?.({
+        select: { id: true, repoPath: true },
+      })) ?? []
+    const sessionDir = normalizeDirPath(
+      session?.cwdPath || session?.projectPath || ''
+    )
+    let matchedProjectId: string | null = null
+    let bestLen = -1
+    if (sessionDir) {
+      for (const project of allProjects) {
+        const root = normalizeDirPath(project.repoPath)
+        if (
+          root &&
+          (sessionDir === root ||
+            sessionDir.startsWith(`${root}${path.sep}`)) &&
+          root.length > bestLen
+        ) {
+          bestLen = root.length
+          matchedProjectId = project.id
+        }
+      }
+    }
+    const canNativeResume =
+      synthetic.platform !== 'antigravity' ||
+      hasAntigravityCliConversation(synthetic.sessionId)
+    let effectivePrompt = trimmed
+    if (!canNativeResume) {
+      const recentTrace = await readSessionTurnTrace({
+        tool: synthetic.platform,
+        sessionId: synthetic.sessionId,
+        projectRoot: repoRoot,
+        preferFull: true,
+        limits: { messages: 8, tools: 0, messageChars: 800 },
+      })
+      const contextLines = recentTrace.messages
+        .map(
+          (msg) =>
+            `${msg.role === 'user' ? '用户' : '助手'}：${msg.content.trim()}`
+        )
+        .filter(Boolean)
+        .join('\n')
+      const contextBlock = contextLines
+        ? `## 原会话近期上下文（供衔接参考）\n${contextLines.slice(0, 2200)}\n\n`
+        : ''
+      effectivePrompt = `${contextBlock}## 本轮请求\n${trimmed}`.slice(0, 3800)
+    }
+    const created = await createTask({
+      input: {
+        title: (session?.title || '继续本机会话').slice(0, 120),
+        brief: effectivePrompt,
+        acceptance:
+          '基于原会话上下文直接回应本轮追问，输出清晰结论与改动说明。',
+        agentSlug: 'main-agent',
+        priority: 'P1',
+        readOnly: Boolean(readOnly),
+        useKnowledge: true,
+        mode: 'auto',
+        projectId: matchedProjectId,
+        isolationMode: 'shared',
+      },
+    })
+    return dispatchTask({
+      id: created.id,
+      tool: synthetic.platform,
+      mode: 'auto',
+      cwdOverride: !matchedProjectId && sessionDir ? sessionDir : null,
+      ...(canNativeResume
+        ? { note: trimmed, resumeSessionIdOverride: synthetic.sessionId }
+        : {}),
+    })
+  }
+
   const run = await db.taskRun.findUnique({ where: { id: runId } })
   if (!run) throw new UserInputError('执行记录不存在')
 
@@ -1596,6 +1740,15 @@ export const continueRunSession = async ({
         where: { key: run.projectKey },
         select: { id: true },
       })
+    : null
+  const nativeSession = !matchedProject
+    ? findNativeAgentSession(
+        run.platform as 'codex' | 'deepseek-harness' | 'antigravity',
+        sessionId
+      )
+    : null
+  const cwdOverride = !matchedProject
+    ? nativeSession?.cwdPath || nativeSession?.projectPath || null
     : null
 
   const canNativeResume =
@@ -1641,6 +1794,7 @@ export const continueRunSession = async ({
     id: created.id,
     tool: run.platform,
     mode: 'auto',
+    ...(cwdOverride ? { cwdOverride } : {}),
     ...(canNativeResume
       ? { note: trimmed, resumeSessionIdOverride: sessionId }
       : {}),
@@ -1796,8 +1950,17 @@ export const workspaceSearch = async ({
   ])
 
   const seenThreads = new Set<string>()
+  const seenNativeSessions = new Set<string>()
   const runs = []
   for (const run of rawRuns) {
+    const ref = parseSessionReference(run.externalReference)
+    if (ref.sessionId) {
+      const bare =
+        run.platform === 'deepseek-harness'
+          ? ref.sessionId.replace(/^session-/, '')
+          : ref.sessionId
+      seenNativeSessions.add(`${run.platform}:${bare}`)
+    }
     const tKey = extractServerThreadKey(run)
     if (seenThreads.has(tKey)) continue
     seenThreads.add(tKey)
@@ -1812,6 +1975,60 @@ export const workspaceSearch = async ({
       updatedAt: run.updatedAt,
     })
     if (runs.length >= take) break
+  }
+
+  // Include authoritative native Codex / DSH / AGY threads in global search
+  try {
+    const qLower = trimmed.toLowerCase()
+    const platformAliasMatch = (platform: string) => {
+      if (platform.includes(qLower)) return true
+      if (qLower === 'dsh' && platform === 'deepseek-harness') return true
+      if (qLower === 'agy' && platform === 'antigravity') return true
+      return false
+    }
+    const nativeStates = loadAllNativeAgentStates()
+    const nativeThreads = [
+      ...nativeStates.codex.threads,
+      ...nativeStates.dsh.threads,
+      ...nativeStates.antigravity.threads,
+    ]
+    for (const thread of nativeThreads) {
+      const bare =
+        thread.platform === 'deepseek-harness'
+          ? thread.sessionId.replace(/^session-/, '')
+          : thread.sessionId
+      const dedupKey = `${thread.platform}:${bare}`
+      if (seenNativeSessions.has(dedupKey)) continue
+      const haystack = [
+        thread.title,
+        thread.summary || '',
+        thread.projectName || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+      if (!haystack.includes(qLower) && !platformAliasMatch(thread.platform)) {
+        continue
+      }
+      seenNativeSessions.add(dedupKey)
+      runs.push({
+        id: formatSyntheticSessionRunId(thread.platform, thread.sessionId),
+        title: thread.title,
+        platform: thread.platform,
+        status: thread.status,
+        primaryAgent: 'main-agent',
+        projectName: thread.projectName,
+        summary: thread.summary,
+        updatedAt: thread.updatedAt,
+      })
+    }
+    runs.sort(
+      (a, b) =>
+        (b.updatedAt ? new Date(b.updatedAt).getTime() : 0) -
+        (a.updatedAt ? new Date(a.updatedAt).getTime() : 0)
+    )
+    if (runs.length > take) runs.length = take
+  } catch {
+    // Ignore native store read failures during search
   }
 
   const messages = rawMessages.map((msg) => ({

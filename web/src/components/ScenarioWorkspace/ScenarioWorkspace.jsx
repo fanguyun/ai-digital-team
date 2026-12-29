@@ -11,9 +11,11 @@ import {
   Select,
   Tag,
   Tooltip,
+  message,
 } from 'antd'
 import {
   ArrowDown,
+  ArrowUp,
   BookmarkPlus,
   Bot,
   Briefcase,
@@ -155,8 +157,11 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
         projectId
         projectKey
         projectName
+        rootPath
         defaultBranch
         gitValid
+        platforms
+        nativePositions
         threadKey
         lastMessagePreview
         lastActivityAt
@@ -174,6 +179,7 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
           lastActivityAt
           activeTaskCount
           messageCount
+          nativeOrder
         }
       }
       standaloneThreads {
@@ -189,6 +195,7 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
         lastActivityAt
         activeTaskCount
         messageCount
+        nativeOrder
       }
     }
     workspaceProjects {
@@ -368,6 +375,18 @@ const CONTINUE_LOCAL_RUN_SESSION = gql`
         startedAt
         updatedAt
       }
+    }
+  }
+`
+
+const ADOPT_WORKSPACE_PROJECT = gql`
+  mutation AdoptWorkspaceProject($input: CreateWorkspaceProjectInput!) {
+    createWorkspaceProject(input: $input) {
+      id
+      key
+      name
+      repoPath
+      defaultBranch
     }
   }
 `
@@ -578,6 +597,7 @@ const ScenarioWorkspace = ({
   const [queuedMessage, setQueuedMessage] = useState('')
   const prevHasActiveTaskRef = useRef(false)
   const [isNearBottom, setIsNearBottom] = useState(true)
+  const [isNearTop, setIsNearTop] = useState(true)
   const messagesContainerRef = useRef(null)
   const isNearBottomRef = useRef(true)
   const prevMsgCountRef = useRef(0)
@@ -852,6 +872,7 @@ const ScenarioWorkspace = ({
       }
       isNearBottomRef.current = true
       setIsNearBottom(true)
+      setIsNearTop(count <= 2)
     }
   }, [thread?.messages?.length, activeThreadKey])
 
@@ -862,11 +883,22 @@ const ScenarioWorkspace = ({
     const near = distance <= 120
     isNearBottomRef.current = near
     setIsNearBottom(near)
+    setIsNearTop(el.scrollTop <= 160)
+  }
+
+  const handleJumpToTop = () => {
+    setIsNearTop(true)
+    if (typeof messagesContainerRef.current?.scrollTo === 'function') {
+      messagesContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
   }
 
   const handleJumpToBottom = () => {
     isNearBottomRef.current = true
     setIsNearBottom(true)
+    if ((messagesContainerRef.current?.scrollHeight || 0) > 160) {
+      setIsNearTop(false)
+    }
     if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
     }
@@ -883,6 +915,34 @@ const ScenarioWorkspace = ({
   const [cancelTaskMutation, { loading: cancellingTask }] =
     useMutation(CANCEL_SCENARIO_TASK)
   const [continueRunSessionMutation] = useMutation(CONTINUE_LOCAL_RUN_SESSION)
+  const [adoptWorkspaceProjectMutation] = useMutation(ADOPT_WORKSPACE_PROJECT)
+  const [adoptingProjectId, setAdoptingProjectId] = useState(null)
+
+  const handleAdoptProject = async (project) => {
+    if (!project?.rootPath) {
+      message.error('该项目缺少本地路径，无法直接纳管')
+      return
+    }
+    setAdoptingProjectId(project.projectId)
+    try {
+      await adoptWorkspaceProjectMutation({
+        variables: {
+          input: {
+            name: project.projectName,
+            repoPath: project.rootPath,
+          },
+        },
+      })
+      message.success(`已纳管项目「${project.projectName}」`)
+      await refetchWorkspace()
+    } catch (err) {
+      const text = err instanceof Error ? err.message : '纳管项目失败'
+      message.error(text)
+      setErrorBanner(text)
+    } finally {
+      setAdoptingProjectId(null)
+    }
+  }
 
   const activeRunningTask = useMemo(
     () =>
@@ -1277,6 +1337,8 @@ const ScenarioWorkspace = ({
         activeThreadKey={activeThreadKey}
         onSelectThread={setActiveThreadKey}
         onCreateThread={handleCreateThread}
+        onAdoptProject={handleAdoptProject}
+        adoptingProjectId={adoptingProjectId}
         onDeleteThread={(key) => void handleDeleteThread(key)}
         onTogglePinThread={handleTogglePinThread}
         onRenameThread={handleRenameThread}
@@ -1501,6 +1563,39 @@ const ScenarioWorkspace = ({
                     <p className="scenario-greeting-text">
                       {thread?.greeting || '你好，告诉我你想推进的任务。'}
                     </p>
+                    {!activeThreadKey.startsWith('project:') &&
+                      workspaceProjects.length > 0 && (
+                        <div className="scenario-greeting-workspace">
+                          <span className="scenario-greeting-workspace-label">
+                            <FolderGit2 size={14} aria-hidden="true" />
+                            <span>目标工作区</span>
+                          </span>
+                          <Select
+                            size="small"
+                            allowClear
+                            showSearch
+                            optionFilterProp="label"
+                            aria-label="选择目标工作区"
+                            placeholder="默认工作区（团队仓）"
+                            value={selectedProjectId || undefined}
+                            onChange={(val) =>
+                              setSelectedProjectId(val || null)
+                            }
+                            style={{ minWidth: 220 }}
+                            options={workspaceProjects.map((p) => ({
+                              value: p.id,
+                              label: p.defaultBranch
+                                ? `${p.name} (${p.defaultBranch})`
+                                : p.name,
+                            }))}
+                          />
+                          {selectedProjectId && (
+                            <span className="scenario-greeting-workspace-hint">
+                              快捷命令与下方对话将直接作用于该项目
+                            </span>
+                          )}
+                        </div>
+                      )}
                     {currentQuickActions.length > 0 && (
                       <div className="scenario-starter-chips">
                         {currentQuickActions.map((action) => (
@@ -1833,17 +1928,43 @@ const ScenarioWorkspace = ({
                 )}
                 <div ref={messagesEndRef} />
               </div>
-              {!isNearBottom && messages.length >= 3 && (
-                <button
-                  type="button"
-                  className="scenario-jump-bottom"
-                  onClick={handleJumpToBottom}
+              {(!isNearTop || !isNearBottom) && messages.length >= 3 && (
+                <div
+                  className="scenario-scroll-dock"
+                  role="group"
+                  aria-label="对话滚动导航"
                 >
-                  <ArrowDown size={13} aria-hidden="true" />
-                  <span>
-                    {hasActiveTask ? '有新进展 · 回到底部' : '回到底部'}
-                  </span>
-                </button>
+                  {!isNearTop && (
+                    <button
+                      type="button"
+                      className="scroll-dock-btn"
+                      aria-label="回到顶部"
+                      title="回到顶部"
+                      onClick={handleJumpToTop}
+                    >
+                      <ArrowUp size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                  {!isNearBottom && (
+                    <button
+                      type="button"
+                      className="scroll-dock-btn"
+                      aria-label={
+                        hasActiveTask ? '有新进展 · 回到底部' : '回到底部'
+                      }
+                      title={hasActiveTask ? '有新进展 · 回到底部' : '回到底部'}
+                      onClick={handleJumpToBottom}
+                    >
+                      <ArrowDown size={15} aria-hidden="true" />
+                      {hasActiveTask && (
+                        <span
+                          className="scroll-dock-btn-dot"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 

@@ -28,7 +28,9 @@ export const schema = gql`
     hour: Int!
     minute: Int!
     weekday: Int!
+    weekdays: [Int!]!
     intervalHours: Int!
+    skills: [String!]!
     prompt: String!
     lastRunAt: String
     lastRunKey: String
@@ -81,14 +83,18 @@ export const schema = gql`
     lastActivityAt: DateTime
     activeTaskCount: Int!
     messageCount: Int!
+    nativeOrder: Int
   }
 
   type ScenarioProjectThread {
     projectId: ID!
     projectKey: String!
     projectName: String!
+    rootPath: String
     defaultBranch: String!
     gitValid: Boolean!
+    platforms: [String!]!
+    nativePositions: JSON
     threadKey: String!
     lastMessagePreview: String
     lastActivityAt: DateTime
@@ -181,7 +187,9 @@ export const schema = gql`
     hour: Int
     minute: Int
     weekday: Int
+    weekdays: [Int!]
     intervalHours: Int
+    skills: [String!]
     prompt: String
   }
 

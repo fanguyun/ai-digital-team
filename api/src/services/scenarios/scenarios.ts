@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import os from 'node:os'
 import path from 'node:path'
 
 import { UserInputError } from '@cedarjs/graphql-server'
@@ -9,6 +10,13 @@ import {
   resolveVaultFile,
 } from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
+import {
+  formatSyntheticSessionRunId,
+  loadAllNativeAgentStates,
+  normalizeDirPath,
+  type NativeAgentProject,
+  type NativeAgentThread,
+} from 'src/lib/localAgentState'
 import { searchLocalKnowledgeForPrompt } from 'src/lib/localKnowledge'
 import {
   readTeamAgent,
@@ -64,7 +72,9 @@ export type ScenarioSchedule = {
   hour: number
   minute: number
   weekday: number
+  weekdays?: number[]
   intervalHours: number
+  skills?: string[]
   prompt: string
   lastRunAt: string | null
   lastRunKey: string | null
@@ -104,7 +114,12 @@ export const defaultTemplateConfig = (): ScenarioTemplateConfig => ({
 })
 
 const ALLOWED_TOOLS = new Set(['codex', 'deepseek-harness', 'antigravity'])
-const ALLOWED_KINDS = new Set(['CHAT_AGENT', 'OPS_K8S', 'WORKFLOW'])
+const ALLOWED_KINDS = new Set([
+  'CHAT_AGENT',
+  'OPS_K8S',
+  'WORKFLOW',
+  'AUTOMATION',
+])
 const ALLOWED_ICONS = new Set([
   'sparkles',
   'rocket',
@@ -737,6 +752,7 @@ const loadThreadStats = async (threadKeys: string[]) => {
       activeTaskCount: number
       messageCount: number
       taskIds: Set<string>
+      latestPlatform: string | null
     }
   >()
   if (!threadKeys.length) return stats
@@ -773,6 +789,7 @@ const loadThreadStats = async (threadKeys: string[]) => {
         activeTaskCount: 0,
         messageCount: 1,
         taskIds: msg.taskId ? new Set([msg.taskId]) : new Set(),
+        latestPlatform: null,
       })
     } else {
       existing.messageCount += 1
@@ -797,20 +814,39 @@ const loadThreadStats = async (threadKeys: string[]) => {
   if (allTaskIds.size > 0) {
     const tasks = await db.task.findMany({
       where: { id: { in: [...allTaskIds] }, archivedAt: null },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        runs: {
+          orderBy: { startedAt: 'desc' },
+          take: 1,
+          select: { platform: true },
+        },
+      },
     })
     const activeIds = new Set(
       tasks
         .filter((task) => ACTIVE_TASK_STATUSES.has(task.status))
         .map((task) => task.id)
     )
+    const platformByTaskId = new Map<string, string | null>()
+    for (const task of tasks) {
+      platformByTaskId.set(task.id, task.runs?.[0]?.platform ?? null)
+    }
     for (const [key, taskIds] of taskIdsByThread.entries()) {
       let count = 0
+      let latestPlatform: string | null = null
       for (const id of taskIds) {
         if (activeIds.has(id)) count += 1
+        if (!latestPlatform) {
+          latestPlatform = platformByTaskId.get(id) ?? null
+        }
       }
       const entry = stats.get(key)
-      if (entry) entry.activeTaskCount = count
+      if (entry) {
+        entry.activeTaskCount = count
+        entry.latestPlatform = latestPlatform
+      }
     }
   }
 
@@ -1046,7 +1082,7 @@ const resolveThreadTarget = async (threadKey: string) => {
 export const scenarioWorkspace = async () => {
   await ensureBuiltinScenarios()
   const LOCAL_RUN_PLATFORMS = ['codex', 'antigravity', 'deepseek-harness']
-  const MAX_LOCAL_THREADS_PER_GROUP = 25
+  const MAX_LOCAL_THREADS_PER_GROUP = 60
 
   const [scenarioRows, projects, discoveredRows, recentRuns] =
     await Promise.all([
@@ -1070,7 +1106,7 @@ export const scenarioWorkspace = async () => {
         ? db.taskRun.findMany({
             where: { platform: { in: LOCAL_RUN_PLATFORMS } },
             orderBy: [{ updatedAt: 'desc' }],
-            take: 250,
+            take: 300,
             select: {
               id: true,
               title: true,
@@ -1100,9 +1136,9 @@ export const scenarioWorkspace = async () => {
 
   const statsMap = await loadThreadStats([...allKeys])
 
-  const scenarios = scenarioRows.map((row) =>
-    toScenarioDto(row, statsMap.get(`scenario:${row.key}`))
-  )
+  const scenarios = scenarioRows
+    .filter((row) => row.kind !== 'AUTOMATION')
+    .map((row) => toScenarioDto(row, statsMap.get(`scenario:${row.key}`)))
 
   type ThreadItemDto = {
     threadKey: string
@@ -1117,6 +1153,7 @@ export const scenarioWorkspace = async () => {
     lastActivityAt: Date | null
     activeTaskCount: number
     messageCount: number
+    nativeOrder?: number | null
   }
 
   const projectThreadsByProject = new Map<string, ThreadItemDto[]>()
@@ -1149,7 +1186,7 @@ export const scenarioWorkspace = async () => {
           '项目线程',
         projectId: parsed.projectId,
         source: 'scenario',
-        platform: null,
+        platform: stat.latestPlatform ?? null,
         runId: null,
         taskId: null,
         status: null,
@@ -1165,7 +1202,7 @@ export const scenarioWorkspace = async () => {
         title: stat.firstUserTitle || stat.lastMessagePreview || '新线程',
         projectId: null,
         source: 'scenario',
-        platform: null,
+        platform: stat.latestPlatform ?? null,
         runId: null,
         taskId: null,
         status: null,
@@ -1206,6 +1243,63 @@ export const scenarioWorkspace = async () => {
       if (byName) return byName.id
     }
     return null
+  }
+
+  const GENERIC_LOCAL_PROJECT_NAMES = new Set([
+    '',
+    '.',
+    '..',
+    '/',
+    'tmp',
+    'temp',
+    'users',
+    'desktop',
+    'downloads',
+    'documents',
+    'home',
+    'root',
+    path.basename(os.homedir()).toLowerCase(),
+  ])
+
+  const inferDiscoveredLocalProject = (run: {
+    projectKey?: string | null
+    projectName?: string | null
+    summary?: string | null
+  }): { projectId: string; projectKey: string; projectName: string } | null => {
+    const rawKey = String(run.projectKey || '').trim()
+    const rawName = String(run.projectName || '').trim()
+    let key = rawKey || rawName
+    let name = rawName || rawKey
+
+    if (!key && !name) {
+      const summaryMatch = String(run.summary || '')
+        .trim()
+        .match(/^(?:Codex|DeepSeek Harness|Antigravity)\s*·\s*(.+)$/i)
+      if (summaryMatch?.[1]) {
+        const extracted = summaryMatch[1].trim()
+        key = extracted
+        name = extracted
+      }
+    }
+
+    if (!key && !name) return null
+    const lowerKey = key.toLowerCase()
+    const lowerName = name.toLowerCase()
+    if (
+      GENERIC_LOCAL_PROJECT_NAMES.has(lowerKey) ||
+      GENERIC_LOCAL_PROJECT_NAMES.has(lowerName)
+    ) {
+      return null
+    }
+    const slug =
+      lowerKey
+        .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'workspace'
+    return {
+      projectId: `local:${slug}`,
+      projectKey: key,
+      projectName: name,
+    }
   }
 
   const localGroups = new Map<
@@ -1253,10 +1347,286 @@ export const scenarioWorkspace = async () => {
 
   const localStandalone: ThreadItemDto[] = []
   const localByProject = new Map<string, ThreadItemDto[]>()
+  const registeredProjectPlatforms = new Map<string, Set<string>>()
+  const registeredProjectPositions = new Map<string, Record<string, number>>()
+  const discoveredProjects = new Map<
+    string,
+    {
+      projectId: string
+      projectKey: string
+      projectName: string
+      rootPath: string | null
+      platforms: Set<string>
+      positionsByPlatform: Record<string, number>
+      minPosition: number
+      threads: ThreadItemDto[]
+    }
+  >()
+  const discoveredKeyById = new Map<string, string>()
 
-  for (const group of localGroups.values()) {
+  const slugifyLocalProject = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'workspace'
+
+  const registeredWithPaths = projects
+    .map((project) => ({
+      id: project.id,
+      normalizedPath: normalizeDirPath(project.repoPath),
+    }))
+    .filter((item) => Boolean(item.normalizedPath))
+
+  const matchRegisteredProjectByPath = (
+    dirPath: string | null | undefined
+  ): string | null => {
+    const normalized = normalizeDirPath(dirPath)
+    if (!normalized) return null
+    let best: { id: string; len: number } | null = null
+    for (const item of registeredWithPaths) {
+      if (
+        normalized === item.normalizedPath ||
+        normalized.startsWith(`${item.normalizedPath}${path.sep}`)
+      ) {
+        if (!best || item.normalizedPath.length > best.len) {
+          best = { id: item.id, len: item.normalizedPath.length }
+        }
+      }
+    }
+    return best?.id ?? null
+  }
+
+  const ensureDiscoveredBucket = (opts: {
+    projectId: string
+    projectKey: string
+    projectName: string
+    rootPath?: string | null
+    platform?: string | null
+    position?: number
+  }) => {
+    const normalizedRoot = normalizeDirPath(opts.rootPath)
+    const mapKey = normalizedRoot
+      ? `path:${normalizedRoot.toLowerCase()}`
+      : discoveredKeyById.get(opts.projectId) || opts.projectId
+    let bucket = discoveredProjects.get(mapKey)
+    if (!bucket) {
+      const idBase =
+        opts.projectId || `local:${slugifyLocalProject(opts.projectKey)}`
+      // Ensure unique projectId across buckets with different paths but identical basename
+      let uniqueId = idBase
+      if (
+        discoveredKeyById.has(uniqueId) &&
+        discoveredKeyById.get(uniqueId) !== mapKey
+      ) {
+        let suffix = 2
+        while (discoveredKeyById.has(`${idBase}-${suffix}`)) suffix += 1
+        uniqueId = `${idBase}-${suffix}`
+      }
+      bucket = {
+        projectId: uniqueId,
+        projectKey: opts.projectKey,
+        projectName: opts.projectName,
+        rootPath: normalizedRoot || null,
+        platforms: new Set<string>(),
+        positionsByPlatform: {},
+        minPosition:
+          typeof opts.position === 'number'
+            ? opts.position
+            : Number.MAX_SAFE_INTEGER,
+        threads: [],
+      }
+      discoveredProjects.set(mapKey, bucket)
+      discoveredKeyById.set(uniqueId, mapKey)
+    }
+    if (opts.platform) bucket.platforms.add(opts.platform)
+    if (typeof opts.position === 'number') {
+      if (opts.platform && bucket.positionsByPlatform[opts.platform] == null) {
+        bucket.positionsByPlatform[opts.platform] = opts.position
+      }
+      if (opts.position < bucket.minPosition) {
+        bucket.minPosition = opts.position
+      }
+    }
+    return bucket
+  }
+
+  const bareSessionKey = (platform: string, rawSessionId: string) => {
+    const base =
+      platform === 'deepseek-harness'
+        ? rawSessionId.replace(/^session-/, '')
+        : rawSessionId
+    return `${platform}:${base}`
+  }
+
+  const localGroupBySession = new Map<
+    string,
+    {
+      groupKey: string
+      group: {
+        run: {
+          id: string
+          title: string
+          platform: string
+          status: string
+          summary?: string | null
+          taskId?: string | null
+          projectKey?: string | null
+          projectName?: string | null
+          updatedAt: Date
+          startedAt: Date
+          task?: { projectId?: string | null } | null
+        }
+        turnCount: number
+        hasActive: boolean
+      }
+    }
+  >()
+  for (const [groupKey, group] of localGroups.entries()) {
+    const ref = parseSessionReference(group.run.externalReference)
+    if (ref.sessionId) {
+      localGroupBySession.set(
+        bareSessionKey(group.run.platform, ref.sessionId),
+        { groupKey, group }
+      )
+    }
+  }
+
+  const consumedLocalGroups = new Set<string>()
+  const nativeStates = loadAllNativeAgentStates()
+  const allNativeProjects: NativeAgentProject[] = [
+    ...nativeStates.codex.projects,
+    ...nativeStates.dsh.projects,
+    ...nativeStates.antigravity.projects,
+  ]
+  const allNativeThreads: NativeAgentThread[] = [
+    ...nativeStates.codex.threads,
+    ...nativeStates.dsh.threads,
+    ...nativeStates.antigravity.threads,
+  ]
+
+  // 1) Register authoritative native projects first (including empty projects)
+  for (const np of allNativeProjects) {
+    const regId = matchRegisteredProjectByPath(np.rootPath)
+    if (regId) {
+      const set = registeredProjectPlatforms.get(regId) || new Set<string>()
+      set.add(np.platform)
+      registeredProjectPlatforms.set(regId, set)
+      const posMap = registeredProjectPositions.get(regId) || {}
+      if (posMap[np.platform] == null) posMap[np.platform] = np.position
+      registeredProjectPositions.set(regId, posMap)
+      continue
+    }
+    const baseKey = path.basename(np.rootPath) || np.name
+    ensureDiscoveredBucket({
+      projectId: `local:${slugifyLocalProject(baseKey)}`,
+      projectKey: baseKey,
+      projectName: np.name || baseKey,
+      rootPath: np.rootPath,
+      platform: np.platform,
+      position: np.position,
+    })
+  }
+
+  // 2) Merge authoritative native threads (deduplicated against TaskRun by platform:sessionId)
+  for (const nt of allNativeThreads) {
+    const sessionLookupKey = bareSessionKey(nt.platform, nt.sessionId)
+    const matchedLocal = localGroupBySession.get(sessionLookupKey)
+    if (matchedLocal) consumedLocalGroups.add(matchedLocal.groupKey)
+
+    const regId = matchRegisteredProjectByPath(nt.projectPath)
+    const syntheticRunId = formatSyntheticSessionRunId(
+      nt.platform,
+      nt.sessionId
+    )
+    const useExistingRun = Boolean(matchedLocal)
+    const dbRun = matchedLocal?.group.run
+    const dbRunMs = dbRun
+      ? new Date(dbRun.updatedAt || dbRun.startedAt).getTime()
+      : 0
+    const ntMs = nt.updatedAt.getTime()
+    const dbIsTerminalFailure = Boolean(
+      dbRun &&
+      !matchedLocal!.group.hasActive &&
+      (dbRun.status === 'FAILED' || dbRun.status === 'CANCELLED') &&
+      dbRunMs >= ntMs
+    )
+    const runId = useExistingRun ? dbRun!.id : syntheticRunId
+    const taskId = useExistingRun ? (dbRun!.taskId ?? null) : null
+    const isRunning =
+      nt.status === 'RUNNING' || Boolean(matchedLocal?.group.hasActive)
+    const status = useExistingRun
+      ? matchedLocal!.group.hasActive
+        ? dbRun!.status
+        : dbIsTerminalFailure
+          ? dbRun!.status
+          : nt.status
+      : nt.status
+    const rawDbSummary = String(dbRun?.summary || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const lastMessagePreview =
+      dbIsTerminalFailure && rawDbSummary
+        ? rawDbSummary.length > 60
+          ? `${rawDbSummary.slice(0, 59)}…`
+          : rawDbSummary
+        : nt.summary
+    const turnCount = useExistingRun
+      ? Math.max(matchedLocal!.group.turnCount, nt.turnCount)
+      : nt.turnCount
+
+    const dto: ThreadItemDto = {
+      threadKey: `run:${runId}`,
+      title: nt.title,
+      projectId: regId,
+      source: 'local-run',
+      platform: nt.platform,
+      runId,
+      taskId,
+      status,
+      lastMessagePreview,
+      lastActivityAt: matchedLocal?.group.hasActive
+        ? new Date(Math.max(dbRunMs, ntMs))
+        : nt.updatedAt,
+      activeTaskCount: isRunning ? 1 : 0,
+      messageCount: turnCount,
+      nativeOrder: nt.nativeOrder,
+    }
+
+    if (regId) {
+      const set = registeredProjectPlatforms.get(regId) || new Set<string>()
+      set.add(nt.platform)
+      registeredProjectPlatforms.set(regId, set)
+      const list = localByProject.get(regId) || []
+      if (list.length < MAX_LOCAL_THREADS_PER_GROUP) {
+        list.push(dto)
+        localByProject.set(regId, list)
+      }
+    } else if (nt.projectPath) {
+      const baseKey =
+        path.basename(nt.projectPath) || nt.projectName || 'workspace'
+      const bucket = ensureDiscoveredBucket({
+        projectId: `local:${slugifyLocalProject(baseKey)}`,
+        projectKey: baseKey,
+        projectName: nt.projectName || baseKey,
+        rootPath: nt.projectPath,
+        platform: nt.platform,
+      })
+      if (bucket.threads.length < MAX_LOCAL_THREADS_PER_GROUP) {
+        bucket.threads.push(dto)
+      }
+    } else if (localStandalone.length < MAX_LOCAL_THREADS_PER_GROUP) {
+      localStandalone.push(dto)
+    }
+  }
+
+  // 3) Process remaining unconsumed TaskRun localGroups (backward-compat & non-indexed sessions)
+  for (const [groupKey, group] of localGroups.entries()) {
+    if (consumedLocalGroups.has(groupKey)) continue
     const run = group.run
     const matchedProjectId = matchProjectForRun(run)
+    const discoveredProject = matchedProjectId
+      ? null
+      : inferDiscoveredLocalProject(run)
     const rawTitle = String(run.title || '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -1286,10 +1656,24 @@ export const scenarioWorkspace = async () => {
       messageCount: group.turnCount,
     }
     if (matchedProjectId) {
+      const set =
+        registeredProjectPlatforms.get(matchedProjectId) || new Set<string>()
+      set.add(run.platform)
+      registeredProjectPlatforms.set(matchedProjectId, set)
       const list = localByProject.get(matchedProjectId) || []
       if (list.length < MAX_LOCAL_THREADS_PER_GROUP) {
         list.push(dto)
         localByProject.set(matchedProjectId, list)
+      }
+    } else if (discoveredProject) {
+      const bucket = ensureDiscoveredBucket({
+        projectId: discoveredProject.projectId,
+        projectKey: discoveredProject.projectKey,
+        projectName: discoveredProject.projectName,
+        platform: run.platform,
+      })
+      if (bucket.threads.length < MAX_LOCAL_THREADS_PER_GROUP) {
+        bucket.threads.push(dto)
       }
     } else if (localStandalone.length < MAX_LOCAL_THREADS_PER_GROUP) {
       localStandalone.push(dto)
@@ -1311,7 +1695,7 @@ export const scenarioWorkspace = async () => {
 
   standaloneThreads.sort(sortByLatest)
 
-  const projectThreads = projects.map((project) => {
+  const registeredProjectThreads = projects.map((project) => {
     const defaultKey = `project:${project.id}`
     const threads = (projectThreadsByProject.get(project.id) || []).sort(
       sortByLatest
@@ -1321,12 +1705,19 @@ export const scenarioWorkspace = async () => {
       (sum, item) => sum + item.activeTaskCount,
       0
     )
+    const platforms = registeredProjectPlatforms.get(project.id) || new Set()
+    for (const t of threads) {
+      if (t.platform) platforms.add(t.platform)
+    }
     return {
       projectId: project.id,
       projectKey: project.key,
       projectName: project.name,
+      rootPath: project.repoPath || null,
       defaultBranch: project.defaultBranch,
       gitValid: true,
+      platforms: [...platforms],
+      nativePositions: registeredProjectPositions.get(project.id) || {},
       threadKey: defaultKey,
       lastMessagePreview: latest?.lastMessagePreview ?? null,
       lastActivityAt: latest?.lastActivityAt ?? null,
@@ -1334,6 +1725,48 @@ export const scenarioWorkspace = async () => {
       threads,
     }
   })
+
+  const discoveredProjectThreads = [...discoveredProjects.values()]
+    .map((entry) => {
+      const threads = [...entry.threads].sort(sortByLatest)
+      const latest = threads[0]
+      const totalActive = threads.reduce(
+        (sum, item) => sum + item.activeTaskCount,
+        0
+      )
+      return {
+        projectId: entry.projectId,
+        projectKey: entry.projectKey,
+        projectName: entry.projectName,
+        rootPath: entry.rootPath || null,
+        defaultBranch: '',
+        gitValid: false,
+        platforms: [...entry.platforms],
+        nativePositions: entry.positionsByPlatform,
+        minPosition: entry.minPosition,
+        threadKey: `local-project:${entry.projectKey}`,
+        lastMessagePreview: latest?.lastMessagePreview ?? null,
+        lastActivityAt: latest?.lastActivityAt ?? null,
+        activeTaskCount: totalActive,
+        threads,
+      }
+    })
+    .sort((a, b) => {
+      const aHas = a.threads.length > 0 ? 1 : 0
+      const bHas = b.threads.length > 0 ? 1 : 0
+      if (aHas !== bHas) return bHas - aHas
+      const timeDiff =
+        (b.lastActivityAt ? new Date(b.lastActivityAt).getTime() : 0) -
+        (a.lastActivityAt ? new Date(a.lastActivityAt).getTime() : 0)
+      if (timeDiff !== 0) return timeDiff
+      return a.minPosition - b.minPosition
+    })
+    .map(({ minPosition: _minPosition, ...rest }) => rest)
+
+  const projectThreads = [
+    ...registeredProjectThreads,
+    ...discoveredProjectThreads,
+  ]
 
   return { scenarios, projectThreads, standaloneThreads }
 }
@@ -1593,29 +2026,52 @@ export const parseTemplateConfig = (
       : []
     const schedule =
       parsed.schedule && typeof parsed.schedule === 'object'
-        ? {
-            enabled: Boolean(parsed.schedule.enabled),
-            frequency: ALLOWED_SCHEDULE_FREQUENCIES.has(
-              parsed.schedule.frequency as ScenarioScheduleFrequency
-            )
-              ? (parsed.schedule.frequency as ScenarioScheduleFrequency)
-              : 'DAILY',
-            hour: clampInt(parsed.schedule.hour, 0, 23, 9),
-            minute: clampInt(parsed.schedule.minute, 0, 59, 0),
-            weekday: clampInt(parsed.schedule.weekday, 0, 6, 1),
-            intervalHours: clampInt(parsed.schedule.intervalHours, 1, 24, 6),
-            prompt: safeTrim(parsed.schedule.prompt, 1500),
-            lastRunAt:
-              typeof parsed.schedule.lastRunAt === 'string' &&
-              parsed.schedule.lastRunAt.trim()
-                ? parsed.schedule.lastRunAt.trim()
-                : null,
-            lastRunKey:
-              typeof parsed.schedule.lastRunKey === 'string' &&
-              parsed.schedule.lastRunKey.trim()
-                ? parsed.schedule.lastRunKey.trim()
-                : null,
-          }
+        ? (() => {
+            const weekday = clampInt(parsed.schedule.weekday, 0, 6, 1)
+            const weekdays = Array.isArray(parsed.schedule.weekdays)
+              ? [
+                  ...new Set(
+                    parsed.schedule.weekdays
+                      .map((d) => Number(d))
+                      .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+                  ),
+                ].sort((a, b) => a - b)
+              : []
+            const skills = Array.isArray(parsed.schedule.skills)
+              ? [
+                  ...new Set(
+                    parsed.schedule.skills
+                      .map((s) => safeTrim(s, 80))
+                      .filter(Boolean)
+                  ),
+                ].slice(0, 10)
+              : []
+            return {
+              enabled: Boolean(parsed.schedule.enabled),
+              frequency: ALLOWED_SCHEDULE_FREQUENCIES.has(
+                parsed.schedule.frequency as ScenarioScheduleFrequency
+              )
+                ? (parsed.schedule.frequency as ScenarioScheduleFrequency)
+                : 'DAILY',
+              hour: clampInt(parsed.schedule.hour, 0, 23, 9),
+              minute: clampInt(parsed.schedule.minute, 0, 59, 0),
+              weekday,
+              weekdays,
+              intervalHours: clampInt(parsed.schedule.intervalHours, 1, 24, 6),
+              skills,
+              prompt: safeTrim(parsed.schedule.prompt, 1500),
+              lastRunAt:
+                typeof parsed.schedule.lastRunAt === 'string' &&
+                parsed.schedule.lastRunAt.trim()
+                  ? parsed.schedule.lastRunAt.trim()
+                  : null,
+              lastRunKey:
+                typeof parsed.schedule.lastRunKey === 'string' &&
+                parsed.schedule.lastRunKey.trim()
+                  ? parsed.schedule.lastRunKey.trim()
+                  : null,
+            }
+          })()
         : null
     return { guardrailMode, confirmNotice, parameters, agentChain, schedule }
   } catch {
@@ -1660,7 +2116,9 @@ const normalizeTemplateConfig = (
           hour?: number | null
           minute?: number | null
           weekday?: number | null
+          weekdays?: number[] | null
           intervalHours?: number | null
+          skills?: string[] | null
           prompt?: string | null
         } | null
       }
@@ -1761,13 +2219,32 @@ const normalizeTemplateConfig = (
       if (enabled && !prompt) {
         throw new UserInputError('开启定时巡检时必须填写巡检指令')
       }
+      const weekday = clampInt(input.schedule.weekday, 0, 6, 1)
+      const weekdays = Array.isArray(input.schedule.weekdays)
+        ? [
+            ...new Set(
+              input.schedule.weekdays
+                .map((d) => Number(d))
+                .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            ),
+          ].sort((a, b) => a - b)
+        : (existingSchedule?.weekdays ?? [])
+      const skills = Array.isArray(input.schedule.skills)
+        ? [
+            ...new Set(
+              input.schedule.skills.map((s) => safeTrim(s, 80)).filter(Boolean)
+            ),
+          ].slice(0, 10)
+        : (existingSchedule?.skills ?? [])
       schedule = {
         enabled,
         frequency,
         hour: clampInt(input.schedule.hour, 0, 23, 9),
         minute: clampInt(input.schedule.minute, 0, 59, 0),
-        weekday: clampInt(input.schedule.weekday, 0, 6, 1),
+        weekday: weekdays[0] ?? weekday,
+        weekdays,
         intervalHours: clampInt(input.schedule.intervalHours, 1, 24, 6),
+        skills,
         prompt,
         lastRunAt: existingSchedule?.lastRunAt ?? null,
         lastRunKey: existingSchedule?.lastRunKey ?? null,
@@ -1882,7 +2359,9 @@ export const saveScenario = async ({
         hour?: number | null
         minute?: number | null
         weekday?: number | null
+        weekdays?: number[] | null
         intervalHours?: number | null
+        skills?: string[] | null
         prompt?: string | null
       } | null
     } | null
@@ -2311,7 +2790,11 @@ export const computeScheduleBucket = (
     return due ? `daily:${localDateKey(now)}:${hh}:${mm}` : null
   }
   if (schedule.frequency === 'WEEKLY') {
-    if (now.getDay() !== schedule.weekday) return null
+    const days =
+      Array.isArray(schedule.weekdays) && schedule.weekdays.length > 0
+        ? schedule.weekdays
+        : [schedule.weekday]
+    if (!days.includes(now.getDay())) return null
     const due =
       now.getHours() > hh || (now.getHours() === hh && now.getMinutes() >= mm)
     return due ? `weekly:${localDateKey(now)}:${hh}:${mm}` : null
@@ -2323,6 +2806,18 @@ export const computeScheduleBucket = (
   }
   const bucketIndex = Math.floor(now.getTime() / intervalMs)
   return `interval:${schedule.intervalHours}:${bucketIndex}`
+}
+
+export const composeScheduledPrompt = (
+  prompt: string,
+  skills?: string[] | null
+): string => {
+  const cleanSkills = Array.isArray(skills)
+    ? skills.map((s) => safeTrim(s, 80)).filter(Boolean)
+    : []
+  if (!cleanSkills.length) return prompt
+  const skillLines = cleanSkills.map((name) => `- ${name}`).join('\n')
+  return `请优先使用以下本地 Skill（如可用）：\n${skillLines}\n\n${prompt}`
 }
 
 export const sweepScheduledScenarios = async ({
@@ -2338,9 +2833,10 @@ export const sweepScheduledScenarios = async ({
     const cfg = parseTemplateConfig(
       (scenario as { templateConfigJson?: string | null }).templateConfigJson
     )
+    const isAutomation = scenario.kind === 'AUTOMATION'
     const isReadOnly =
       Boolean(scenario.readOnly) || cfg.guardrailMode === 'READ_ONLY'
-    if (!isReadOnly || !cfg.schedule?.enabled) continue
+    if ((!isAutomation && !isReadOnly) || !cfg.schedule?.enabled) continue
     const bucket = computeScheduleBucket(cfg.schedule, now)
     if (!bucket || cfg.schedule.lastRunKey === bucket) continue
 
@@ -2361,8 +2857,20 @@ export const sweepScheduledScenarios = async ({
       await sendScenarioMessage({
         input: {
           threadKey: `scenario:${scenario.key}`,
-          content: cfg.schedule.prompt,
-          readOnly: true,
+          content: composeScheduledPrompt(
+            cfg.schedule.prompt,
+            cfg.schedule.skills
+          ),
+          ...(isAutomation
+            ? {
+                tool: scenario.defaultTool,
+                agentSlug: scenario.agentSlug,
+                projectId: scenario.defaultProjectId || undefined,
+                readOnly: Boolean(scenario.readOnly),
+              }
+            : {
+                readOnly: true,
+              }),
           actionLabel: '定时巡检',
           confirmed: true,
         },

@@ -4,7 +4,11 @@ import { Button, Input, Tooltip } from 'antd'
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Folder,
   FolderGit2,
+  FolderPlus,
   Menu,
   MessageSquare,
   Pencil,
@@ -22,6 +26,33 @@ import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 import { applyThreadPrefs } from './threadPrefs'
 
 const THREAD_PREVIEW_LIMIT = 5
+const AGENT_FILTER_STORAGE_KEY = 'pdt-sidebar-agent-filter'
+const AGENT_FILTER_OPTIONS = [
+  { key: 'all', label: '全部', tool: null },
+  { key: 'codex', label: 'Codex', tool: 'codex' },
+  { key: 'deepseek-harness', label: 'DSH', tool: 'deepseek-harness' },
+  { key: 'antigravity', label: 'AGY', tool: 'antigravity' },
+]
+const VALID_AGENT_FILTER_KEYS = new Set(
+  AGENT_FILTER_OPTIONS.map((opt) => opt.key)
+)
+
+const readSavedAgentFilter = () => {
+  try {
+    const raw = window.localStorage.getItem(AGENT_FILTER_STORAGE_KEY)
+    return raw && VALID_AGENT_FILTER_KEYS.has(raw) ? raw : 'all'
+  } catch {
+    return 'all'
+  }
+}
+
+const saveAgentFilter = (value) => {
+  try {
+    window.localStorage.setItem(AGENT_FILTER_STORAGE_KEY, value)
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const formatRelativeTime = (value) => {
   if (!value) return ''
@@ -42,6 +73,8 @@ const ScenarioThreadSidebar = ({
   activeThreadKey,
   onSelectThread,
   onCreateThread,
+  onAdoptProject,
+  adoptingProjectId = null,
   onDeleteThread,
   onTogglePinThread,
   onRenameThread,
@@ -61,9 +94,20 @@ const ScenarioThreadSidebar = ({
   const [expandedProjects, setExpandedProjects] = useState({})
   const [showAllStandalone, setShowAllStandalone] = useState(false)
   const [showAllByProject, setShowAllByProject] = useState({})
+  const [agentFilter, setAgentFilter] = useState(readSavedAgentFilter)
   const [editingKey, setEditingKey] = useState(null)
   const [editingTitle, setEditingTitle] = useState('')
   const renameInputRef = useRef(null)
+
+  const handleAgentFilterChange = (nextKey) => {
+    setAgentFilter(nextKey)
+    saveAgentFilter(nextKey)
+  }
+
+  const activeAgentLabel =
+    AGENT_FILTER_OPTIONS.find((opt) => opt.key === agentFilter)?.label || ''
+  const matchesAgentFilter = (item) =>
+    agentFilter === 'all' || item.platform === agentFilter
 
   useEffect(() => {
     if (editingKey) {
@@ -108,13 +152,14 @@ const ScenarioThreadSidebar = ({
     threadPrefs
   ).filter(
     (item) =>
-      !q ||
-      String(item.title || '')
-        .toLowerCase()
-        .includes(q) ||
-      String(item.lastMessagePreview || '')
-        .toLowerCase()
-        .includes(q)
+      matchesAgentFilter(item) &&
+      (!q ||
+        String(item.title || '')
+          .toLowerCase()
+          .includes(q) ||
+        String(item.lastMessagePreview || '')
+          .toLowerCase()
+          .includes(q))
   )
   const visibleStandalone =
     showAllStandalone || q
@@ -124,6 +169,145 @@ const ScenarioThreadSidebar = ({
     0,
     allStandalone.length - visibleStandalone.length
   )
+
+  const projectEntries = projectThreads
+    .map((project) => {
+      const mergedMap = new Map()
+      for (const draft of draftThreads) {
+        if (draft.projectId === project.projectId) {
+          mergedMap.set(draft.threadKey, draft)
+        }
+      }
+      for (const item of project.threads || []) {
+        if (!mergedMap.has(item.threadKey)) {
+          mergedMap.set(item.threadKey, item)
+        }
+      }
+      const projectAllThreads = applyThreadPrefs(
+        [...mergedMap.values()],
+        threadPrefs
+      )
+      const agentThreads =
+        agentFilter === 'all'
+          ? projectAllThreads
+          : projectAllThreads.filter(matchesAgentFilter)
+      if (agentFilter !== 'all') {
+        agentThreads.sort((a, b) => {
+          const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+          if (pinDiff !== 0) return pinDiff
+          const aHasOrder = typeof a.nativeOrder === 'number'
+          const bHasOrder = typeof b.nativeOrder === 'number'
+          if (aHasOrder && bHasOrder) return a.nativeOrder - b.nativeOrder
+          if (aHasOrder) return -1
+          if (bHasOrder) return 1
+          return 0
+        })
+      }
+      const projectBelongsToAgent =
+        agentFilter === 'all' ||
+        agentThreads.length > 0 ||
+        (Array.isArray(project.platforms) &&
+          project.platforms.includes(agentFilter))
+
+      if (!projectBelongsToAgent) {
+        return null
+      }
+
+      const projectMatchesName =
+        !q ||
+        String(project.projectName || '')
+          .toLowerCase()
+          .includes(q)
+      const filteredProjectThreads = q
+        ? agentThreads.filter(
+            (t) =>
+              projectMatchesName ||
+              String(t.title || '')
+                .toLowerCase()
+                .includes(q) ||
+              String(t.lastMessagePreview || '')
+                .toLowerCase()
+                .includes(q)
+          )
+        : agentThreads
+
+      if (q && !projectMatchesName && filteredProjectThreads.length === 0) {
+        return null
+      }
+
+      const containsActive =
+        activeThreadKey === project.projectId ||
+        activeThreadKey === project.threadKey ||
+        String(activeThreadKey || '').startsWith(
+          `project:${project.projectId}:`
+        ) ||
+        agentThreads.some((t) => t.threadKey === activeThreadKey)
+
+      const showAll = Boolean(showAllByProject[project.projectId]) || q
+      const visibleThreads = showAll
+        ? filteredProjectThreads
+        : filteredProjectThreads.slice(0, THREAD_PREVIEW_LIMIT)
+      const hiddenCount = Math.max(
+        0,
+        filteredProjectThreads.length - visibleThreads.length
+      )
+      const activeTaskCount =
+        agentFilter === 'all'
+          ? project.activeTaskCount
+          : filteredProjectThreads.reduce(
+              (sum, t) => sum + (t.activeTaskCount || 0),
+              0
+            )
+      const latestActivityMs = filteredProjectThreads.reduce((max, t) => {
+        const ts = t.lastActivityAt ? new Date(t.lastActivityAt).getTime() : 0
+        return ts > max ? ts : max
+      }, 0)
+
+      return {
+        project,
+        filteredProjectThreads,
+        containsActive,
+        visibleThreads,
+        hiddenCount,
+        activeTaskCount,
+        latestActivityMs,
+      }
+    })
+    .filter(Boolean)
+
+  if (agentFilter !== 'all') {
+    projectEntries.sort((a, b) => {
+      const aPos = a.project.nativePositions?.[agentFilter]
+      const bPos = b.project.nativePositions?.[agentFilter]
+      const aHasPos = typeof aPos === 'number'
+      const bHasPos = typeof bPos === 'number'
+      if (aHasPos && bHasPos) return aPos - bPos
+      if (aHasPos) return -1
+      if (bHasPos) return 1
+      const aHas = a.filteredProjectThreads.length > 0 ? 1 : 0
+      const bHas = b.filteredProjectThreads.length > 0 ? 1 : 0
+      if (aHas !== bHas) return bHas - aHas
+      return b.latestActivityMs - a.latestActivityMs
+    })
+  }
+
+  for (const entry of projectEntries) {
+    entry.isExpanded =
+      expandedProjects[entry.project.projectId] !== undefined
+        ? Boolean(expandedProjects[entry.project.projectId])
+        : Boolean(q) || entry.containsActive
+  }
+
+  const anyProjectExpanded = projectEntries.some((entry) => entry.isExpanded)
+
+  const handleToggleAllProjects = () => {
+    const nextExpanded = !anyProjectExpanded
+    const nextMap = {}
+    for (const project of projectThreads) {
+      nextMap[project.projectId] = nextExpanded
+    }
+    setExpandedProjects(nextMap)
+  }
 
   const filteredScenarios = scenarios.filter(
     (item) =>
@@ -187,7 +371,7 @@ const ScenarioThreadSidebar = ({
             if (onRenameThread) startRename(item)
           }}
         >
-          {isLocalRun && item.platform ? (
+          {item.platform ? (
             <span className="scenario-thread-icon">
               <AgentToolIcon tool={item.platform} size={12} />
             </span>
@@ -321,6 +505,29 @@ const ScenarioThreadSidebar = ({
           <span>新开线程</span>
         </button>
 
+        <div
+          className="scenario-agent-filter"
+          role="tablist"
+          aria-label="筛选本地 Agent"
+        >
+          {AGENT_FILTER_OPTIONS.map((opt) => {
+            const active = agentFilter === opt.key
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`scenario-agent-filter-btn${active ? ' is-active' : ''}`}
+                onClick={() => handleAgentFilterChange(opt.key)}
+              >
+                {opt.tool && <AgentToolIcon tool={opt.tool} size={11} />}
+                <span>{opt.label}</span>
+              </button>
+            )
+          })}
+        </div>
+
         {/* 分组 1：线程（无项目） */}
         <div className="scenario-group-header" style={{ marginTop: 12 }}>
           <span>线程</span>
@@ -336,7 +543,9 @@ const ScenarioThreadSidebar = ({
 
         {allStandalone.length === 0 ? (
           <p className="scenario-empty-hint scenario-thread-empty">
-            暂无独立线程
+            {agentFilter !== 'all'
+              ? `暂无 ${activeAgentLabel} 独立线程`
+              : '暂无独立线程'}
           </p>
         ) : (
           <div className="scenario-thread-list">
@@ -358,160 +567,169 @@ const ScenarioThreadSidebar = ({
         {/* 分组 2：项目（按项目分组，默认展示最近 5 个线程） */}
         <div className="scenario-group-header" style={{ marginTop: 16 }}>
           <span>项目</span>
+          {projectEntries.length > 0 && (
+            <Tooltip
+              title={
+                anyProjectExpanded ? '一键折叠全部项目' : '一键展开全部项目'
+              }
+            >
+              <button
+                type="button"
+                className="scenario-group-add"
+                aria-label={
+                  anyProjectExpanded ? '一键折叠全部项目' : '一键展开全部项目'
+                }
+                onClick={handleToggleAllProjects}
+              >
+                {anyProjectExpanded ? (
+                  <ChevronsDownUp size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronsUpDown size={13} aria-hidden="true" />
+                )}
+              </button>
+            </Tooltip>
+          )}
         </div>
 
-        {projectThreads.length === 0 ? (
-          <p className="scenario-empty-hint">暂无工作区项目。</p>
+        {projectEntries.length === 0 ? (
+          <p className="scenario-empty-hint">
+            {agentFilter !== 'all'
+              ? `暂无 ${activeAgentLabel} 关联项目`
+              : '暂无工作区项目。'}
+          </p>
         ) : (
           <div className="scenario-project-groups">
-            {projectThreads.map((project) => {
-              const mergedMap = new Map()
-              for (const draft of draftThreads) {
-                if (draft.projectId === project.projectId) {
-                  mergedMap.set(draft.threadKey, draft)
-                }
-              }
-              for (const item of project.threads || []) {
-                if (!mergedMap.has(item.threadKey)) {
-                  mergedMap.set(item.threadKey, item)
-                }
-              }
-              const projectAllThreads = applyThreadPrefs(
-                [...mergedMap.values()],
-                threadPrefs
-              )
-              const projectMatchesName =
-                !q ||
-                String(project.projectName || '')
-                  .toLowerCase()
-                  .includes(q)
-              const filteredProjectThreads = q
-                ? projectAllThreads.filter(
-                    (t) =>
-                      projectMatchesName ||
-                      String(t.title || '')
-                        .toLowerCase()
-                        .includes(q) ||
-                      String(t.lastMessagePreview || '')
-                        .toLowerCase()
-                        .includes(q)
-                  )
-                : projectAllThreads
-
-              if (
-                q &&
-                !projectMatchesName &&
-                filteredProjectThreads.length === 0
-              ) {
-                return null
-              }
-
-              const containsActive =
-                activeThreadKey === project.threadKey ||
-                String(activeThreadKey || '').startsWith(
-                  `project:${project.projectId}:`
-                ) ||
-                projectAllThreads.some((t) => t.threadKey === activeThreadKey)
-              const isExpanded =
-                expandedProjects[project.projectId] !== undefined
-                  ? Boolean(expandedProjects[project.projectId])
-                  : Boolean(q) || containsActive || projectAllThreads.length > 0
-
-              const showAll = Boolean(showAllByProject[project.projectId]) || q
-              const visibleThreads = showAll
-                ? filteredProjectThreads
-                : filteredProjectThreads.slice(0, THREAD_PREVIEW_LIMIT)
-              const hiddenCount = Math.max(
-                0,
-                filteredProjectThreads.length - visibleThreads.length
-              )
-
-              return (
-                <div key={project.projectId} className="scenario-project-group">
-                  <div className="scenario-project-head">
-                    <button
-                      type="button"
-                      className="scenario-project-toggle"
-                      aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedProjects((prev) => ({
-                          ...prev,
-                          [project.projectId]: !isExpanded,
-                        }))
-                      }
-                    >
-                      {isExpanded ? (
-                        <ChevronDown size={12} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={12} aria-hidden="true" />
-                      )}
-                      <FolderGit2 size={14} aria-hidden="true" />
-                      <span className="scenario-project-name">
-                        {project.projectName}
-                      </span>
-                      {project.activeTaskCount > 0 && (
-                        <span
-                          className="scenario-active-dot"
-                          title={`${project.activeTaskCount} 个进行中事项`}
-                        />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className="scenario-project-add"
-                      aria-label={`在 ${project.projectName} 下新开线程`}
-                      title={`在 ${project.projectName} 下新开线程`}
-                      onClick={() => {
-                        setExpandedProjects((prev) => ({
-                          ...prev,
-                          [project.projectId]: true,
-                        }))
-                        onCreateThread?.(project.projectId)
-                      }}
-                    >
-                      <Plus size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="scenario-project-threads">
-                      {filteredProjectThreads.length === 0 ? (
+            {projectEntries.map(
+              ({
+                project,
+                filteredProjectThreads,
+                isExpanded,
+                visibleThreads,
+                hiddenCount,
+                activeTaskCount,
+              }) => {
+                const isRegisteredProject =
+                  project.gitValid !== false &&
+                  !String(project.projectId || '').startsWith('local:')
+                return (
+                  <div
+                    key={project.projectId}
+                    className="scenario-project-group"
+                  >
+                    <div className="scenario-project-head">
+                      <button
+                        type="button"
+                        className="scenario-project-toggle"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedProjects((prev) => ({
+                            ...prev,
+                            [project.projectId]: !isExpanded,
+                          }))
+                        }
+                      >
+                        {isExpanded ? (
+                          <ChevronDown size={12} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={12} aria-hidden="true" />
+                        )}
+                        {isRegisteredProject ? (
+                          <FolderGit2 size={14} aria-hidden="true" />
+                        ) : (
+                          <Folder size={14} aria-hidden="true" />
+                        )}
+                        <span className="scenario-project-name">
+                          {project.projectName}
+                        </span>
+                        {activeTaskCount > 0 && (
+                          <span
+                            className="scenario-active-dot"
+                            title={`${activeTaskCount} 个进行中事项`}
+                          />
+                        )}
+                      </button>
+                      {isRegisteredProject ? (
                         <button
                           type="button"
-                          className="scenario-thread-empty-btn"
-                          onClick={() => onCreateThread?.(project.projectId)}
+                          className="scenario-project-add"
+                          aria-label={`在 ${project.projectName} 下新开线程`}
+                          title={`在 ${project.projectName} 下新开线程`}
+                          onClick={() => {
+                            setExpandedProjects((prev) => ({
+                              ...prev,
+                              [project.projectId]: true,
+                            }))
+                            onCreateThread?.(project.projectId)
+                          }}
                         >
-                          暂无线程，点击开始新对话
+                          <Plus size={12} aria-hidden="true" />
                         </button>
-                      ) : (
-                        <>
-                          {visibleThreads.map(renderThreadRow)}
-                          {!q &&
-                            filteredProjectThreads.length >
-                              THREAD_PREVIEW_LIMIT && (
-                              <button
-                                type="button"
-                                className="scenario-thread-more-btn"
-                                onClick={() =>
-                                  setShowAllByProject((prev) => ({
-                                    ...prev,
-                                    [project.projectId]:
-                                      !prev[project.projectId],
-                                  }))
-                                }
-                              >
-                                {showAllByProject[project.projectId]
-                                  ? '收起'
-                                  : `查看更多（还有 ${hiddenCount} 个）`}
-                              </button>
-                            )}
-                        </>
-                      )}
+                      ) : project.rootPath && onAdoptProject ? (
+                        <Tooltip title="纳管为工作区项目">
+                          <button
+                            type="button"
+                            className="scenario-project-add scenario-project-adopt"
+                            aria-label={`纳管项目 ${project.projectName} 为工作区`}
+                            disabled={adoptingProjectId === project.projectId}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onAdoptProject(project)
+                            }}
+                          >
+                            <FolderPlus size={12} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      ) : null}
                     </div>
-                  )}
-                </div>
-              )
-            })}
+
+                    {isExpanded && (
+                      <div className="scenario-project-threads">
+                        {filteredProjectThreads.length === 0 ? (
+                          isRegisteredProject ? (
+                            <button
+                              type="button"
+                              className="scenario-thread-empty-btn"
+                              onClick={() =>
+                                onCreateThread?.(project.projectId)
+                              }
+                            >
+                              暂无线程，点击开始新对话
+                            </button>
+                          ) : (
+                            <p className="scenario-empty-hint scenario-thread-empty">
+                              暂无活跃线程
+                            </p>
+                          )
+                        ) : (
+                          <>
+                            {visibleThreads.map(renderThreadRow)}
+                            {!q &&
+                              filteredProjectThreads.length >
+                                THREAD_PREVIEW_LIMIT && (
+                                <button
+                                  type="button"
+                                  className="scenario-thread-more-btn"
+                                  onClick={() =>
+                                    setShowAllByProject((prev) => ({
+                                      ...prev,
+                                      [project.projectId]:
+                                        !prev[project.projectId],
+                                    }))
+                                  }
+                                >
+                                  {showAllByProject[project.projectId]
+                                    ? '收起'
+                                    : `查看更多（还有 ${hiddenCount} 个）`}
+                                </button>
+                              )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+            )}
           </div>
         )}
 

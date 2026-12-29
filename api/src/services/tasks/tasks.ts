@@ -49,6 +49,7 @@ import { readTeamAgent, resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 import { logAgeMs } from 'src/lib/roleEvaluationLog'
 import {
   discoverSession,
+  findDshSessionFile,
   sessionIdFromLog,
 } from 'src/lib/roleEvaluationSessions'
 import { syncEvaluationTasks } from 'src/lib/roleEvaluationTasks'
@@ -931,6 +932,7 @@ export const dispatchTask = async ({
   confirmationRunId,
   retryEnvironment = false,
   resumeSessionIdOverride,
+  cwdOverride,
 }: {
   id: string
   tool?: string
@@ -941,6 +943,7 @@ export const dispatchTask = async ({
   confirmationRunId?: string
   retryEnvironment?: boolean
   resumeSessionIdOverride?: string | null
+  cwdOverride?: string | null
   /** 本轮修改要求独立保存，不占用验收意见。 */
   note?: string | null
 }) => {
@@ -1115,7 +1118,13 @@ export const dispatchTask = async ({
     defaultBranch: 'main',
     symlinkPaths: [] as string[],
   }))
-  const targetRepoRoot = project.repoPath || repoRoot
+  const resolvedCwdOverride =
+    typeof cwdOverride === 'string' &&
+    cwdOverride.trim() &&
+    existsSync(cwdOverride.trim())
+      ? path.resolve(cwdOverride.trim())
+      : null
+  const targetRepoRoot = resolvedCwdOverride || project.repoPath || repoRoot
   const hasGitDir = existsSync(path.join(targetRepoRoot, '.git'))
   const usesWorktree =
     !row.readOnly &&
@@ -1436,6 +1445,24 @@ export const dispatchTask = async ({
       !hasAntigravityCliConversation(rawResumeSessionId)
         ? null
         : rawResumeSessionId
+    let effectiveResumeSessionId = resumeSessionId
+    if (
+      tool === 'deepseek-harness' &&
+      effectiveResumeSessionId &&
+      !effectiveResumeSessionId.startsWith('session-')
+    ) {
+      const dshFile = await findDshSessionFile(effectiveResumeSessionId).catch(
+        () => null
+      )
+      if (dshFile) {
+        const dirName = path.basename(path.dirname(dshFile))
+        if (dirName.startsWith('session-')) {
+          effectiveResumeSessionId = dirName
+        }
+      } else {
+        effectiveResumeSessionId = `session-${effectiveResumeSessionId}`
+      }
+    }
     const isNativeResumeFollowUp = Boolean(
       resumeSessionId &&
       reworkNote &&
@@ -1488,7 +1515,7 @@ export const dispatchTask = async ({
       logAbsolute,
       readOnly: runMode === 'plan' ? true : row.readOnly,
       images,
-      resumeSessionId,
+      resumeSessionId: effectiveResumeSessionId,
     })
     await db.$transaction(async (transaction) => {
       const claimed = await transaction.task.updateMany({

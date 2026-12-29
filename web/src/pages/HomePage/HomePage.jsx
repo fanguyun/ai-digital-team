@@ -170,6 +170,20 @@ const ACTION_CENTER_OVERVIEW = gql`
         }
       }
     }
+    recentCompletedRuns: taskRuns(
+      filter: { statuses: [COMPLETED] }
+      first: 100
+    ) {
+      edges {
+        node {
+          id
+          platform
+          externalReference
+          taskId
+          updatedAt
+        }
+      }
+    }
     runtimeHealth {
       database {
         status
@@ -675,6 +689,10 @@ function WorkspaceApp() {
           tasks: actionCenterData?.tasks || [],
           taskRuns:
             actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || [],
+          completedRuns:
+            actionCenterData?.recentCompletedRuns?.edges?.map(
+              (edge) => edge.node
+            ) || [],
           runtimeHealth: actionCenterData?.runtimeHealth,
           skills: actionCenterData?.installedSkills || [],
           queryError: actionCenterError,
@@ -1686,6 +1704,14 @@ function WorkspaceApp() {
               setTaskOpenRequest({ taskId, section: 'runs' })
               navigateView('tasks')
             }}
+            onOpenThread={(threadKey) => {
+              setScenarioThreadOpenKey(threadKey)
+              navigateView('runbooks')
+            }}
+            onOpenRun={(runId) => {
+              setRunOpenId(runId)
+              navigateView('runs')
+            }}
           />
         ) : workspaceView === 'runbooks' ? (
           <ScenarioWorkspace
@@ -2127,6 +2153,14 @@ function WorkspaceApp() {
         onToggleTheme={toggleTheme}
         onCreateTask={startQuickTask}
         onOpenSearchRun={(runId) => {
+          if (
+            typeof runId === 'string' &&
+            /^(?:codex|dsh|agy)-session:/.test(runId)
+          ) {
+            setScenarioThreadOpenKey(`run:${runId}`)
+            navigateView('runbooks')
+            return
+          }
           setRunOpenId(runId)
           navigateView('runs')
         }}

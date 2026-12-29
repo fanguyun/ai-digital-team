@@ -70,6 +70,27 @@ const textOf = (value: unknown): string => {
 }
 
 /** 从 --json 事件流里取最后一条 agent 回复文本 */
+const agyResultOf = (record: LogRecord): LogRecord | null => {
+  if (
+    record.event === 'result' &&
+    record.result &&
+    typeof record.result === 'object' &&
+    !Array.isArray(record.result)
+  ) {
+    return record.result as LogRecord
+  }
+  return null
+}
+
+const isAgyAutoDeniedEmpty = (res: LogRecord): boolean => {
+  const response = typeof res.response === 'string' ? res.response.trim() : ''
+  return (
+    Array.isArray(res.denied_actions) &&
+    res.denied_actions.length > 0 &&
+    !response
+  )
+}
+
 const lastAgentText = (raw: string, tool: AgentToolId) => {
   let last = ''
 
@@ -94,6 +115,13 @@ const lastAgentText = (raw: string, tool: AgentToolId) => {
     }
 
     if (tool === 'antigravity') {
+      const agyRes = agyResultOf(record)
+      if (agyRes) {
+        const response =
+          typeof agyRes.response === 'string' ? agyRes.response.trim() : ''
+        if (response) last = response
+        continue
+      }
       if (record.type === 'result') {
         const resultText =
           typeof record.result === 'string'
@@ -178,6 +206,34 @@ const findError = (raw: string): string | undefined => {
     const record = parseLine(line)
     if (record) {
       if (record.type === 'turn.completed') error = undefined
+      const agyRes = agyResultOf(record)
+      if (agyRes) {
+        if (agyRes.status === 'ERROR' || agyRes.finished_reason === 'error') {
+          error =
+            typeof agyRes.error === 'string' && agyRes.error.trim()
+              ? agyRes.error.trim()
+              : 'Antigravity 执行返回错误'
+        } else if (isAgyAutoDeniedEmpty(agyRes)) {
+          const names = (agyRes.denied_actions as LogRecord[])
+            .map((entry) =>
+              typeof entry?.display_name === 'string'
+                ? entry.display_name
+                : typeof entry?.action === 'string'
+                  ? entry.action
+                  : ''
+            )
+            .filter(Boolean)
+            .join('、')
+          error = `工具权限被无头模式自动拒绝（${names || 'command'}），未能产出回复`
+        } else if (
+          agyRes.status === 'SUCCESS' &&
+          typeof agyRes.response === 'string' &&
+          agyRes.response.trim()
+        ) {
+          error = undefined
+        }
+        continue
+      }
       const status = record.reason as
         { kind?: string; error?: unknown } | undefined
       if (status?.kind === 'error') {
@@ -217,13 +273,16 @@ const readUsage = (raw: string): TaskUsage | undefined => {
   for (const line of raw.split('\n')) {
     const record = parseLine(line)
     if (!record) continue
-    const usage = record.usage as Record<string, unknown> | undefined
+    const agyRes = agyResultOf(record)
+    const usage = (record.usage ?? agyRes?.usage) as
+      Record<string, unknown> | undefined
     if (!usage) continue
     const inputTokens = number(usage.input_tokens ?? usage.inputTokens)
     const outputTokens = number(usage.output_tokens ?? usage.outputTokens)
     const cachedTokens = number(
       usage.cached_input_tokens ??
         usage.cache_read_input_tokens ??
+        usage.cache_read_tokens ??
         usage.cachedTokens
     )
     if (inputTokens === undefined && outputTokens === undefined) continue
@@ -301,6 +360,10 @@ export const parseTaskRunOutput = ({
       if (!record) return false
       if (tool === 'codex') return record.type === 'turn.completed'
       if (tool === 'antigravity') {
+        const agyRes = agyResultOf(record)
+        if (agyRes) {
+          return agyRes.status === 'SUCCESS' && !isAgyAutoDeniedEmpty(agyRes)
+        }
         return (
           (record.type === 'result' && record.is_error !== true) ||
           record.type === 'turn.completed' ||

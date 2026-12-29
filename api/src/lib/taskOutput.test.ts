@@ -319,3 +319,72 @@ describe('token usage', () => {
     ).toBeUndefined()
   })
 })
+
+describe('antigravity stream-json result parsing', () => {
+  it('extracts response text, usage, and completion from event=result SUCCESS', () => {
+    const file = writeLog([
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-1',
+          status: 'SUCCESS',
+          response: 'feat(workspace): 完成打包',
+          usage: {
+            input_tokens: 1200,
+            output_tokens: 180,
+            cache_read_tokens: 300,
+          },
+        },
+      }),
+    ])
+
+    const output = parseTaskRunOutput({ logPath: file, tool: 'antigravity' })
+    expect(output.completed).toBe(true)
+    expect(output.error).toBeUndefined()
+    expect(output.finalText).toBe('feat(workspace): 完成打包')
+    expect(output.summary).toBe('feat(workspace): 完成打包')
+    expect(output.usage).toEqual({
+      inputTokens: 1200,
+      outputTokens: 180,
+      cachedTokens: 300,
+    })
+  })
+
+  it('flags auto-denied empty response as error and not completed', () => {
+    const file = writeLog([
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-2',
+          status: 'SUCCESS',
+          response: '',
+          denied_actions: [{ action: 'command', display_name: 'Bash' }],
+        },
+      }),
+    ])
+
+    const output = parseTaskRunOutput({ logPath: file, tool: 'antigravity' })
+    expect(output.completed).toBe(false)
+    expect(output.error).toContain('Bash')
+    expect(output.error).toContain('自动拒绝')
+  })
+
+  it('surfaces error message from event=result ERROR', () => {
+    const file = writeLog([
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-3',
+          status: 'ERROR',
+          response: '',
+          error: 'failed to send message: trajectory not found',
+          finished_reason: 'error',
+        },
+      }),
+    ])
+
+    const output = parseTaskRunOutput({ logPath: file, tool: 'antigravity' })
+    expect(output.completed).toBe(false)
+    expect(output.error).toBe('failed to send message: trajectory not found')
+  })
+})
