@@ -4,6 +4,7 @@ jest.mock('src/lib/db', () => ({
     taskRun: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
+      updateMany: jest.fn(),
       count: jest.fn(),
       groupBy: jest.fn(),
     },
@@ -25,6 +26,14 @@ jest.mock('src/lib/db', () => ({
 
 jest.mock('src/lib/deepseekSessionSync', () => ({
   syncDeepSeekSessions: jest.fn().mockResolvedValue(undefined),
+  buildLocalProjectIdentity: jest.fn((cwdPath?: string, cwdName?: string) => {
+    const raw = (cwdPath ? cwdPath.split('/').pop() : cwdName)?.trim()
+    if (!raw) return null
+    return {
+      projectKey: `local:${raw.toLowerCase()}`,
+      projectName: raw,
+    }
+  }),
 }))
 
 jest.mock('src/lib/localKnowledge', () => ({
@@ -267,8 +276,8 @@ describe('taskRuns groupByThread server pagination', () => {
       { key: 'antigravity', count: 1, runningCount: 0 },
     ])
     expect(all.projectCounts).toEqual([
-      { key: 'digital-team', count: 2, runningCount: 1 },
-      { key: 'flock-app', count: 1, runningCount: 0 },
+      { key: 'digital-team', label: '个人数字团队', count: 2, runningCount: 1 },
+      { key: 'flock-app', label: 'Flock 客户端', count: 1, runningCount: 0 },
     ])
 
     const codexOnly = await taskRuns({
@@ -283,7 +292,7 @@ describe('taskRuns groupByThread server pagination', () => {
       { key: 'antigravity', count: 1, runningCount: 0 },
     ])
     expect(codexOnly.projectCounts).toEqual([
-      { key: 'digital-team', count: 2, runningCount: 1 },
+      { key: 'digital-team', label: '个人数字团队', count: 2, runningCount: 1 },
     ])
 
     const flockOnly = await taskRuns({
@@ -297,8 +306,8 @@ describe('taskRuns groupByThread server pagination', () => {
       { key: 'antigravity', count: 1, runningCount: 0 },
     ])
     expect(flockOnly.projectCounts).toEqual([
-      { key: 'digital-team', count: 2, runningCount: 1 },
-      { key: 'flock-app', count: 1, runningCount: 0 },
+      { key: 'digital-team', label: '个人数字团队', count: 2, runningCount: 1 },
+      { key: 'flock-app', label: 'Flock 客户端', count: 1, runningCount: 0 },
     ])
   })
 })
@@ -619,6 +628,173 @@ describe('workspaceSearch and teamWeeklyReport analytics', () => {
       ])
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('surfaces local agent projects in taskRuns projectCounts and filters by local:* key', async () => {
+    jest.clearAllMocks()
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'proj-dt',
+        key: 'digital-team',
+        name: '个人数字团队',
+        repoPath: '/Users/fan/ai-digital-team',
+      },
+    ])
+    const rows = [
+      {
+        id: 'r-local-1',
+        title: '官网修复',
+        platform: 'antigravity',
+        externalReference: 'agy-task:agy-site-1',
+        status: 'COMPLETED',
+        projectKey: null,
+        projectName: null,
+        taskId: null,
+        task: null,
+        startedAt: new Date('2026-12-29T02:00:00.000Z'),
+        updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+        inputTokens: 100,
+        outputTokens: 50,
+      },
+    ]
+    ;(db.taskRun.findMany as jest.Mock)
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce(rows)
+
+    const spy = jest
+      .spyOn(localAgentState, 'loadAllNativeAgentStates')
+      .mockReturnValueOnce({
+        codex: { projects: [], threads: [] },
+        dsh: { projects: [], threads: [] },
+        antigravity: {
+          projects: [],
+          threads: [
+            {
+              platform: 'antigravity',
+              sessionId: 'agy-site-1',
+              title: '官网修复',
+              summary: '已完成',
+              cwdPath: '/Users/fan/game-official-website',
+              projectPath: '/Users/fan/game-official-website',
+              projectName: 'game-official-website',
+              status: 'COMPLETED',
+              startedAt: new Date('2026-12-29T01:00:00.000Z'),
+              updatedAt: new Date('2026-12-29T02:00:00.000Z'),
+              turnCount: 2,
+              inputTokens: 100,
+              outputTokens: 50,
+              cachedTokens: 0,
+              totalTokens: 150,
+            },
+          ],
+        },
+      })
+
+    try {
+      const result = await taskRuns({
+        groupByThread: true,
+        filter: { projectKey: 'local:game-official-website' },
+        first: 20,
+        skip: 0,
+      })
+      expect(result.totalCount).toBe(1)
+      expect(result.projectCounts).toEqual([
+        {
+          key: 'local:game-official-website',
+          label: 'game-official-website',
+          count: 1,
+          runningCount: 0,
+        },
+      ])
+      expect(result.edges[0].node.projectKey).toBe(
+        'local:game-official-website'
+      )
+      expect(result.edges[0].node.projectName).toBe('game-official-website')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('stitches multi-session traces in taskRunTrace(fullThread: true) across continuedFromSessionId', async () => {
+    const sessionTrace = await import('src/lib/sessionTrace')
+    const traceSpy = jest
+      .spyOn(sessionTrace, 'readSessionTurnTrace')
+      .mockResolvedValueOnce({
+        turn: null,
+        source: 'antigravity',
+        truncated: false,
+        messages: [
+          {
+            role: 'user',
+            content: '第一轮问题',
+            createdAt: new Date('2026-12-29T01:00:00.000Z'),
+            step: 0,
+          },
+          {
+            role: 'assistant',
+            content: '第一轮回答',
+            createdAt: new Date('2026-12-29T01:01:00.000Z'),
+            step: 1,
+          },
+        ],
+        tools: [],
+      })
+      .mockResolvedValueOnce({
+        turn: null,
+        source: 'antigravity',
+        truncated: false,
+        messages: [
+          {
+            role: 'user',
+            content: '第二轮续聊',
+            createdAt: new Date('2026-12-29T02:00:00.000Z'),
+            step: 0,
+          },
+        ],
+        tools: [],
+      })
+
+    ;(db.taskRun.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'run-cli-2',
+      taskId: 'task-shared-1',
+      platform: 'antigravity',
+      externalReference: 'task:run-cli-2:cli-sess-2',
+      logPath: null,
+      dispatchContext: { continuedFromSessionId: 'desktop-sess-1' },
+    })
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'run-desktop-1',
+        platform: 'antigravity',
+        externalReference: 'agy-task:desktop-sess-1',
+        logPath: null,
+        dispatchContext: null,
+      },
+      {
+        id: 'run-cli-2',
+        platform: 'antigravity',
+        externalReference: 'task:run-cli-2:cli-sess-2',
+        logPath: null,
+        dispatchContext: { continuedFromSessionId: 'desktop-sess-1' },
+      },
+    ])
+
+    try {
+      const { taskRunTrace } = await import('./taskRuns')
+      const merged = await taskRunTrace({
+        runId: 'run-cli-2',
+        fullThread: true,
+      })
+      expect(traceSpy).toHaveBeenCalledTimes(2)
+      expect(merged.messages.map((m) => m.content)).toEqual([
+        '第一轮问题',
+        '第一轮回答',
+        '第二轮续聊',
+      ])
+      expect(merged.messages.map((m) => m.step)).toEqual([0, 1, 2])
+    } finally {
+      traceSpy.mockRestore()
     }
   })
 })

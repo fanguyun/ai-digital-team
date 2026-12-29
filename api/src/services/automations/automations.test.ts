@@ -68,7 +68,9 @@ import {
 import {
   automationOutputs,
   automations,
+  computeExpectedLastRunAt,
   deleteAutomation,
+  evaluateAutomationAlert,
   extractOutputPreview,
   extractOutputTitle,
   runAutomationNow,
@@ -561,5 +563,114 @@ describe('automations service', () => {
       title: '每日中美央行观察简报｜2026-12-29',
       threadKey: 'run:run-agy-exact',
     })
+  })
+
+  it('evaluates FAILED and MISSED automation alerts without false alarms', () => {
+    const now = new Date(2026, 11, 29, 12, 0, 0)
+    const dailySchedule = {
+      kind: 'DAILY',
+      hour: 10,
+      minute: 0,
+      weekday: null,
+      weekdays: [],
+      intervalHours: null,
+      timezone: null,
+      rawExpression: '0 10 * * *',
+      summary: '每天 10:00',
+    }
+
+    const expected = computeExpectedLastRunAt(dailySchedule, now)
+    expect(expected?.getHours()).toBe(10)
+    expect(expected?.getDate()).toBe(29)
+
+    // FAILED takes priority
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: dailySchedule,
+          lastRunAt: new Date(2026, 11, 29, 10, 5, 0),
+          lastRunStatus: 'FAILED',
+          updatedAt: new Date(2026, 11, 29, 10, 5, 0),
+        },
+        now
+      ).alertKind
+    ).toBe('FAILED')
+
+    // Overdue past 45m grace + 15m tolerance -> MISSED
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: dailySchedule,
+          lastRunAt: new Date(2026, 11, 28, 10, 5, 0),
+          lastRunStatus: 'COMPLETED',
+          updatedAt: new Date(2026, 11, 28, 10, 5, 0),
+        },
+        now
+      ).alertKind
+    ).toBe('MISSED')
+
+    // Healthy today run -> null
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: dailySchedule,
+          lastRunAt: new Date(2026, 11, 29, 10, 5, 0),
+          lastRunStatus: 'COMPLETED',
+          updatedAt: new Date(2026, 11, 29, 10, 5, 0),
+        },
+        now
+      ).alertKind
+    ).toBeNull()
+
+    // Paused -> null
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: false,
+          status: 'PAUSED',
+          schedule: dailySchedule,
+          lastRunAt: new Date(2026, 11, 20, 10, 5, 0),
+          lastRunStatus: 'FAILED',
+          updatedAt: new Date(2026, 11, 20, 10, 5, 0),
+        },
+        now
+      ).alertKind
+    ).toBeNull()
+
+    // Running -> null
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: dailySchedule,
+          lastRunAt: new Date(2026, 11, 28, 10, 5, 0),
+          lastRunStatus: 'RUNNING',
+          updatedAt: new Date(2026, 11, 29, 10, 0, 0),
+        },
+        now
+      ).alertKind
+    ).toBeNull()
+
+    // Brand-new automation without lastRunAt -> null
+    expect(
+      evaluateAutomationAlert(
+        {
+          enabled: true,
+          status: 'ACTIVE',
+          schedule: dailySchedule,
+          lastRunAt: null,
+          lastRunStatus: null,
+          updatedAt: new Date(2026, 11, 29, 11, 30, 0),
+        },
+        now
+      ).alertKind
+    ).toBeNull()
   })
 })

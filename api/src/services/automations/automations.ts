@@ -63,6 +63,9 @@ export type AutomationItemDto = {
   lastRunStatus: string | null
   lastRunId: string | null
   lastTaskId: string | null
+  expectedLastRunAt?: Date | null
+  alertKind?: 'FAILED' | 'MISSED' | null
+  alertMessage?: string | null
   targetThreadId: string | null
   cwdPath: string | null
   configPath: string | null
@@ -79,6 +82,105 @@ const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周�
 const NATIVE_PREFIXES = ['codex:', 'antigravity:', 'deepseek-harness:']
 
 const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0')
+
+const ALERT_GRACE_MS = 45 * 60 * 1000
+const ALERT_TOLERANCE_MS = 15 * 60 * 1000
+
+const formatAlertSlot = (date: Date) =>
+  `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+
+export const computeExpectedLastRunAt = (
+  schedule: NormalizedScheduleSpec | null | undefined,
+  now = new Date()
+): Date | null => {
+  if (!schedule || !schedule.kind) return null
+  if (schedule.kind === 'INTERVAL_HOURS') {
+    const hours = Math.max(1, Number(schedule.intervalHours) || 1)
+    return new Date(now.getTime() - hours * 3600_000 - ALERT_GRACE_MS)
+  }
+  if (
+    (schedule.kind === 'DAILY' ||
+      schedule.kind === 'WEEKLY' ||
+      schedule.kind === 'CRON') &&
+    typeof schedule.hour === 'number'
+  ) {
+    const cutoff = new Date(now.getTime() - ALERT_GRACE_MS)
+    const minute = typeof schedule.minute === 'number' ? schedule.minute : 0
+    const allowedDays =
+      schedule.kind === 'DAILY'
+        ? null
+        : Array.isArray(schedule.weekdays) && schedule.weekdays.length > 0
+          ? schedule.weekdays
+          : typeof schedule.weekday === 'number'
+            ? [schedule.weekday]
+            : null
+    for (let offset = 0; offset <= 7; offset += 1) {
+      const candidate = new Date(
+        cutoff.getFullYear(),
+        cutoff.getMonth(),
+        cutoff.getDate() - offset,
+        schedule.hour,
+        minute,
+        0,
+        0
+      )
+      if (candidate.getTime() > cutoff.getTime()) continue
+      if (allowedDays && !allowedDays.includes(candidate.getDay())) continue
+      return candidate
+    }
+  }
+  return null
+}
+
+export const evaluateAutomationAlert = (
+  item: Pick<
+    AutomationItemDto,
+    | 'enabled'
+    | 'status'
+    | 'schedule'
+    | 'lastRunAt'
+    | 'lastRunStatus'
+    | 'updatedAt'
+  >,
+  now = new Date()
+): {
+  expectedLastRunAt: Date | null
+  alertKind: 'FAILED' | 'MISSED' | null
+  alertMessage: string | null
+} => {
+  if (!item.enabled || item.status === 'PAUSED') {
+    return { expectedLastRunAt: null, alertKind: null, alertMessage: null }
+  }
+  const expectedLastRunAt = computeExpectedLastRunAt(item.schedule, now)
+  if (item.lastRunStatus === 'FAILED') {
+    return {
+      expectedLastRunAt,
+      alertKind: 'FAILED',
+      alertMessage: '最近一次定时执行失败，可查看历史输出或立即试跑重试。',
+    }
+  }
+  if (item.lastRunStatus === 'RUNNING' || item.lastRunStatus === 'QUEUED') {
+    return { expectedLastRunAt, alertKind: null, alertMessage: null }
+  }
+  if (!expectedLastRunAt) {
+    return { expectedLastRunAt: null, alertKind: null, alertMessage: null }
+  }
+  const thresholdMs = expectedLastRunAt.getTime() - ALERT_TOLERANCE_MS
+  const lastRunMs = item.lastRunAt ? new Date(item.lastRunAt).getTime() : NaN
+  const isMissed = Number.isFinite(lastRunMs)
+    ? lastRunMs < thresholdMs
+    : Boolean(
+        item.updatedAt && new Date(item.updatedAt).getTime() < thresholdMs
+      )
+  if (isMissed) {
+    return {
+      expectedLastRunAt,
+      alertKind: 'MISSED',
+      alertMessage: `超过预定周期未见产出（应于 ${formatAlertSlot(expectedLastRunAt)} 触发），可立即试跑。`,
+    }
+  }
+  return { expectedLastRunAt, alertKind: null, alertMessage: null }
+}
 
 const formatWeekdays = (days: number[]): string => {
   const unique = [...new Set(days)]
@@ -771,7 +873,11 @@ export const automations = async (): Promise<AutomationItemDto[]> => {
     localItems.map((item) => toNativeDto(item, projects))
   )
 
-  return [...flockItems, ...nativeItems]
+  const now = new Date()
+  return [...flockItems, ...nativeItems].map((item) => ({
+    ...item,
+    ...evaluateAutomationAlert(item, now),
+  }))
 }
 
 export const saveAutomation = async ({

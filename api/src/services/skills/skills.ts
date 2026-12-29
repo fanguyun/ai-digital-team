@@ -4,10 +4,13 @@ import {
   collectInstalledSkills,
   updateSkillDirectory,
 } from 'src/lib/installedSkills'
+import { collectInstalledPlugins } from 'src/lib/localPlugins'
 
 const listSkills = () => collectInstalledSkills()
 
 export const installedSkills = () => listSkills()
+
+export const installedPlugins = () => collectInstalledPlugins()
 
 export const updateInstalledSkill = async ({ id }: { id: string }) => {
   const current = listSkills().find((skill) => skill.id === id)

@@ -14,6 +14,23 @@ export const schema = gql`
     agyEnabled: Boolean!
   }
 
+  type InstalledPlugin {
+    id: ID!
+    name: String!
+    displayName: String!
+    agent: String!
+    enabled: Boolean!
+    version: String!
+    source: String!
+    description: String!
+    tags: [String!]!
+    path: String!
+    capabilities: [String!]!
+    skillNames: [String!]!
+    readme: String!
+    updatedAt: DateTime!
+  }
+
   type UpdateInstalledSkillResult {
     skill: InstalledSkill!
     message: String!
@@ -21,6 +38,7 @@ export const schema = gql`
 
   type Query {
     installedSkills: [InstalledSkill!]! @requireAuth
+    installedPlugins: [InstalledPlugin!]! @requireAuth
   }
 
   type Mutation {

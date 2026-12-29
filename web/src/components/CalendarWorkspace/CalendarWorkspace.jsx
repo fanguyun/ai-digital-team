@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import {
   Alert,
@@ -412,6 +412,8 @@ export default function CalendarWorkspace({
   onOpenTask,
   onOpenThread,
   onOpenRun,
+  openAutomationId = null,
+  onOpenAutomationHandled,
 }) {
   const [sectionTab, setSectionTab] = useState('calendar')
   const [showAutomationsOnCalendar, setShowAutomationsOnCalendar] = useState(
@@ -495,6 +497,15 @@ export default function CalendarWorkspace({
     [data]
   )
   const automations = useMemo(() => data?.automations || [], [data])
+
+  useEffect(() => {
+    if (!openAutomationId || !automations.length) return
+    const target = automations.find((item) => item.id === openAutomationId)
+    if (!target) return
+    setSectionTab('automations')
+    setHistoryAutomation(target)
+    onOpenAutomationHandled?.()
+  }, [openAutomationId, automations, onOpenAutomationHandled])
 
   const projectedAutomations = useMemo(() => {
     if (!showAutomationsOnCalendar) {

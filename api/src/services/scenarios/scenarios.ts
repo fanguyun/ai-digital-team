@@ -1118,6 +1118,7 @@ export const scenarioWorkspace = async () => {
               taskId: true,
               projectKey: true,
               projectName: true,
+              dispatchContext: true,
               startedAt: true,
               updatedAt: true,
               task: { select: { projectId: true } },
@@ -1320,28 +1321,51 @@ export const scenarioWorkspace = async () => {
       }
       turnCount: number
       hasActive: boolean
+      sessionIds: Set<string>
     }
   >()
+
+  const extractContinuedFrom = (dispatchContext: unknown): string | null => {
+    if (
+      !dispatchContext ||
+      typeof dispatchContext !== 'object' ||
+      Array.isArray(dispatchContext)
+    ) {
+      return null
+    }
+    const raw = (dispatchContext as Record<string, unknown>)
+      .continuedFromSessionId
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+  }
 
   for (const run of recentRuns || []) {
     if (run.taskId && scenarioTaskIds.has(run.taskId)) continue
     const ref = parseSessionReference(run.externalReference)
-    const groupKey = ref.sessionId
-      ? `${run.platform}:${ref.sessionId}`
-      : run.taskId
-        ? `task:${run.taskId}`
+    const continuedFrom = extractContinuedFrom(
+      (run as { dispatchContext?: unknown }).dispatchContext
+    )
+    const groupKey = run.taskId
+      ? `task:${run.taskId}`
+      : ref.sessionId
+        ? `${run.platform}:${ref.sessionId}`
         : `run:${run.id}`
     const isActive = ACTIVE_TASK_STATUSES.has(run.status)
     const existing = localGroups.get(groupKey)
     if (!existing) {
+      const sessionIds = new Set<string>()
+      if (ref.sessionId) sessionIds.add(ref.sessionId)
+      if (continuedFrom) sessionIds.add(continuedFrom)
       localGroups.set(groupKey, {
         run,
         turnCount: 1,
         hasActive: isActive,
+        sessionIds,
       })
     } else {
       existing.turnCount += 1
       if (isActive) existing.hasActive = true
+      if (ref.sessionId) existing.sessionIds.add(ref.sessionId)
+      if (continuedFrom) existing.sessionIds.add(continuedFrom)
     }
   }
 
@@ -1478,16 +1502,16 @@ export const scenarioWorkspace = async () => {
         }
         turnCount: number
         hasActive: boolean
+        sessionIds: Set<string>
       }
     }
   >()
   for (const [groupKey, group] of localGroups.entries()) {
-    const ref = parseSessionReference(group.run.externalReference)
-    if (ref.sessionId) {
-      localGroupBySession.set(
-        bareSessionKey(group.run.platform, ref.sessionId),
-        { groupKey, group }
-      )
+    for (const sid of group.sessionIds) {
+      localGroupBySession.set(bareSessionKey(group.run.platform, sid), {
+        groupKey,
+        group,
+      })
     }
   }
 
@@ -1531,7 +1555,10 @@ export const scenarioWorkspace = async () => {
   for (const nt of allNativeThreads) {
     const sessionLookupKey = bareSessionKey(nt.platform, nt.sessionId)
     const matchedLocal = localGroupBySession.get(sessionLookupKey)
-    if (matchedLocal) consumedLocalGroups.add(matchedLocal.groupKey)
+    if (matchedLocal) {
+      if (consumedLocalGroups.has(matchedLocal.groupKey)) continue
+      consumedLocalGroups.add(matchedLocal.groupKey)
+    }
 
     const regId = matchRegisteredProjectByPath(nt.projectPath)
     const syntheticRunId = formatSyntheticSessionRunId(

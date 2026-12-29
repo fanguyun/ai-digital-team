@@ -250,6 +250,13 @@ if (!gotLock) {
               '    status',
               '    updatedAt',
               '  }',
+              '  automations {',
+              '    id',
+              '    name',
+              '    alertKind',
+              '    expectedLastRunAt',
+              '    lastRunAt',
+              '  }',
               '}',
             ].join('\n'),
           }),
@@ -261,7 +268,25 @@ if (!gotLock) {
         return pendingTasks
       }
       const list = Array.isArray(payload?.data?.tasks) ? payload.data.tasks : []
-      pendingTasks = [...list]
+      const automationAlerts = Array.isArray(payload?.data?.automations)
+        ? payload.data.automations
+            .filter(
+              (item) =>
+                item &&
+                (item.alertKind === 'FAILED' || item.alertKind === 'MISSED')
+            )
+            .map((item) => ({
+              id: `automation:${item.id}`,
+              automationId: item.id,
+              title: `定时 · ${item.name}`,
+              status:
+                item.alertKind === 'FAILED'
+                  ? 'AUTOMATION_FAILED'
+                  : 'AUTOMATION_MISSED',
+              updatedAt: item.expectedLastRunAt || item.lastRunAt || null,
+            }))
+        : []
+      pendingTasks = [...list, ...automationAlerts]
         .sort(
           (a, b) =>
             new Date(b.updatedAt || 0).getTime() -
@@ -286,6 +311,9 @@ if (!gotLock) {
     if (target.runbookId) {
       nextUrl.searchParams.set('runbookId', String(target.runbookId))
     }
+    if (target.automationId) {
+      nextUrl.searchParams.set('automationId', String(target.automationId))
+    }
     if (target.section) {
       nextUrl.searchParams.set('section', String(target.section))
     }
@@ -293,7 +321,13 @@ if (!gotLock) {
       nextUrl.searchParams.set('tab', String(target.tab))
     }
     focusWindow()
-    if (target.view || target.taskId || target.runbookId || target.tab) {
+    if (
+      target.view ||
+      target.taskId ||
+      target.runbookId ||
+      target.automationId ||
+      target.tab
+    ) {
       await mainWindow.loadURL(nextUrl.toString())
     }
   }
@@ -704,7 +738,12 @@ if (!gotLock) {
           focusWindow()
           break
         case 'open-task':
-          if (payload?.id) {
+          if (payload?.automationId) {
+            void openMainTarget({
+              view: 'calendar',
+              automationId: payload.automationId,
+            })
+          } else if (payload?.id) {
             void openMainTarget({
               view: 'tasks',
               taskId: payload.id,

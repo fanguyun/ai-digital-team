@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { Alert, Button, Drawer, Empty, Flex, Spin, Tag } from 'antd'
-import { Check, Copy, MessageSquare, Play, RefreshCw } from 'lucide-react'
+import { Alert, Button, Drawer, Empty, Flex, Input, Spin, Tag } from 'antd'
+import {
+  BookmarkPlus,
+  Check,
+  Copy,
+  MessageSquare,
+  Play,
+  RefreshCw,
+  Search,
+} from 'lucide-react'
 
 import { useQuery } from '@cedarjs/web'
 
@@ -9,6 +17,7 @@ import AgentToolIcon, {
   formatToolLabel,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
+import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeModal'
 import { copyText } from 'src/lib/clipboard'
 
 export const AUTOMATION_OUTPUTS_QUERY = gql`
@@ -72,6 +81,13 @@ export default function AutomationHistoryDrawer({
 }) {
   const [selectedOutputId, setSelectedOutputId] = useState(null)
   const [copiedOutputId, setCopiedOutputId] = useState(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [kbDraft, setKbDraft] = useState(null)
+
+  useEffect(() => {
+    setSearchQuery('')
+    setKbDraft(null)
+  }, [item?.id])
 
   const {
     data: outputsData,
@@ -89,22 +105,36 @@ export default function AutomationHistoryDrawer({
     [outputsData]
   )
 
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+  const filteredOutputs = useMemo(() => {
+    if (!normalizedSearch) return outputs
+    return outputs.filter((entry) => {
+      const haystack = [entry.title, entry.preview, entry.content]
+        .filter(Boolean)
+        .join('\n')
+        .toLowerCase()
+      return haystack.includes(normalizedSearch)
+    })
+  }, [outputs, normalizedSearch])
+
   useEffect(() => {
-    if (!item || !outputs.length) {
+    if (!item || !filteredOutputs.length) {
       setSelectedOutputId(null)
       return
     }
     setSelectedOutputId((prev) =>
-      prev && outputs.some((entry) => entry.id === prev) ? prev : outputs[0].id
+      prev && filteredOutputs.some((entry) => entry.id === prev)
+        ? prev
+        : filteredOutputs[0].id
     )
-  }, [item, outputs])
+  }, [item, filteredOutputs])
 
   const selectedOutput = useMemo(
     () =>
-      outputs.find((entry) => entry.id === selectedOutputId) ||
-      outputs[0] ||
+      filteredOutputs.find((entry) => entry.id === selectedOutputId) ||
+      filteredOutputs[0] ||
       null,
-    [outputs, selectedOutputId]
+    [filteredOutputs, selectedOutputId]
   )
 
   const handleCopyOutput = async (output) => {
@@ -218,44 +248,68 @@ export default function AutomationHistoryDrawer({
         </Empty>
       ) : (
         <div className="automation-history-layout">
-          <div
-            className="automation-history-list"
-            role="listbox"
-            aria-label="历史输出列表"
-          >
-            {outputs.map((entry) => {
-              const isSelected = selectedOutput?.id === entry.id
-              const runMeta = RUN_STATUS_META[entry.status] || {
-                label: entry.status || '已完成',
-                color: 'default',
-              }
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`automation-history-item ${isSelected ? 'is-active' : ''}`}
-                  onClick={() => setSelectedOutputId(entry.id)}
-                >
-                  <div className="automation-history-item-title">
-                    {entry.title}
-                  </div>
-                  <div className="automation-history-item-meta">
-                    <span>{formatDateTime(entry.createdAt)}</span>
-                    <Tag>{ORIGIN_LABELS[entry.origin] || entry.origin}</Tag>
-                    {entry.status && entry.status !== 'COMPLETED' && (
-                      <Tag color={runMeta.color}>{runMeta.label}</Tag>
-                    )}
-                  </div>
-                  {entry.preview && (
-                    <p className="automation-history-item-preview">
-                      {entry.preview}
-                    </p>
-                  )}
-                </button>
-              )
-            })}
+          <div className="automation-history-list-col">
+            <div className="automation-history-search-wrap">
+              <Input
+                size="small"
+                allowClear
+                prefix={<Search size={13} aria-hidden="true" />}
+                placeholder="搜索历史期数…"
+                aria-label="搜索历史输出"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {normalizedSearch && (
+                <span className="automation-history-search-count">
+                  匹配 {filteredOutputs.length} / {outputs.length} 期
+                </span>
+              )}
+            </div>
+            <div
+              className="automation-history-list"
+              role="listbox"
+              aria-label="历史输出列表"
+            >
+              {filteredOutputs.length === 0 ? (
+                <p className="automation-history-empty-filter">
+                  没有匹配的历史输出
+                </p>
+              ) : (
+                filteredOutputs.map((entry) => {
+                  const isSelected = selectedOutput?.id === entry.id
+                  const runMeta = RUN_STATUS_META[entry.status] || {
+                    label: entry.status || '已完成',
+                    color: 'default',
+                  }
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`automation-history-item ${isSelected ? 'is-active' : ''}`}
+                      onClick={() => setSelectedOutputId(entry.id)}
+                    >
+                      <div className="automation-history-item-title">
+                        {entry.title}
+                      </div>
+                      <div className="automation-history-item-meta">
+                        <span>{formatDateTime(entry.createdAt)}</span>
+                        <Tag>{ORIGIN_LABELS[entry.origin] || entry.origin}</Tag>
+                        {entry.status && entry.status !== 'COMPLETED' && (
+                          <Tag color={runMeta.color}>{runMeta.label}</Tag>
+                        )}
+                      </div>
+                      {entry.preview && (
+                        <p className="automation-history-item-preview">
+                          {entry.preview}
+                        </p>
+                      )}
+                    </button>
+                  )
+                })
+              )}
+            </div>
           </div>
 
           <div className="automation-history-detail">
@@ -274,6 +328,19 @@ export default function AutomationHistoryDrawer({
                     </div>
                   </div>
                   <Flex gap={6} wrap="wrap">
+                    <Button
+                      size="small"
+                      icon={<BookmarkPlus size={13} />}
+                      onClick={() =>
+                        setKbDraft({
+                          title: `${item?.name || '自动化'} · ${selectedOutput.title}`,
+                          content: selectedOutput.content,
+                          sourceRef: `${item?.id || ''}:${selectedOutput.id}`,
+                        })
+                      }
+                    >
+                      沉淀到知识库
+                    </Button>
                     <Button
                       size="small"
                       icon={
@@ -310,6 +377,15 @@ export default function AutomationHistoryDrawer({
           </div>
         </div>
       )}
+
+      <SaveKnowledgeModal
+        open={Boolean(kbDraft)}
+        initialTitle={kbDraft?.title || ''}
+        initialContent={kbDraft?.content || ''}
+        sourceType="automation-output"
+        sourceRef={kbDraft?.sourceRef || item?.id || ''}
+        onClose={() => setKbDraft(null)}
+      />
     </Drawer>
   )
 }

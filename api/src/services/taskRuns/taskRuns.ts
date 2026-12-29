@@ -16,7 +16,10 @@ import {
   resolveVaultFile,
 } from 'src/lib/artifactVault'
 import { db, lockTaskRun, storageProvider } from 'src/lib/db'
-import { syncDeepSeekSessions } from 'src/lib/deepseekSessionSync'
+import {
+  buildLocalProjectIdentity,
+  syncDeepSeekSessions,
+} from 'src/lib/deepseekSessionSync'
 import {
   findNativeAgentSession,
   formatSyntheticSessionRunId,
@@ -92,25 +95,58 @@ type ThreadSummaryRow = {
 
 type FacetEntry = {
   key: string
+  label?: string
   count: number
   runningCount: number
+}
+
+const bareSessionKey = (platform: string, rawSessionId: string) => {
+  const base =
+    platform === 'deepseek-harness'
+      ? rawSessionId.replace(/^session-/, '')
+      : rawSessionId
+  return `${platform}:${base}`
+}
+
+const extractContinuedFromSessionId = (
+  dispatchContext: unknown
+): string | null => {
+  if (
+    !dispatchContext ||
+    typeof dispatchContext !== 'object' ||
+    Array.isArray(dispatchContext)
+  ) {
+    return null
+  }
+  const value = (dispatchContext as Record<string, unknown>)
+    .continuedFromSessionId
+  return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
 const sortFacetEntries = (entries: FacetEntry[]) =>
   entries.sort((left, right) => {
     const diff = right.count - left.count
     if (diff !== 0) return diff
-    return left.key.localeCompare(right.key)
+    return (left.label || left.key).localeCompare(
+      right.label || right.key,
+      'zh-CN'
+    )
   })
 
 const computeFacetCounts = (
   items: Array<{
     platform: string
     canonicalProjectKey: string | null
+    canonicalProjectLabel?: string | null
     status: string
   }>,
   selectedPlatform?: string,
-  selectedProjectKey?: string | null
+  selectedProjectKey?: string | null,
+  extraProjects: Array<{
+    key: string
+    label: string
+    platforms: Set<string>
+  }> = []
 ): { platformCounts: FacetEntry[]; projectCounts: FacetEntry[] } => {
   const platformMap = new Map<string, FacetEntry>()
   const projectMap = new Map<string, FacetEntry>()
@@ -142,9 +178,13 @@ const computeFacetCounts = (
       if (existing) {
         existing.count += 1
         if (isRunning) existing.runningCount += 1
+        if (!existing.label && item.canonicalProjectLabel) {
+          existing.label = item.canonicalProjectLabel
+        }
       } else {
         projectMap.set(item.canonicalProjectKey, {
           key: item.canonicalProjectKey,
+          label: item.canonicalProjectLabel || undefined,
           count: 1,
           runningCount: isRunning ? 1 : 0,
         })
@@ -152,10 +192,119 @@ const computeFacetCounts = (
     }
   }
 
+  for (const extra of extraProjects) {
+    if (selectedPlatform && !extra.platforms.has(selectedPlatform)) continue
+    if (!projectMap.has(extra.key)) {
+      projectMap.set(extra.key, {
+        key: extra.key,
+        label: extra.label,
+        count: 0,
+        runningCount: 0,
+      })
+    } else {
+      const entry = projectMap.get(extra.key)!
+      if (!entry.label && extra.label) entry.label = extra.label
+    }
+  }
+
   return {
     platformCounts: sortFacetEntries([...platformMap.values()]),
     projectCounts: sortFacetEntries([...projectMap.values()]),
   }
+}
+
+const loadNativeProjectMaps = (
+  workspaceProjects: Array<{
+    id: string
+    key: string
+    name: string
+    repoPath?: string | null
+  }>
+) => {
+  const nativeProjectBySession = new Map<
+    string,
+    { key: string; label: string }
+  >()
+  const catalogMap = new Map<
+    string,
+    { key: string; label: string; platforms: Set<string>; threadCount: number }
+  >()
+
+  const normalizedManaged = workspaceProjects
+    .map((proj) => ({
+      ...proj,
+      normalizedRoot: normalizeDirPath(proj.repoPath || ''),
+    }))
+    .filter((proj) => Boolean(proj.normalizedRoot))
+
+  const matchManagedByPath = (dirPath?: string | null) => {
+    const normalized = normalizeDirPath(dirPath || '')
+    if (!normalized) return null
+    let best: { key: string; label: string; len: number } | null = null
+    for (const proj of normalizedManaged) {
+      if (
+        normalized === proj.normalizedRoot ||
+        normalized.startsWith(`${proj.normalizedRoot}${path.sep}`)
+      ) {
+        if (!best || proj.normalizedRoot.length > best.len) {
+          best = {
+            key: proj.key,
+            label: proj.name || proj.key,
+            len: proj.normalizedRoot.length,
+          }
+        }
+      }
+    }
+    return best ? { key: best.key, label: best.label } : null
+  }
+
+  try {
+    const nativeStates = loadAllNativeAgentStates()
+    const allThreads = [
+      ...nativeStates.codex.threads,
+      ...nativeStates.dsh.threads,
+      ...nativeStates.antigravity.threads,
+    ]
+    for (const nt of allThreads) {
+      const managed = matchManagedByPath(nt.projectPath)
+      const resolved = managed
+        ? managed
+        : (() => {
+            const local = buildLocalProjectIdentity(
+              nt.projectPath,
+              nt.projectName
+            )
+            return local
+              ? { key: local.projectKey, label: local.projectName }
+              : null
+          })()
+      if (!resolved) continue
+      nativeProjectBySession.set(
+        bareSessionKey(nt.platform, nt.sessionId),
+        resolved
+      )
+      const existing = catalogMap.get(resolved.key)
+      if (existing) {
+        existing.platforms.add(nt.platform)
+        existing.threadCount += 1
+      } else {
+        catalogMap.set(resolved.key, {
+          key: resolved.key,
+          label: resolved.label,
+          platforms: new Set([nt.platform]),
+          threadCount: 1,
+        })
+      }
+    }
+  } catch {
+    // 原生状态不可读时静默回退，仅依赖数据库字段
+  }
+
+  const extraProjects = [...catalogMap.values()]
+    .filter((entry) => entry.threadCount > 0)
+    .map(({ key, label, platforms }) => ({ key, label, platforms }))
+
+  return { nativeProjectBySession, catalogMap, extraProjects }
 }
 
 const extractServerThreadKey = (row: {
@@ -268,33 +417,66 @@ export const taskRuns = async (
 
   const workspaceProjects =
     (await db.workspaceProject?.findMany?.({
-      select: { id: true, key: true, name: true },
+      select: { id: true, key: true, name: true, repoPath: true },
     })) ?? []
-  const projectKeyById = new Map<string, string>()
-  const projectKeyByName = new Map<string, string>()
-  const projectKeySet = new Set<string>()
+  const projectByKey = new Map<string, { key: string; name: string }>()
+  const projectById = new Map<string, { key: string; name: string }>()
+  const projectByName = new Map<string, { key: string; name: string }>()
   for (const proj of workspaceProjects) {
-    projectKeySet.add(proj.key)
-    projectKeyById.set(proj.id, proj.key)
-    if (proj.name) projectKeyByName.set(proj.name, proj.key)
+    const entry = { key: proj.key, name: proj.name || proj.key }
+    projectByKey.set(proj.key, entry)
+    projectById.set(proj.id, entry)
+    if (proj.name) projectByName.set(proj.name, entry)
   }
 
-  const resolveRowProjectKey = (row: {
+  const { nativeProjectBySession, catalogMap, extraProjects } =
+    loadNativeProjectMaps(workspaceProjects)
+
+  const resolveRowProject = (row: {
+    platform?: string | null
+    externalReference?: string | null
     projectKey?: string | null
     projectName?: string | null
     task?: { projectId?: string | null } | null
-  }) => {
+  }): { key: string; label: string } | null => {
     const rawKey = row.projectKey?.trim()
-    if (rawKey && projectKeySet.has(rawKey)) return rawKey
+    if (rawKey && projectByKey.has(rawKey)) {
+      const proj = projectByKey.get(rawKey)!
+      return { key: proj.key, label: proj.name }
+    }
     const rawName = row.projectName?.trim()
-    if (rawName && projectKeyByName.has(rawName)) {
-      return projectKeyByName.get(rawName) ?? null
+    if (rawName && projectByName.has(rawName)) {
+      const proj = projectByName.get(rawName)!
+      return { key: proj.key, label: proj.name }
     }
     const taskProjectId = row.task?.projectId?.trim()
-    if (taskProjectId && projectKeyById.has(taskProjectId)) {
-      return projectKeyById.get(taskProjectId) ?? null
+    if (taskProjectId && projectById.has(taskProjectId)) {
+      const proj = projectById.get(taskProjectId)!
+      return { key: proj.key, label: proj.name }
     }
-    return rawKey || null
+    if (rawKey) {
+      return {
+        key: rawKey,
+        label:
+          rawName ||
+          catalogMap.get(rawKey)?.label ||
+          rawKey.replace(/^local:/, ''),
+      }
+    }
+    if (rawName) {
+      const local = buildLocalProjectIdentity(null, rawName)
+      if (local) return { key: local.projectKey, label: local.projectName }
+    }
+    if (row.platform && row.externalReference) {
+      const ref = parseSessionReference(row.externalReference)
+      if (ref.sessionId) {
+        const hit = nativeProjectBySession.get(
+          bareSessionKey(row.platform, ref.sessionId)
+        )
+        if (hit) return hit
+      }
+    }
+    return null
   }
 
   const matchedProject = projectKey
@@ -306,17 +488,49 @@ export const taskRuns = async (
 
   let projectWhere: Prisma.TaskRunWhereInput | undefined
   if (projectKey) {
-    projectWhere = matchedProject
-      ? {
-          OR: [
-            { projectKey: matchedProject.key },
-            ...(matchedProject.name
-              ? [{ projectName: matchedProject.name }]
-              : []),
-            { task: { projectId: matchedProject.id } },
-          ],
+    if (matchedProject) {
+      projectWhere = {
+        OR: [
+          { projectKey: matchedProject.key },
+          ...(matchedProject.name
+            ? [{ projectName: matchedProject.name }]
+            : []),
+          { task: { projectId: matchedProject.id } },
+        ],
+      }
+    } else {
+      const localLabel =
+        catalogMap.get(projectKey)?.label ||
+        (projectKey.startsWith('local:') ? projectKey.slice(6) : projectKey)
+      const refOrConditions: Prisma.TaskRunWhereInput[] = [
+        { projectKey },
+        ...(localLabel ? [{ projectName: localLabel }] : []),
+      ]
+      for (const [sessionKey, proj] of nativeProjectBySession.entries()) {
+        if (proj.key !== projectKey) continue
+        const sepIdx = sessionKey.indexOf(':')
+        if (sepIdx <= 0) continue
+        const sessPlatform = sessionKey.slice(0, sepIdx)
+        const sessId = sessionKey.slice(sepIdx + 1)
+        const prefixes =
+          sessPlatform === 'codex'
+            ? ['codex-task:', 'codex-thread:']
+            : sessPlatform === 'antigravity'
+              ? ['agy-task:']
+              : ['dsh-task:', 'dsh-session:']
+        for (const p of prefixes) {
+          refOrConditions.push({
+            platform: sessPlatform,
+            externalReference: `${p}${sessId}`,
+          })
+          refOrConditions.push({
+            platform: sessPlatform,
+            externalReference: { startsWith: `${p}${sessId}:` },
+          })
         }
-      : { projectKey }
+      }
+      projectWhere = { OR: refOrConditions }
+    }
   }
 
   const searchWhere: Prisma.TaskRunWhereInput = search
@@ -396,7 +610,7 @@ export const taskRuns = async (
       latestStartedAt: Date
       turnCount: number
       totalTokens: number
-      firstResolvedProjectKey: string | null
+      firstResolvedProject: { key: string; label: string } | null
     }
 
     const threadMap = new Map<string, ServerThreadGroup>()
@@ -405,7 +619,7 @@ export const taskRuns = async (
       const tokens =
         (typeof row.inputTokens === 'number' ? row.inputTokens : 0) +
         (typeof row.outputTokens === 'number' ? row.outputTokens : 0)
-      const rowProjectKey = resolveRowProjectKey(row)
+      const rowProject = resolveRowProject(row)
       const existing = threadMap.get(key)
       if (!existing) {
         threadMap.set(key, {
@@ -414,13 +628,13 @@ export const taskRuns = async (
           latestStartedAt: row.startedAt,
           turnCount: 1,
           totalTokens: tokens,
-          firstResolvedProjectKey: rowProjectKey,
+          firstResolvedProject: rowProject,
         })
       } else {
         existing.turnCount += 1
         existing.totalTokens += tokens
-        if (!existing.firstResolvedProjectKey && rowProjectKey) {
-          existing.firstResolvedProjectKey = rowProjectKey
+        if (!existing.firstResolvedProject && rowProject) {
+          existing.firstResolvedProject = rowProject
         }
         if (row.startedAt.getTime() > existing.latestStartedAt.getTime()) {
           existing.latestStartedAt = row.startedAt
@@ -432,14 +646,18 @@ export const taskRuns = async (
     }
 
     const allThreads = [...threadMap.values()]
-      .map((thread) => ({
-        ...thread,
-        platform: thread.representative.platform,
-        canonicalProjectKey:
-          resolveRowProjectKey(thread.representative) ??
-          thread.firstResolvedProjectKey,
-        status: thread.representative.status,
-      }))
+      .map((thread) => {
+        const resolved =
+          resolveRowProject(thread.representative) ??
+          thread.firstResolvedProject
+        return {
+          ...thread,
+          platform: thread.representative.platform,
+          canonicalProjectKey: resolved?.key ?? null,
+          canonicalProjectLabel: resolved?.label ?? null,
+          status: thread.representative.status,
+        }
+      })
       .sort((left, right) => {
         const timeDiff =
           right.latestStartedAt.getTime() - left.latestStartedAt.getTime()
@@ -450,7 +668,8 @@ export const taskRuns = async (
     const { platformCounts, projectCounts } = computeFacetCounts(
       allThreads,
       platform,
-      targetProjectKey
+      targetProjectKey,
+      extraProjects
     )
 
     const facetThreads = allThreads.filter((thread) => {
@@ -502,6 +721,8 @@ export const taskRuns = async (
         if (!full) return null
         return {
           ...full,
+          projectKey: full.projectKey || thread.canonicalProjectKey || null,
+          projectName: full.projectName || thread.canonicalProjectLabel || null,
           threadTurnCount: thread.turnCount,
           threadTotalTokens: thread.totalTokens,
         }
@@ -558,6 +779,7 @@ export const taskRuns = async (
       where: baseWhere,
       select: {
         platform: true,
+        externalReference: true,
         status: true,
         projectKey: true,
         projectName: true,
@@ -566,16 +788,30 @@ export const taskRuns = async (
     }),
   ])
   const { platformCounts, projectCounts } = computeFacetCounts(
-    facetRows.map((row) => ({
-      platform: row.platform,
-      canonicalProjectKey: resolveRowProjectKey(row),
-      status: row.status,
-    })),
+    facetRows.map((row) => {
+      const resolved = resolveRowProject(row)
+      return {
+        platform: row.platform,
+        canonicalProjectKey: resolved?.key ?? null,
+        canonicalProjectLabel: resolved?.label ?? null,
+        status: row.status,
+      }
+    }),
     platform,
-    targetProjectKey
+    targetProjectKey,
+    extraProjects
   )
   const hasNextPage = rows.length > pageSize
-  const nodes = hasNextPage ? rows.slice(0, pageSize) : rows
+  const nodes = (hasNextPage ? rows.slice(0, pageSize) : rows).map((node) => {
+    if (node.projectName && node.projectKey) return node
+    const resolved = resolveRowProject(node)
+    if (!resolved) return node
+    return {
+      ...node,
+      projectKey: node.projectKey || resolved.key,
+      projectName: node.projectName || resolved.label,
+    }
+  })
   const lastNode = nodes.at(-1)
   const statusCountLookup = new Map(
     statusGroups.map((group) => [group.status, group._count._all])
@@ -1564,6 +1800,124 @@ const resolveRunLogAbsolute = (logPath: string, repoRoot: string) =>
     ? resolveVaultFile(logPath, { repoRoot, allowMissing: true })
     : path.join(repoRoot, logPath)
 
+const attachImportedSessionRunsToTask = async ({
+  platform,
+  sessionId,
+  taskId,
+  extraRunId,
+}: {
+  platform: string
+  sessionId: string
+  taskId: string
+  extraRunId?: string
+}) => {
+  if (!db.taskRun?.updateMany) return
+  const cleanId = sessionId.trim()
+  if (!cleanId && !extraRunId) return
+
+  const orConditions: Prisma.TaskRunWhereInput[] = []
+  if (extraRunId) orConditions.push({ id: extraRunId })
+
+  if (cleanId) {
+    const idVariants =
+      platform === 'deepseek-harness'
+        ? Array.from(
+            new Set([
+              cleanId,
+              cleanId.replace(/^session-/, ''),
+              cleanId.startsWith('session-') ? cleanId : `session-${cleanId}`,
+            ])
+          ).filter(Boolean)
+        : [cleanId]
+    const prefixes =
+      platform === 'codex'
+        ? ['codex-task:', 'codex-thread:']
+        : platform === 'antigravity'
+          ? ['agy-task:']
+          : ['dsh-task:', 'dsh-session:']
+    for (const prefix of prefixes) {
+      for (const variant of idVariants) {
+        orConditions.push({ externalReference: `${prefix}${variant}` })
+        orConditions.push({
+          externalReference: { startsWith: `${prefix}${variant}:` },
+        })
+      }
+    }
+  }
+
+  if (!orConditions.length) return
+  await db.taskRun.updateMany({
+    where: {
+      platform,
+      taskId: null,
+      OR: orConditions,
+    },
+    data: { taskId },
+  })
+}
+
+const collectOrderedSessionIdsForRun = async (
+  run: {
+    id: string
+    taskId?: string | null
+    platform: string
+    externalReference?: string | null
+    logPath?: string | null
+    dispatchContext?: unknown
+  },
+  repoRoot: string
+): Promise<string[]> => {
+  const rows =
+    run.taskId && db.taskRun?.findMany
+      ? ((await db.taskRun.findMany({
+          where: { taskId: run.taskId, platform: run.platform },
+          orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            platform: true,
+            externalReference: true,
+            logPath: true,
+            dispatchContext: true,
+          },
+        })) as Array<{
+          id: string
+          platform: string
+          externalReference: string | null
+          logPath: string | null
+          dispatchContext: unknown
+        }>)
+      : []
+
+  const orderedRows = rows.length ? rows : [run]
+  const seen = new Set<string>()
+  const sessionIds: string[] = []
+  const pushSessionId = (raw?: string | null) => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : ''
+    if (!trimmed) return
+    const key = bareSessionKey(run.platform, trimmed)
+    if (seen.has(key)) return
+    seen.add(key)
+    sessionIds.push(trimmed)
+  }
+
+  for (const row of orderedRows) {
+    pushSessionId(extractContinuedFromSessionId(row.dispatchContext))
+    const ref = parseSessionReference(row.externalReference)
+    if (ref.sessionId) {
+      pushSessionId(ref.sessionId)
+    } else if (row.logPath) {
+      pushSessionId(
+        sessionIdFromLog(
+          resolveRunLogAbsolute(row.logPath, repoRoot),
+          row.platform as 'codex' | 'deepseek-harness' | 'antigravity'
+        )
+      )
+    }
+  }
+
+  return sessionIds
+}
+
 /**
  * 某次运行所属轮次（或全线程）的会话轨迹（消息 + 工具调用摘要）。
  * 不落库：每次都从本机会话记录实时解析，读不到时返回空轨迹。
@@ -1600,12 +1954,84 @@ export const taskRunTrace = async ({
       ) || ''
   }
 
-  return readSessionTurnTrace({
-    tool: run.platform,
-    sessionId,
-    turn: fullThread ? undefined : reference.turn,
-    projectRoot: repoRoot,
-  })
+  if (
+    !fullThread ||
+    (!run.taskId && !extractContinuedFromSessionId(run.dispatchContext))
+  ) {
+    return readSessionTurnTrace({
+      tool: run.platform,
+      sessionId,
+      turn: fullThread ? undefined : reference.turn,
+      projectRoot: repoRoot,
+      ...(fullThread && run.platform === 'antigravity'
+        ? { preferFull: true }
+        : {}),
+    })
+  }
+
+  const sessionIds = await collectOrderedSessionIdsForRun(run, repoRoot)
+  if (sessionIds.length <= 1) {
+    return readSessionTurnTrace({
+      tool: run.platform,
+      sessionId: sessionIds[0] || sessionId,
+      turn: undefined,
+      projectRoot: repoRoot,
+      ...(run.platform === 'antigravity' ? { preferFull: true } : {}),
+    })
+  }
+
+  const mergedMessages: Array<{
+    role: string
+    content: string
+    createdAt: Date | null
+    step: number
+  }> = []
+  const mergedTools: Array<{
+    name: string
+    detail: string
+    result: string
+    resultTruncated: boolean
+    redacted: boolean
+    createdAt: Date | null
+    step: number
+  }> = []
+  let truncated = false
+  let stepOffset = 0
+  let source = ''
+
+  for (const sid of sessionIds) {
+    const part = await readSessionTurnTrace({
+      tool: run.platform,
+      sessionId: sid,
+      turn: undefined,
+      projectRoot: repoRoot,
+      ...(run.platform === 'antigravity' ? { preferFull: true } : {}),
+    })
+    if (part.truncated) truncated = true
+    if (!source && part.source) source = part.source
+    let maxStep = stepOffset
+    for (const msg of part.messages || []) {
+      const nextStep = (msg.step || 0) + stepOffset
+      if (nextStep > maxStep) maxStep = nextStep
+      mergedMessages.push({ ...msg, step: nextStep })
+    }
+    for (const toolItem of part.tools || []) {
+      const nextStep = (toolItem.step || 0) + stepOffset
+      if (nextStep > maxStep) maxStep = nextStep
+      mergedTools.push({ ...toolItem, step: nextStep })
+    }
+    if ((part.messages?.length || 0) > 0 || (part.tools?.length || 0) > 0) {
+      stepOffset = maxStep + 1
+    }
+  }
+
+  return {
+    turn: null,
+    source: source || run.platform,
+    truncated,
+    messages: mergedMessages,
+    tools: mergedTools,
+  }
 }
 
 /**
@@ -1680,6 +2106,9 @@ export const continueRunSession = async ({
         : ''
       effectivePrompt = `${contextBlock}## 本轮请求\n${trimmed}`.slice(0, 3800)
     }
+    const originLocalProject = !matchedProjectId
+      ? buildLocalProjectIdentity(sessionDir, session?.projectName)
+      : null
     const created = await createTask({
       input: {
         title: (session?.title || '继续本机会话').slice(0, 120),
@@ -1695,11 +2124,24 @@ export const continueRunSession = async ({
         isolationMode: 'shared',
       },
     })
+    await attachImportedSessionRunsToTask({
+      platform: synthetic.platform,
+      sessionId: synthetic.sessionId,
+      taskId: created.id,
+    })
     return dispatchTask({
       id: created.id,
       tool: synthetic.platform,
       mode: 'auto',
       cwdOverride: !matchedProjectId && sessionDir ? sessionDir : null,
+      continuedFromSessionId: synthetic.sessionId,
+      ...(!matchedProjectId
+        ? {
+            preserveUnregisteredProject: true,
+            originProjectKey: originLocalProject?.projectKey ?? null,
+            originProjectName: originLocalProject?.projectName ?? null,
+          }
+        : {}),
       ...(canNativeResume
         ? { note: trimmed, resumeSessionIdOverride: synthetic.sessionId }
         : {}),
@@ -1775,6 +2217,17 @@ export const continueRunSession = async ({
     effectivePrompt = `${contextBlock}## 本轮请求\n${trimmed}`.slice(0, 3800)
   }
 
+  const originLocalProject = !matchedProject
+    ? run.projectKey
+      ? {
+          projectKey: run.projectKey,
+          projectName: run.projectName || run.projectKey.replace(/^local:/, ''),
+        }
+      : buildLocalProjectIdentity(
+          nativeSession?.cwdPath || nativeSession?.projectPath || '',
+          nativeSession?.projectName || run.projectName
+        )
+    : null
   const created = await createTask({
     input: {
       title: run.title.slice(0, 120),
@@ -1789,12 +2242,26 @@ export const continueRunSession = async ({
       isolationMode: 'shared',
     },
   })
+  await attachImportedSessionRunsToTask({
+    platform: run.platform,
+    sessionId,
+    taskId: created.id,
+    extraRunId: run.id,
+  })
 
   return dispatchTask({
     id: created.id,
     tool: run.platform,
     mode: 'auto',
+    continuedFromSessionId: sessionId,
     ...(cwdOverride ? { cwdOverride } : {}),
+    ...(!matchedProject
+      ? {
+          preserveUnregisteredProject: true,
+          originProjectKey: originLocalProject?.projectKey ?? null,
+          originProjectName: originLocalProject?.projectName ?? null,
+        }
+      : {}),
     ...(canNativeResume
       ? { note: trimmed, resumeSessionIdOverride: sessionId }
       : {}),

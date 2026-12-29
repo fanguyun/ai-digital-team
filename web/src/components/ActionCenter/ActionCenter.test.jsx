@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@cedarjs/testing/web'
+import { fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
 
 import ActionCenter from './ActionCenter'
 import {
@@ -107,7 +107,8 @@ describe('inline actions', () => {
     const archiveMany = jest.fn().mockResolvedValue({ data: {} })
     // 组件按固定顺序调用五次 useMutation：执行方案 / 验收 / 刷新运行 / 归档 / 批量归档；
     // 用取模而不是一次性的队列，避免 StrictMode 二次渲染把顺序打乱
-    const order = [plan, review, refresh, archive, archiveMany]
+    const runAutomation = jest.fn().mockResolvedValue({ data: {} })
+    const order = [plan, review, refresh, archive, archiveMany, runAutomation]
     let index = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
@@ -115,7 +116,7 @@ describe('inline actions', () => {
       index += 1
       return [mutation, {}]
     })
-    return { plan, review, refresh, archive, archiveMany }
+    return { plan, review, refresh, archive, archiveMany, runAutomation }
   }
 
   const task = (overrides) => ({
@@ -381,7 +382,7 @@ describe('inline actions', () => {
     let callIdx = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
-      const idx = callIdx % 5
+      const idx = callIdx % 6
       callIdx += 1
       if (idx === 3) return [archiveFn, {}]
       if (idx === 4) return [archiveManyFn, {}]
@@ -576,5 +577,66 @@ describe('inline actions', () => {
     })
 
     expect(model.items.map((item) => item.title)).toEqual(['连续失败-新'])
+  })
+
+  it('将定时自动化失败与漏跑纳入待处理中心，支持试跑重试与直达历史输出', async () => {
+    const { useMutation } = require('@cedarjs/web')
+    const runAutoFn = jest.fn().mockResolvedValue({ data: {} })
+    let callIdx = 0
+    useMutation.mockReset()
+    useMutation.mockImplementation(() => {
+      const idx = callIdx % 6
+      callIdx += 1
+      if (idx === 5) return [runAutoFn, {}]
+      return [jest.fn().mockResolvedValue({ data: {} }), {}]
+    })
+
+    const onNavigate = jest.fn()
+    const model = buildActionCenterModel({
+      now: new Date('2026-12-29T04:00:00Z'),
+      automations: [
+        {
+          id: 'codex:daily-brief',
+          name: '每日早报',
+          editable: false,
+          enabled: true,
+          tool: 'codex',
+          alertKind: 'FAILED',
+          alertMessage: '最近一次定时执行失败',
+          expectedLastRunAt: '2026-12-29T02:00:00Z',
+          schedule: { summary: '每天 10:00' },
+        },
+        {
+          id: 'flock:weekly-review',
+          name: '每周回顾',
+          editable: true,
+          enabled: true,
+          tool: 'deepseek-harness',
+          alertKind: 'MISSED',
+          alertMessage: '超过预定周期未见产出',
+          expectedLastRunAt: '2026-12-29T01:00:00Z',
+          schedule: { summary: '每天 09:00' },
+        },
+      ],
+    })
+
+    expect(model.items.map((item) => item.id)).toEqual([
+      'automation-codex:daily-brief',
+      'automation-flock:weekly-review',
+    ])
+
+    render(<ActionCenter model={model} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: '试跑重试' }))
+    await waitFor(() => {
+      expect(runAutoFn).toHaveBeenCalledWith({
+        variables: { id: 'codex:daily-brief' },
+      })
+    })
+
+    const viewBtns = screen.getAllByRole('button', { name: '查看历史输出' })
+    fireEvent.click(viewBtns[0])
+    expect(onNavigate).toHaveBeenCalledWith('calendar', {
+      automationId: 'codex:daily-brief',
+    })
   })
 })

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 
 import type { Prisma } from 'api/db/generated/prisma/client.mts'
@@ -36,6 +37,66 @@ export type WorkspaceProjectMatchCandidate = {
 
 const normalizeMatchPath = (value: string) =>
   path.resolve(value.trim()).replace(/[/\\]+$/, '')
+
+const GENERIC_LOCAL_PROJECT_NAMES = new Set([
+  '',
+  '.',
+  '..',
+  '/',
+  'tmp',
+  'temp',
+  'users',
+  'desktop',
+  'downloads',
+  'documents',
+  'home',
+  'root',
+])
+
+export const buildLocalProjectIdentity = (
+  cwdPath?: string | null,
+  cwdName?: string | null
+): { projectKey: string; projectName: string } | null => {
+  const homeNorm = normalizeMatchPath(os.homedir())
+  const homeBase = path.basename(homeNorm).toLowerCase()
+  const rawCwd = cwdPath?.trim()
+  let candidateName = ''
+
+  if (rawCwd) {
+    const normalized = normalizeMatchPath(rawCwd)
+    if (
+      normalized &&
+      normalized !== path.sep &&
+      normalized !== '/' &&
+      normalized !== homeNorm
+    ) {
+      candidateName = path.basename(normalized)
+    }
+  }
+
+  if (!candidateName) {
+    candidateName = cwdName?.trim() || ''
+  }
+
+  const trimmed = candidateName.trim()
+  const lower = trimmed.toLowerCase()
+  if (
+    !trimmed ||
+    GENERIC_LOCAL_PROJECT_NAMES.has(lower) ||
+    (homeBase && lower === homeBase)
+  ) {
+    return null
+  }
+
+  const slug =
+    lower.replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-').replace(/^-+|-+$/g, '') ||
+    'workspace'
+
+  return {
+    projectKey: `local:${slug}`,
+    projectName: trimmed,
+  }
+}
 
 export const resolveWorkspaceProjectForSnapshot = (
   snapshot: Pick<DeepSeekSessionSnapshot, 'cwdPath' | 'cwdName'>,
@@ -412,20 +473,40 @@ const syncSession = async (
   }
 
   const matchedProject = resolveWorkspaceProjectForSnapshot(snapshot, projects)
-  const projectFields = matchedProject
+  const fallbackProject = matchedProject
+    ? null
+    : buildLocalProjectIdentity(snapshot.cwdPath, snapshot.cwdName)
+  const resolvedProject = matchedProject || fallbackProject
+  const createProjectFields = resolvedProject
     ? {
-        projectKey: matchedProject.projectKey,
-        projectName: matchedProject.projectName,
+        projectKey: resolvedProject.projectKey,
+        projectName: resolvedProject.projectName,
       }
     : {}
   let taskRun
   let taskRunChanged = false
   if (!existingEvent) {
+    const baseRef = externalReference.replace(/:\d+$/, '')
+    const linkedExisting =
+      transaction.taskRun?.findFirst &&
+      (await transaction.taskRun.findFirst({
+        where: {
+          platform: snapshot.platform,
+          taskId: { not: null },
+          OR: [
+            { externalReference: baseRef },
+            { externalReference: { startsWith: `${baseRef}:` } },
+          ],
+        },
+        orderBy: { startedAt: 'desc' },
+        select: { taskId: true },
+      }))
     taskRun = await transaction.taskRun.create({
       data: {
         ...taskRunData,
         ...tokenFields,
-        ...projectFields,
+        ...createProjectFields,
+        ...(linkedExisting?.taskId ? { taskId: linkedExisting.taskId } : {}),
         platform: snapshot.platform,
         externalReference,
         primaryAgent: snapshot.primaryAgent,
@@ -450,11 +531,22 @@ const syncSession = async (
     // 只有快照字段真的变化时才 update；否则 @updatedAt 会被每 20 秒的同步
     // 刷新一次，导致 updatedAt 排序漂移和订阅风暴。
     const tokensChanged = tokenFieldsChanged(current)
-    const projectChanged = Boolean(
+    const managedProjectChanged = Boolean(
       matchedProject &&
       (current.projectKey !== matchedProject.projectKey ||
         current.projectName !== matchedProject.projectName)
     )
+    const missingProjectFilled = Boolean(
+      current.projectKey === null && resolvedProject
+    )
+    const projectChanged = managedProjectChanged || missingProjectFilled
+    const updateProjectFields =
+      projectChanged && resolvedProject
+        ? {
+            projectKey: resolvedProject.projectKey,
+            projectName: resolvedProject.projectName,
+          }
+        : {}
     taskRunChanged =
       tokensChanged ||
       projectChanged ||
@@ -466,7 +558,7 @@ const syncSession = async (
     taskRun = taskRunChanged
       ? await transaction.taskRun.update({
           where: { id: current.id },
-          data: { ...taskRunData, ...tokenFields, ...projectFields },
+          data: { ...taskRunData, ...tokenFields, ...updateProjectFields },
         })
       : current
   }
@@ -618,6 +710,7 @@ export const syncDeepSeekSessions = async ({
     const keep = new Set(snapshots.map((snapshot) => referenceFor(snapshot)))
     const imported = await db.taskRun.findMany({
       where: {
+        taskId: null,
         OR: [
           { externalReference: { startsWith: 'dsh-session:' } },
           { externalReference: { startsWith: 'dsh-task:' } },

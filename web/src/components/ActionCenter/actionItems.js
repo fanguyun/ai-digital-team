@@ -33,6 +33,7 @@ export const buildActionCenterModel = ({
   taskRuns = [],
   completedRuns = [],
   tasks = [],
+  automations = [],
   runtimeHealth,
   skills = [],
   queryError,
@@ -266,6 +267,35 @@ export const buildActionCenterModel = ({
     }
   }
 
+  for (const auto of automations) {
+    if (!auto || auto.enabled === false) continue
+    if (auto.alertKind !== 'FAILED' && auto.alertKind !== 'MISSED') continue
+    items.push({
+      id: `automation-${auto.id}`,
+      automationId: auto.id,
+      automationName: auto.name,
+      automationEditable: Boolean(auto.editable),
+      type: auto.alertKind === 'FAILED' ? 'failed' : 'stale',
+      priority: auto.alertKind === 'FAILED' ? 'high' : 'medium',
+      title: `定时任务 · ${auto.name}`,
+      agent: auto.schedule?.summary || '定时自动化',
+      description:
+        auto.alertMessage ||
+        (auto.alertKind === 'FAILED'
+          ? '最近一次定时执行失败。'
+          : '超过预定周期未见执行产出。'),
+      meta: auto.alertKind === 'FAILED' ? '定时失败' : '疑似漏跑',
+      updatedAt:
+        auto.expectedLastRunAt || auto.lastRunAt || auto.updatedAt || null,
+      projectId: auto.projectId || null,
+      projectKey: null,
+      projectName: auto.projectName || null,
+      tool: auto.tool || null,
+      action: 'calendar',
+      actionLabel: '查看历史输出',
+    })
+  }
+
   const healthComponents = [
     ['database', '数据库'],
     ['realtime', '实时连接'],
@@ -308,7 +338,7 @@ export const buildActionCenterModel = ({
       type: 'skills',
       priority: 'low',
       title: `${updatableSkills.length} 个 Skill 可更新`,
-      agent: '插件市场',
+      agent: '插件与 Skill',
       description: updatableSkills
         .slice(0, 4)
         .map((skill) => skill.name)
@@ -318,7 +348,8 @@ export const buildActionCenterModel = ({
           ? `另有 ${updatableSkills.length - 4} 个`
           : '可更新',
       action: 'market',
-      actionLabel: '前往插件市场',
+      marketTab: 'skills',
+      actionLabel: '前往 Skill 管理',
     })
   }
 

@@ -38,7 +38,10 @@ jest.mock('./roleEvaluationDispatch', () => ({
 import { db } from 'src/lib/db'
 
 import type { DeepSeekSessionSnapshot } from './deepseekSessions'
-import { upsertDeepSeekSession } from './deepseekSessionSync'
+import {
+  buildLocalProjectIdentity,
+  upsertDeepSeekSession,
+} from './deepseekSessionSync'
 import { sessionIdFromLog } from './roleEvaluationSessions'
 
 const mockedDb = db as unknown as {
@@ -478,6 +481,63 @@ describe('upsertDeepSeekSession', () => {
       },
     })
     expect(pubSub.publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('backfills local:* projectKey when an existing run has projectKey = null and inherits linked taskId on create', async () => {
+    const snapshot = snapshotFor({
+      platform: 'antigravity',
+      sessionId: 'conv-agy-2:2',
+      cwdName: 'game-official-website',
+    })
+    expect(
+      buildLocalProjectIdentity('/Users/fan/game-official-website')
+    ).toEqual({
+      projectKey: 'local:game-official-website',
+      projectName: 'game-official-website',
+    })
+    expect(buildLocalProjectIdentity('/', '')).toBeNull()
+
+    const nullProjectRun = {
+      ...taskRunFor(snapshot),
+      summary: 'Antigravity · game-official-website',
+      projectKey: null,
+      projectName: null,
+    }
+    mockedDb.taskEvent.findUnique
+      .mockResolvedValueOnce({ id: 'created-2', taskRun: nullProjectRun })
+      .mockResolvedValueOnce(usageEventFor(snapshot))
+    mockedDb.taskRun.update.mockResolvedValue({
+      ...nullProjectRun,
+      projectKey: 'local:game-official-website',
+      projectName: 'game-official-website',
+    })
+    await upsertDeepSeekSession(snapshot, pubSubFor() as never, [])
+    expect(mockedDb.taskRun.update).toHaveBeenCalledWith({
+      where: { id: 'run-1' },
+      data: expect.objectContaining({
+        projectKey: 'local:game-official-website',
+        projectName: 'game-official-website',
+      }),
+    })
+
+    // New turn of an already-merged imported session inherits its taskId
+    jest.clearAllMocks()
+    mockedDb.$transaction.mockImplementation((operation) => operation(mockedDb))
+    mockedDb.taskEvent.findUnique.mockResolvedValue(null)
+    mockedDb.taskRun.findFirst.mockResolvedValueOnce({
+      taskId: 'task-merged-1',
+    })
+    mockedDb.taskRun.create.mockResolvedValue({ id: 'run-new-2' })
+    await upsertDeepSeekSession(snapshot, pubSubFor() as never, [])
+    expect(mockedDb.taskRun.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          taskId: 'task-merged-1',
+          projectKey: 'local:game-official-website',
+          projectName: 'game-official-website',
+        }),
+      })
+    )
   })
 
   it('backfills run-level tokens when the run has none yet', async () => {

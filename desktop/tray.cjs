@@ -9,6 +9,8 @@ const STATUS_PREFIX = {
   WAITING_CONFIRMATION: '待确认',
   ENVIRONMENT_BLOCKED: '阻塞',
   FAILED: '失败',
+  AUTOMATION_FAILED: '定时失败',
+  AUTOMATION_MISSED: '定时漏跑',
 }
 
 const sectionForTaskStatus = (status) => {

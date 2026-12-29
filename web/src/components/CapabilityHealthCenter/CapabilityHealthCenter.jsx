@@ -475,7 +475,7 @@ const CapabilityHealthCenter = ({
               ? `${updateCount} 个 Skill 可更新`
               : '当前没有待更新 Skill'
           }
-          detail={updateCount > 0 ? '可前往插件市场逐项确认更新' : ''}
+          detail={updateCount > 0 ? '可前往插件与 Skill 逐项确认更新' : ''}
         />
       </div>
 

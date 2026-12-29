@@ -215,6 +215,26 @@ const ACTION_CENTER_OVERVIEW = gql`
       createdAt
       updatedAt
     }
+    automations {
+      id
+      name
+      source
+      editable
+      tool
+      enabled
+      status
+      projectId
+      projectName
+      lastRunAt
+      lastRunStatus
+      expectedLastRunAt
+      alertKind
+      alertMessage
+      updatedAt
+      schedule {
+        summary
+      }
+    }
     tasks(
       statuses: [
         "AWAITING_APPROVAL"
@@ -385,6 +405,11 @@ const initialRunbookOpenId = () => {
   return new URLSearchParams(window.location.search).get('runbookId')
 }
 
+const initialAutomationOpenId = () => {
+  if (typeof window === 'undefined') return null
+  return new URLSearchParams(window.location.search).get('automationId')
+}
+
 const surfaceMode = () => {
   if (typeof window === 'undefined') return 'workspace'
   const surface = new URLSearchParams(window.location.search).get('surface')
@@ -398,6 +423,7 @@ function WorkspaceApp() {
   const apolloClient = useApolloClient()
   const [workspaceView, setWorkspaceView] = useState(initialWorkspaceView)
   const [settingsTab, setSettingsTab] = useState(initialSettingsTab)
+  const [marketTab, setMarketTab] = useState('plugins')
   const [refreshing, setRefreshing] = useState(false)
   const [isPageVisible, setIsPageVisible] = useState(
     () =>
@@ -428,6 +454,9 @@ function WorkspaceApp() {
   const [scenarioThreadOpenKey, setScenarioThreadOpenKey] = useState(null)
   const [knowledgePreview, setKnowledgePreview] = useState(null)
   const [runbookOpenId, setRunbookOpenId] = useState(initialRunbookOpenId)
+  const [calendarOpenAutomationId, setCalendarOpenAutomationId] = useState(
+    initialAutomationOpenId
+  )
   const [copyNotice, setCopyNotice] = useState('')
   const [copiedCommand, setCopiedCommand] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -514,6 +543,9 @@ function WorkspaceApp() {
           ? 'health'
           : null
     if (nextSettingsTab) setSettingsTab(nextSettingsTab)
+    if (target === 'market' && options.marketTab) {
+      setMarketTab(options.marketTab)
+    }
     setSidebarOpen(false)
     if (!options.keepDetail) {
       setDetailOpen(false)
@@ -687,6 +719,7 @@ function WorkspaceApp() {
       applyDismissedActions(
         buildActionCenterModel({
           tasks: actionCenterData?.tasks || [],
+          automations: actionCenterData?.automations || [],
           taskRuns:
             actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || [],
           completedRuns:
@@ -1283,11 +1316,11 @@ function WorkspaceApp() {
             type="button"
             className={`nav-item ${workspaceView === 'market' ? 'active' : ''}`}
             aria-current={workspaceView === 'market' ? 'page' : undefined}
-            title="插件市场"
+            title="插件与 Skill"
             onClick={() => navigateView('market')}
           >
             <Store size={16} aria-hidden="true" />
-            <span className="nav-label">插件市场</span>
+            <span className="nav-label">插件与 Skill</span>
           </button>
           <button
             type="button"
@@ -1640,10 +1673,19 @@ function WorkspaceApp() {
             onNavigate={(view, request) => {
               if (request?.runbookId) {
                 setRunbookOpenId(request.runbookId)
+              } else if (request?.automationId) {
+                setCalendarOpenAutomationId(request.automationId)
+              } else if (request?.marketTab) {
+                setMarketTab(request.marketTab)
               } else {
                 setTaskOpenRequest(request || null)
               }
-              navigateView(view)
+              navigateView(
+                view,
+                request?.marketTab
+                  ? { marketTab: request.marketTab }
+                  : undefined
+              )
             }}
             onRefresh={() => refetchActionCenter()}
             onOpenSidebar={() => setSidebarOpen(true)}
@@ -1700,6 +1742,24 @@ function WorkspaceApp() {
           <CalendarWorkspace
             agents={agents}
             onOpenSidebar={() => setSidebarOpen(true)}
+            openAutomationId={calendarOpenAutomationId}
+            onOpenAutomationHandled={() => {
+              setCalendarOpenAutomationId(null)
+              if (typeof window === 'undefined') return
+              try {
+                const url = new URL(window.location.href)
+                if (url.searchParams.has('automationId')) {
+                  url.searchParams.delete('automationId')
+                  window.history.replaceState(
+                    window.history.state,
+                    '',
+                    `${url.pathname}${url.search}${url.hash}`
+                  )
+                }
+              } catch {
+                // Ignore history errors in restricted contexts.
+              }
+            }}
             onOpenTask={(taskId) => {
               setTaskOpenRequest({ taskId, section: 'runs' })
               navigateView('tasks')
@@ -1746,7 +1806,11 @@ function WorkspaceApp() {
             }}
           />
         ) : workspaceView === 'market' ? (
-          <SkillMarket onOpenSidebar={() => setSidebarOpen(true)} />
+          <SkillMarket
+            activeTab={marketTab}
+            onTabChange={setMarketTab}
+            onOpenSidebar={() => setSidebarOpen(true)}
+          />
         ) : workspaceView === 'apps' ? (
           <RemoteApps onOpenSidebar={() => setSidebarOpen(true)} />
         ) : workspaceView === 'health' ? (

@@ -286,6 +286,7 @@ export const schema = gql`
 
   type TaskRunFacetCount {
     key: String!
+    label: String
     count: Int!
     runningCount: Int!
   }

@@ -74,6 +74,18 @@ const ARCHIVE_TASKS = gql`
   }
 `
 
+const RUN_AUTOMATION_NOW = gql`
+  mutation ActionCenterRunAutomation($id: ID!) {
+    runAutomationNow(id: $id) {
+      taskId
+      runId
+      threadKey
+      title
+      tool
+    }
+  }
+`
+
 const DIGEST_STATUS_LABEL = {
   DRAFT: '草稿',
   QUEUED: '排队中',
@@ -169,6 +181,7 @@ function ActionCenter({
   const [refreshRun] = useMutation(REFRESH_RUN)
   const [archiveTask] = useMutation(ARCHIVE_TASK)
   const [archiveTasks] = useMutation(ARCHIVE_TASKS)
+  const [runAutomationNow] = useMutation(RUN_AUTOMATION_NOW)
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
   const [reviewDialog, setReviewDialog] = useState({
@@ -265,6 +278,15 @@ function ActionCenter({
       item,
       () => refreshRun({ variables: { runId: item.runId } }),
       '已按最近一次执行刷新状态'
+    )
+  }
+
+  const handleRunAutomation = (item) => {
+    if (!item.automationId) return
+    runAction(
+      item,
+      () => runAutomationNow({ variables: { id: item.automationId } }),
+      item.automationEditable ? '已触发立即运行' : '已在 Flock 中发起试跑'
     )
   }
 
@@ -400,6 +422,19 @@ function ActionCenter({
           onClick={() => handleRefreshRun(item)}
         >
           {busy ? '刷新中…' : '刷新状态'}
+        </button>
+      )
+    }
+
+    if (item.automationId) {
+      buttons.push(
+        <button
+          key="run-automation"
+          type="button"
+          disabled={busy}
+          onClick={() => handleRunAutomation(item)}
+        >
+          {busy ? '派发中…' : item.automationEditable ? '立即运行' : '试跑重试'}
         </button>
       )
     }
@@ -679,7 +714,9 @@ function ActionCenter({
                                     }
                                   : item.runbookId
                                     ? { runbookId: item.runbookId }
-                                    : null
+                                    : item.marketTab
+                                      ? { marketTab: item.marketTab }
+                                      : null
                               )
                         }
                       >
@@ -842,11 +879,18 @@ function ActionCenter({
                           ? onRefresh()
                           : onNavigate(
                               item.action,
-                              item.taskId
-                                ? { taskId: item.taskId, section: item.section }
-                                : item.runbookId
-                                  ? { runbookId: item.runbookId }
-                                  : null
+                              item.automationId
+                                ? { automationId: item.automationId }
+                                : item.taskId
+                                  ? {
+                                      taskId: item.taskId,
+                                      section: item.section,
+                                    }
+                                  : item.runbookId
+                                    ? { runbookId: item.runbookId }
+                                    : item.marketTab
+                                      ? { marketTab: item.marketTab }
+                                      : null
                             )
                       }
                     >

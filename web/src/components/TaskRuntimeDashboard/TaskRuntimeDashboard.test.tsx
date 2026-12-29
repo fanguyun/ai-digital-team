@@ -224,4 +224,76 @@ describe('TaskRuntimeDashboard workspace project filter', () => {
       }
     }
   })
+
+  it('shows local agent projects from projectCounts in workspace rail and filters by local:* key', async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth'
+    )
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      value: 1400,
+    })
+    ;(useQuery as jest.Mock).mockReturnValue({
+      loading: false,
+      error: undefined,
+      refetch: jest.fn(),
+      data: {
+        taskRuns: {
+          edges: [],
+          pageInfo: { hasNextPage: false, endCursor: null },
+          totalCount: 5,
+          statusCounts: [],
+          platformCounts: [{ key: 'antigravity', count: 5, runningCount: 1 }],
+          projectCounts: [
+            {
+              key: 'digital-team',
+              label: '个人数字团队',
+              count: 2,
+              runningCount: 0,
+            },
+            {
+              key: 'local:game-official-website',
+              label: 'game-official-website',
+              count: 3,
+              runningCount: 1,
+            },
+          ],
+        },
+        runtimeHealth: {
+          database: { status: 'UP', message: null },
+          realtime: { status: 'UP', message: null },
+          serverTime: '2026-12-29T00:00:00.000Z',
+        },
+        workspaceProjects: [
+          { id: 'p1', key: 'digital-team', name: '个人数字团队' },
+        ],
+      },
+    })
+
+    try {
+      render(<TaskRuntimeDashboard />)
+      const localBtn = screen.getByRole('button', {
+        name: /game-official-website/,
+      })
+      expect(localBtn).toBeInTheDocument()
+      fireEvent.click(localBtn)
+      await waitFor(() => {
+        const calls = (useQuery as jest.Mock).mock.calls
+        const lastOptions = calls[calls.length - 1][1]
+        expect(lastOptions.variables).toMatchObject({
+          filter: { projectKey: 'local:game-official-website' },
+          skip: 0,
+        })
+      })
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'clientWidth',
+          originalDescriptor
+        )
+      }
+    }
+  })
 })

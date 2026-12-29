@@ -23,7 +23,10 @@ import {
   writeVaultFile,
 } from 'src/lib/artifactVault'
 import { acquireMutationLock, db, lockTaskRun } from 'src/lib/db'
-import { findSessionSnapshot } from 'src/lib/deepseekSessionSync'
+import {
+  buildLocalProjectIdentity,
+  findSessionSnapshot,
+} from 'src/lib/deepseekSessionSync'
 import {
   buildTaskBranchName,
   buildTaskWorktreePath,
@@ -933,6 +936,10 @@ export const dispatchTask = async ({
   retryEnvironment = false,
   resumeSessionIdOverride,
   cwdOverride,
+  continuedFromSessionId,
+  preserveUnregisteredProject = false,
+  originProjectKey,
+  originProjectName,
 }: {
   id: string
   tool?: string
@@ -944,6 +951,10 @@ export const dispatchTask = async ({
   retryEnvironment?: boolean
   resumeSessionIdOverride?: string | null
   cwdOverride?: string | null
+  continuedFromSessionId?: string | null
+  preserveUnregisteredProject?: boolean
+  originProjectKey?: string | null
+  originProjectName?: string | null
   /** 本轮修改要求独立保存，不占用验收意见。 */
   note?: string | null
 }) => {
@@ -1079,6 +1090,10 @@ export const dispatchTask = async ({
       },
     },
   })
+  const cleanContinuedFrom =
+    typeof continuedFromSessionId === 'string' && continuedFromSessionId.trim()
+      ? continuedFromSessionId.trim()
+      : null
   const request = saved || {
     tool,
     mode: runMode,
@@ -1090,6 +1105,9 @@ export const dispatchTask = async ({
     originalStatus: row.status,
     submittedAt: new Date().toISOString(),
     ...(confirmationRunId ? { confirmationRunId } : {}),
+    ...(cleanContinuedFrom
+      ? { continuedFromSessionId: cleanContinuedFrom }
+      : {}),
   }
   // JSON 快照保存续接依据和确认范围，不保存完整提示词、会话或文件正文。
   const requestJson = JSON.parse(JSON.stringify(request))
@@ -1124,6 +1142,22 @@ export const dispatchTask = async ({
     existsSync(cwdOverride.trim())
       ? path.resolve(cwdOverride.trim())
       : null
+  const localCwdProject =
+    !row.projectId && resolvedCwdOverride
+      ? buildLocalProjectIdentity(resolvedCwdOverride, null)
+      : null
+  const keepUnregistered =
+    !row.projectId &&
+    (Boolean(resolvedCwdOverride) || preserveUnregisteredProject)
+  const runProjectKey = keepUnregistered
+    ? originProjectKey?.trim() || localCwdProject?.projectKey || null
+    : project.key
+  const runProjectName = keepUnregistered
+    ? originProjectName?.trim() || localCwdProject?.projectName || null
+    : project.name
+  const shouldAttachProjectId = Boolean(
+    project.id && !row.projectId && !keepUnregistered
+  )
   const targetRepoRoot = resolvedCwdOverride || project.repoPath || repoRoot
   const hasGitDir = existsSync(path.join(targetRepoRoot, '.git'))
   const usesWorktree =
@@ -1297,7 +1331,7 @@ export const dispatchTask = async ({
         status: STATUS.DISPATCHED,
         ...(runMode === 'plan' ? { planPath: null } : {}),
         ...(revisionNote ? { planNote: revisionNote } : {}),
-        ...(project.id && !row.projectId ? { projectId: project.id } : {}),
+        ...(shouldAttachProjectId ? { projectId: project.id } : {}),
         completedAt: null,
         reviewedAt: null,
         reviewNote: null,
@@ -1318,10 +1352,11 @@ export const dispatchTask = async ({
         logPath: logRelative,
         mode: runMode,
         dispatchContext: requestJson,
-        projectKey: project.key,
-        projectName: project.name,
+        projectKey: runProjectKey,
+        projectName: runProjectName,
         worktreePath: usesWorktree
-          ? row.worktreePath || buildTaskWorktreePath(project.key, row.id)
+          ? row.worktreePath ||
+            buildTaskWorktreePath(runProjectKey || project.key, row.id)
           : null,
         branchName: usesWorktree
           ? row.branchName || buildTaskBranchName(row.id)

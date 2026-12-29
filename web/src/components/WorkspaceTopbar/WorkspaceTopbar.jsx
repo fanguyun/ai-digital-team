@@ -50,8 +50,8 @@ export const WORKSPACE_VIEW_META = {
     description: '按周期汇总团队交付、贡献与成本统计',
   },
   market: {
-    label: '插件市场',
-    description: '浏览、更新与管理岗位 Skill 能力',
+    label: '插件与 Skill',
+    description: '查看各本地 Agent 已安装的插件，并浏览、更新与管理岗位 Skill',
   },
   apps: {
     label: '应用中心',

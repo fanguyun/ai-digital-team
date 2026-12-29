@@ -34,6 +34,9 @@ export const schema = gql`
     lastRunStatus: String
     lastRunId: ID
     lastTaskId: ID
+    expectedLastRunAt: DateTime
+    alertKind: String
+    alertMessage: String
     targetThreadId: String
     cwdPath: String
     configPath: String

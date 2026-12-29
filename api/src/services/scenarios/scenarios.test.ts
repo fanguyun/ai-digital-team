@@ -1611,4 +1611,92 @@ describe('scenarios service', () => {
       spy.mockRestore()
     }
   })
+
+  it('deduplicates continued AGY runs sharing the same taskId and continuedFromSessionId', async () => {
+    const t1 = new Date('2026-12-29T01:00:00.000Z')
+    const t2 = new Date('2026-12-29T02:00:00.000Z')
+    ;(db.scenario.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.taskRun.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'run-agy-cli',
+        title: 'Banner 兼容修复',
+        platform: 'antigravity',
+        externalReference: 'task:run-agy-cli:cli-sess-2',
+        primaryAgent: 'main-agent',
+        status: 'RUNNING',
+        summary: '执行中',
+        taskId: 'task-banner-1',
+        projectKey: 'local:game-master-console',
+        projectName: 'game-master-console',
+        dispatchContext: { continuedFromSessionId: 'desktop-sess-1' },
+        startedAt: t2,
+        updatedAt: t2,
+        task: { projectId: null },
+      },
+      {
+        id: 'run-agy-desktop',
+        title: 'Banner 兼容修复',
+        platform: 'antigravity',
+        externalReference: 'agy-task:desktop-sess-1',
+        primaryAgent: 'main-agent',
+        status: 'COMPLETED',
+        summary: 'Antigravity',
+        taskId: 'task-banner-1',
+        projectKey: 'local:game-master-console',
+        projectName: 'game-master-console',
+        dispatchContext: null,
+        startedAt: t1,
+        updatedAt: t1,
+        task: { projectId: null },
+      },
+    ])
+
+    const spy = jest
+      .spyOn(localAgentState, 'loadAllNativeAgentStates')
+      .mockReturnValueOnce({
+        codex: { projects: [], threads: [] },
+        dsh: { projects: [], threads: [] },
+        antigravity: {
+          projects: [],
+          threads: [
+            {
+              platform: 'antigravity',
+              sessionId: 'desktop-sess-1',
+              title: 'Banner 兼容修复',
+              summary: 'Antigravity',
+              cwdPath: '/Users/fan/game-master-console',
+              projectPath: '/Users/fan/game-master-console',
+              projectName: 'game-master-console',
+              status: 'COMPLETED',
+              startedAt: t1,
+              updatedAt: t1,
+              turnCount: 2,
+              inputTokens: null,
+              outputTokens: null,
+              cachedTokens: null,
+              totalTokens: null,
+              nativeOrder: 0,
+            },
+          ],
+        },
+      })
+
+    try {
+      const ws = await scenarioWorkspace()
+      const proj = ws.projectThreads.find(
+        (p) => p.projectKey === 'game-master-console'
+      )
+      expect(proj?.threads).toHaveLength(1)
+      expect(proj?.threads[0]).toMatchObject({
+        runId: 'run-agy-cli',
+        taskId: 'task-banner-1',
+        status: 'RUNNING',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

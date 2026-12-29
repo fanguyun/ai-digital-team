@@ -103,6 +103,7 @@ export const QUERY = gql`
       }
       projectCounts {
         key
+        label
         count
         runningCount
       }
@@ -285,6 +286,7 @@ type StatusCount = {
 
 type FacetCount = {
   key: string
+  label?: string | null
   count: number
   runningCount: number
 }
@@ -497,6 +499,49 @@ const ActivityView = ({
     () => new Map(projectCounts.map((entry) => [entry.key, entry])),
     [projectCounts]
   )
+  const mergedProjects = useMemo(() => {
+    const list: Array<{
+      key: string
+      name: string
+      isManaged: boolean
+    }> = []
+    const seen = new Set<string>()
+    for (const project of projects) {
+      if (!project?.key || seen.has(project.key)) continue
+      seen.add(project.key)
+      list.push({
+        key: project.key,
+        name: project.name || project.key,
+        isManaged: true,
+      })
+    }
+    const localEntries = projectCounts
+      .filter((entry) => entry?.key && !seen.has(entry.key))
+      .sort(
+        (left, right) =>
+          right.count - left.count ||
+          (left.label || left.key).localeCompare(
+            right.label || right.key,
+            'zh-CN'
+          )
+      )
+    for (const entry of localEntries) {
+      seen.add(entry.key)
+      list.push({
+        key: entry.key,
+        name: entry.label || entry.key.replace(/^local:/, ''),
+        isManaged: false,
+      })
+    }
+    if (projectKey && !seen.has(projectKey)) {
+      list.push({
+        key: projectKey,
+        name: projectKey.replace(/^local:/, ''),
+        isManaged: false,
+      })
+    }
+    return list
+  }, [projects, projectCounts, projectKey])
   const allPlatformTotal = useMemo(
     () => platformCounts.reduce((sum, entry) => sum + entry.count, 0),
     [platformCounts]
@@ -634,10 +679,10 @@ const ActivityView = ({
             </div>
           </section>
 
-          {projects.length > 0 && (
+          {mergedProjects.length > 0 && (
             <section className="runtime-facet-group">
               <h3 className="runtime-facet-heading">工作区</h3>
-              <div className="runtime-facet-list">
+              <div className="runtime-facet-list is-projects">
                 <button
                   type="button"
                   className={`runtime-facet-item${!projectKey ? ' active' : ''}`}
@@ -647,14 +692,18 @@ const ActivityView = ({
                   <span className="runtime-facet-label">全部项目</span>
                   {renderFacetMeta(allProjectTotal, allProjectRunning)}
                 </button>
-                {projects.map((project) => {
+                {mergedProjects.map((project) => {
                   const stat = projectCountMap.get(project.key)
                   return (
                     <button
                       type="button"
                       key={project.key}
                       className={`runtime-facet-item${projectKey === project.key ? ' active' : ''}`}
-                      title={project.name}
+                      title={
+                        project.isManaged
+                          ? project.name
+                          : `${project.name}（本地 Agent 项目）`
+                      }
                       onClick={() => onProjectKeyChange(project.key)}
                     >
                       <Folder size={13} aria-hidden="true" />
@@ -704,7 +753,7 @@ const ActivityView = ({
               onChange={(event) => onSearchInputChange(event.target.value)}
             />
           </label>
-          {!showFacetRail && projects.length > 0 && (
+          {!showFacetRail && mergedProjects.length > 0 && (
             <Select
               allowClear
               aria-label="筛选工作区项目"
@@ -712,7 +761,7 @@ const ActivityView = ({
               style={{ minWidth: 168 }}
               value={projectKey}
               onChange={(value) => onProjectKeyChange(value || null)}
-              options={projects.map((project) => ({
+              options={mergedProjects.map((project) => ({
                 value: project.key,
                 label: project.name,
               }))}
