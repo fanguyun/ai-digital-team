@@ -19,9 +19,11 @@ const {
   DEFAULT_WEB_PORT,
   prepareWorkspace,
   resolveDataRoot,
+  resolveDevServerConfig,
   resolveLogPath,
   resolvePorts,
   resolveRuntimeRoot,
+  resolveSharedDesktopDataRoot,
 } = require('./paths.cjs')
 
 const workspaceFixture = (context) => {
@@ -166,5 +168,93 @@ test('resolves packaged runtime and user data separately', () => {
   assert.equal(
     resolveLogPath(userDataPath),
     `${userDataPath}/logs/desktop-api.log`
+  )
+})
+
+test('resolveSharedDesktopDataRoot follows override, sqlite db, legacy dir, and fallback order', () => {
+  const appDataPath = '/Users/fan/Library/Application Support'
+  assert.equal(
+    resolveSharedDesktopDataRoot({
+      appDataPath,
+      productName: 'Flock',
+      env: { PDT_DATA_DIR: '/custom/pdt-data' },
+      exists: () => true,
+    }),
+    path.resolve('/custom/pdt-data')
+  )
+
+  assert.equal(
+    resolveSharedDesktopDataRoot({
+      appDataPath,
+      productName: 'Flock',
+      env: {},
+      exists: (target) =>
+        target === path.join(appDataPath, 'WingCrew', 'pdt.sqlite') ||
+        target === path.join(appDataPath, '个人数字团队'),
+    }),
+    path.join(appDataPath, 'WingCrew')
+  )
+
+  assert.equal(
+    resolveSharedDesktopDataRoot({
+      appDataPath,
+      productName: 'Flock',
+      env: {},
+      exists: (target) => target === path.join(appDataPath, '个人数字团队'),
+    }),
+    path.join(appDataPath, '个人数字团队')
+  )
+
+  assert.equal(
+    resolveSharedDesktopDataRoot({
+      appDataPath,
+      productName: 'Flock',
+      env: {},
+      exists: () => false,
+    }),
+    path.join(appDataPath, 'Flock')
+  )
+})
+
+test('resolveDevServerConfig validates local URLs and derives default ports', () => {
+  assert.equal(resolveDevServerConfig({}), null)
+
+  assert.deepEqual(
+    resolveDevServerConfig({
+      FLOCK_DEV_WEB_URL: 'http://127.0.0.1:8900/some-path',
+      FLOCK_DEV_API_URL: 'http://localhost:8901/graphql',
+    }),
+    {
+      webUrl: 'http://127.0.0.1:8900',
+      apiUrl: 'http://localhost:8901',
+      ports: { web: 8900, api: 8901 },
+    }
+  )
+
+  assert.deepEqual(
+    resolveDevServerConfig({
+      FLOCK_DEV_WEB_URL: 'http://127.0.0.1:8900',
+    }),
+    {
+      webUrl: 'http://127.0.0.1:8900',
+      apiUrl: 'http://127.0.0.1:8901',
+      ports: { web: 8900, api: 8901 },
+    }
+  )
+
+  assert.throws(
+    () =>
+      resolveDevServerConfig({
+        FLOCK_DEV_WEB_URL: 'https://example.com:8900',
+      }),
+    /仅允许连接本机地址/
+  )
+  assert.throws(
+    () =>
+      resolveDevServerConfig({
+        FLOCK_DEV_WEB_URL: 'http://127.0.0.1:8900',
+        FLOCK_DEV_API_URL: 'http://10.0.0.1:8901',
+      }),
+    /仅允许连接本机地址/
   )
 })

@@ -29,7 +29,6 @@
   flex-wrap: wrap;
 }
 .ao-modes,
-.ao-tools select,
 .ao-camera,
 .ao-roster {
   background: var(--surface);
@@ -53,12 +52,8 @@
   padding: 7px 12px;
   font-weight: 550;
 }
-.ao-tools select {
-  padding: 0 12px;
-  font: inherit;
-  color: inherit;
-  height: 40px;
-  cursor: pointer;
+.ao-scene-select {
+  min-width: 124px;
 }
 .ao-modes button:hover,
 .ao-camera button:hover,

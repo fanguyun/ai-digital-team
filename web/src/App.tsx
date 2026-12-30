@@ -18,6 +18,9 @@ import { ThemeProvider } from 'src/theme'
 
 import './index.css'
 import './styles/workspace-polish.css'
+import './styles/markdown-math.css'
+import './styles/runtime-facet.css'
+import './styles/automation-history.css'
 
 dayjs.locale('zh-cn')
 

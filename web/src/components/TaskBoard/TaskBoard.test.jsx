@@ -749,3 +749,27 @@ it('switches between active and archived views and supports archiving and deleti
     expect(capturedVariables.at(-1)).toMatchObject({ archivedOnly: true })
   })
 })
+
+it('defaults to today time filter and clears range when switching to all', async () => {
+  const capturedVariables = []
+  useQuery.mockImplementation((query, options) => {
+    const operation = query.definitions[0].name.value
+    const refetch = jest.fn().mockResolvedValue({ data: {} })
+    if (operation === 'Tasks') {
+      capturedVariables.push(options?.variables || {})
+      return { data: { tasks: [] }, refetch }
+    }
+    return { data: {}, refetch }
+  })
+
+  render(<TaskBoard />)
+
+  await waitFor(() => {
+    expect(capturedVariables[0]?.from).toBeTruthy()
+  })
+
+  fireEvent.click(screen.getByText('全部'))
+  await waitFor(() => {
+    expect(capturedVariables.at(-1)?.from).toBeUndefined()
+  })
+})

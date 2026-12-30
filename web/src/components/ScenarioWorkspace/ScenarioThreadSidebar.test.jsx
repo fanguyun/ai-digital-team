@@ -228,6 +228,8 @@ describe('ScenarioThreadSidebar', () => {
   })
 
   it('filters standalone threads and project groups by selected local agent', () => {
+    // No "全部" tab; defaults to first agent (Codex) even if legacy 'all' was stored
+    window.localStorage.setItem('pdt-sidebar-agent-filter', 'all')
     render(
       <ScenarioThreadSidebar
         activeThreadKey=""
@@ -302,8 +304,12 @@ describe('ScenarioThreadSidebar', () => {
       />
     )
 
-    // Filter to Codex
-    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }))
+    // Defaults to Codex and hides "全部"
+    expect(screen.queryByRole('tab', { name: '全部' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Codex' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
     expect(screen.getByText('Codex 独立对话')).toBeInTheDocument()
     expect(screen.queryByText('DSH 独立对话')).not.toBeInTheDocument()
     expect(screen.getByText('个人数字团队')).toBeInTheDocument()
@@ -330,13 +336,6 @@ describe('ScenarioThreadSidebar', () => {
         name: '在 game-master-console 下新开线程',
       })
     ).not.toBeInTheDocument()
-
-    // Restore All
-    fireEvent.click(screen.getByRole('tab', { name: '全部' }))
-    expect(screen.getByText('Codex 独立对话')).toBeInTheDocument()
-    expect(screen.getByText('DSH 独立对话')).toBeInTheDocument()
-    expect(screen.getByText('个人数字团队')).toBeInTheDocument()
-    expect(screen.getByText('game-master-console')).toBeInTheDocument()
   })
 
   it('shows empty projects matching agent platforms, keeps projects collapsed by default, and adopts discovered projects', () => {
@@ -404,7 +403,10 @@ describe('ScenarioThreadSidebar', () => {
     expect(screen.queryByText('会话 3')).not.toBeInTheDocument()
     expect(screen.queryByText('会话 4')).not.toBeInTheDocument()
 
-    // One-click adopt discovered local project
+    // Local project supports direct new thread creation AND one-click adopt
+    fireEvent.click(
+      screen.getByRole('button', { name: '在 本地项目1 下新开线程' })
+    )
     fireEvent.click(
       screen.getByRole('button', { name: '纳管项目 本地项目1 为工作区' })
     )

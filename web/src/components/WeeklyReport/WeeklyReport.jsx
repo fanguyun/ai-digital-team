@@ -394,7 +394,7 @@ const WeeklyReport = ({ onOpenSidebar }) => {
         <Alert
           type="error"
           showIcon
-          message="总结生成失败"
+          title="总结生成失败"
           description={error.message}
         />
       )}

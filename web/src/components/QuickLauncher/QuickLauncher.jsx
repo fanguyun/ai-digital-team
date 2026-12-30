@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { Select } from 'antd'
 import {
   ArrowRight,
   ClipboardPaste,
@@ -809,21 +810,25 @@ const QuickLauncher = ({
       </div>
 
       <div className="quick-launcher-toolbar">
-        <label className="quick-launcher-project">
+        <div className="quick-launcher-project">
           <span>项目</span>
-          <select
+          <Select
+            size="small"
+            variant="borderless"
+            popupMatchSelectWidth={false}
             aria-label="目标项目"
-            value={projectId}
-            onChange={(event) => handleSelectProject(event.target.value)}
-          >
-            <option value="">当前团队默认目录</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            value={projectId || ''}
+            onChange={(value) => handleSelectProject(value || '')}
+            style={{ minWidth: 128, maxWidth: 220 }}
+            options={[
+              { value: '', label: '当前团队默认目录' },
+              ...projects.map((project) => ({
+                value: project.id,
+                label: project.name,
+              })),
+            ]}
+          />
+        </div>
 
         <button
           type="button"
@@ -946,60 +951,63 @@ const QuickLauncher = ({
             ) : (
               <div className="quick-launcher-runbook-form">
                 <div className="quick-launcher-runbook-grid">
-                  <label>
+                  <div className="quick-launcher-runbook-field">
                     <span>集群</span>
-                    <select
+                    <Select
+                      size="small"
+                      popupMatchSelectWidth={false}
                       aria-label="快捷集群预设"
-                      value={activeRbPreset?.key || ''}
-                      onChange={(event) => {
-                        setRbPresetKey(event.target.value)
+                      value={activeRbPreset?.key || undefined}
+                      onChange={(value) => {
+                        setRbPresetKey(value || '')
                         setRbNamespace('')
                         setRbAppName('')
                         setRbConfirmRun(null)
                       }}
-                    >
-                      {opsPresets.map((preset) => (
-                        <option key={preset.key} value={preset.key}>
-                          {preset.name} ({preset.env})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
+                      style={{ width: '100%' }}
+                      options={opsPresets.map((preset) => ({
+                        value: preset.key,
+                        label: `${preset.name} (${preset.env})`,
+                      }))}
+                    />
+                  </div>
+                  <div className="quick-launcher-runbook-field">
                     <span>命名空间</span>
-                    <select
+                    <Select
+                      size="small"
+                      popupMatchSelectWidth={false}
                       aria-label="快捷命名空间"
-                      value={activeRbNamespace?.name || ''}
-                      onChange={(event) => {
-                        setRbNamespace(event.target.value)
+                      value={activeRbNamespace?.name || undefined}
+                      onChange={(value) => {
+                        setRbNamespace(value || '')
                         setRbAppName('')
                         setRbConfirmRun(null)
                       }}
-                    >
-                      {rbNamespaces.map((ns) => (
-                        <option key={ns.name} value={ns.name}>
-                          {ns.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
+                      style={{ width: '100%' }}
+                      options={rbNamespaces.map((ns) => ({
+                        value: ns.name,
+                        label: ns.name,
+                      }))}
+                    />
+                  </div>
+                  <div className="quick-launcher-runbook-field">
                     <span>应用</span>
-                    <select
+                    <Select
+                      size="small"
+                      popupMatchSelectWidth={false}
                       aria-label="快捷应用"
-                      value={activeRbApp?.name || ''}
-                      onChange={(event) => {
-                        setRbAppName(event.target.value)
+                      value={activeRbApp?.name || undefined}
+                      onChange={(value) => {
+                        setRbAppName(value || '')
                         setRbConfirmRun(null)
                       }}
-                    >
-                      {rbApps.map((app) => (
-                        <option key={app.name} value={app.name}>
-                          {app.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      style={{ width: '100%' }}
+                      options={rbApps.map((app) => ({
+                        value: app.name,
+                        label: app.name,
+                      }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="quick-launcher-runbook-extra">
@@ -1019,19 +1027,23 @@ const QuickLauncher = ({
                     </label>
                   )}
                   {parsed.runbookKey === 'k8s-log-analysis' && (
-                    <label>
+                    <div className="quick-launcher-runbook-field">
                       <span>时间窗口</span>
-                      <select
+                      <Select
+                        size="small"
+                        popupMatchSelectWidth={false}
                         aria-label="快捷日志时间窗口"
                         value={rbSince}
-                        onChange={(event) => setRbSince(event.target.value)}
-                      >
-                        <option value="15m">近 15 分钟</option>
-                        <option value="1h">近 1 小时</option>
-                        <option value="6h">近 6 小时</option>
-                        <option value="24h">近 24 小时</option>
-                      </select>
-                    </label>
+                        onChange={(value) => setRbSince(value)}
+                        style={{ width: '100%' }}
+                        options={[
+                          { value: '15m', label: '近 15 分钟' },
+                          { value: '1h', label: '近 1 小时' },
+                          { value: '6h', label: '近 6 小时' },
+                          { value: '24h', label: '近 24 小时' },
+                        ]}
+                      />
+                    </div>
                   )}
                   <button
                     type="button"

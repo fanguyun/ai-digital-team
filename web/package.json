@@ -27,11 +27,14 @@
     "@uiw/react-codemirror": "^4.25.15",
     "@uiw/react-md-editor": "^4",
     "antd": "^6.6.6",
+    "katex": "^0.19.5",
     "lucide-react": "0.468.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
     "@cedarjs/vite": "7.1.0",

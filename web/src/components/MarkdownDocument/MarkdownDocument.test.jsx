@@ -1,9 +1,14 @@
 import { fireEvent, render, screen } from '@cedarjs/testing/web'
 
+let lastMarkdownProps = null
 jest.mock('remark-gfm', () => () => null)
+jest.mock('remark-math', () => () => null)
+jest.mock('rehype-katex', () => () => null)
+jest.mock('katex/dist/katex.min.css', () => ({}))
 jest.mock('react-markdown', () => ({
   __esModule: true,
-  default: ({ children, components = {} }) => {
+  default: ({ children, components = {}, remarkPlugins, rehypePlugins }) => {
+    lastMarkdownProps = { remarkPlugins, rehypePlugins }
     const text = String(children || '')
     const codeMatch = text.match(/^```([a-z0-9_+-]*)\n([\s\S]*?)\n```$/i)
     if (codeMatch) {
@@ -69,6 +74,14 @@ describe('MarkdownDocument', () => {
       'const a = 1\nconst b = 2'
     )
     expect(screen.getByText('已复制')).toBeInTheDocument()
+  })
+
+  it('enables remark-math and rehype-katex plugins for inline and block formulas', () => {
+    const md =
+      '行内 $E=mc^2$ 与块级 $$D \\longrightarrow S \\longrightarrow R$$'
+    render(<MarkdownDocument content={md} toggle={false} />)
+    expect(lastMarkdownProps?.remarkPlugins).toHaveLength(2)
+    expect(lastMarkdownProps?.rehypePlugins).toHaveLength(1)
   })
 
   it('collapses long code blocks over 24 lines and toggles expansion', () => {

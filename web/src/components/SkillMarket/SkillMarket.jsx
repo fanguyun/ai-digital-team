@@ -381,7 +381,7 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
         <Alert
           style={{ marginTop: 16 }}
           type={notice.type}
-          message={notice.message}
+          title={notice.message}
           showIcon
           closable
           onClose={() => setNotice(null)}
@@ -425,7 +425,7 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
             <Typography.Text>正在读取已安装插件…</Typography.Text>
           )}
           {error && !plugins.length && (
-            <Alert type="error" showIcon message="暂时无法读取已安装插件。" />
+            <Alert type="error" showIcon title="暂时无法读取已安装插件。" />
           )}
 
           <div className="skill-market-grid">
@@ -519,7 +519,7 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
             <Typography.Text>正在读取已安装技能…</Typography.Text>
           )}
           {error && !skills.length && (
-            <Alert type="error" showIcon message="暂时无法读取已安装技能。" />
+            <Alert type="error" showIcon title="暂时无法读取已安装技能。" />
           )}
 
           <div className="skill-market-grid">

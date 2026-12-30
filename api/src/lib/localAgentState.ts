@@ -843,3 +843,144 @@ export const findNativeAgentSession = (
     }) ?? null
   )
 }
+
+export type ResolvedLocalAgentProject = {
+  projectId: string
+  projectKey: string
+  projectName: string
+  rootPath: string | null
+  platforms: LocalAgentPlatform[]
+}
+
+export const slugifyLocalProject = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'workspace'
+
+export const collectDiscoveredLocalProjects = (
+  registeredRepoPaths: string[] = [],
+  nativeStates = loadAllNativeAgentStates()
+): ResolvedLocalAgentProject[] => {
+  const normalizedRegistered = registeredRepoPaths
+    .map((repoPath) => normalizeDirPath(repoPath))
+    .filter(Boolean)
+
+  const isRegisteredPath = (dirPath: string | null | undefined): boolean => {
+    const normalized = normalizeDirPath(dirPath)
+    if (!normalized) return false
+    return normalizedRegistered.some(
+      (root) =>
+        normalized === root || normalized.startsWith(`${root}${path.sep}`)
+    )
+  }
+
+  const buckets = new Map<
+    string,
+    {
+      projectId: string
+      projectKey: string
+      projectName: string
+      rootPath: string | null
+      platforms: Set<LocalAgentPlatform>
+    }
+  >()
+  const keyById = new Map<string, string>()
+
+  const registerBucket = (opts: {
+    projectKey: string
+    projectName: string
+    rootPath?: string | null
+    platform: LocalAgentPlatform
+  }) => {
+    const normalizedRoot = normalizeDirPath(opts.rootPath)
+    if (normalizedRoot && isRegisteredPath(normalizedRoot)) return
+    const idBase = `local:${slugifyLocalProject(opts.projectKey)}`
+    const mapKey = normalizedRoot
+      ? `path:${normalizedRoot.toLowerCase()}`
+      : keyById.get(idBase) || idBase
+    let bucket = buckets.get(mapKey)
+    if (!bucket) {
+      let uniqueId = idBase
+      if (keyById.has(uniqueId) && keyById.get(uniqueId) !== mapKey) {
+        let suffix = 2
+        while (keyById.has(`${idBase}-${suffix}`)) suffix += 1
+        uniqueId = `${idBase}-${suffix}`
+      }
+      bucket = {
+        projectId: uniqueId,
+        projectKey: opts.projectKey,
+        projectName: opts.projectName,
+        rootPath: normalizedRoot || null,
+        platforms: new Set<LocalAgentPlatform>(),
+      }
+      buckets.set(mapKey, bucket)
+      keyById.set(uniqueId, mapKey)
+    }
+    bucket.platforms.add(opts.platform)
+  }
+
+  const allProjects = [
+    ...nativeStates.codex.projects,
+    ...nativeStates.dsh.projects,
+    ...nativeStates.antigravity.projects,
+  ]
+  const allThreads = [
+    ...nativeStates.codex.threads,
+    ...nativeStates.dsh.threads,
+    ...nativeStates.antigravity.threads,
+  ]
+
+  for (const np of allProjects) {
+    const baseKey = path.basename(np.rootPath) || np.name
+    registerBucket({
+      projectKey: baseKey,
+      projectName: np.name || baseKey,
+      rootPath: np.rootPath,
+      platform: np.platform,
+    })
+  }
+
+  for (const nt of allThreads) {
+    if (!nt.projectPath) continue
+    const baseKey =
+      path.basename(nt.projectPath) || nt.projectName || 'workspace'
+    registerBucket({
+      projectKey: baseKey,
+      projectName: nt.projectName || baseKey,
+      rootPath: nt.projectPath,
+      platform: nt.platform,
+    })
+  }
+
+  return [...buckets.values()].map((entry) => ({
+    projectId: entry.projectId,
+    projectKey: entry.projectKey,
+    projectName: entry.projectName,
+    rootPath: entry.rootPath,
+    platforms: [...entry.platforms],
+  }))
+}
+
+export const findNativeLocalProjectById = (
+  localProjectId: string,
+  registeredRepoPaths: string[] = [],
+  nativeStates?: ReturnType<typeof loadAllNativeAgentStates>
+): ResolvedLocalAgentProject | null => {
+  const targetId = String(localProjectId || '').trim()
+  if (!targetId.startsWith('local:')) return null
+
+  const filtered = collectDiscoveredLocalProjects(
+    registeredRepoPaths,
+    nativeStates
+  )
+  const directHit = filtered.find((entry) => entry.projectId === targetId)
+  if (directHit) return directHit
+
+  if (registeredRepoPaths.length > 0) {
+    const unfiltered = collectDiscoveredLocalProjects([], nativeStates)
+    return unfiltered.find((entry) => entry.projectId === targetId) ?? null
+  }
+
+  return null
+}

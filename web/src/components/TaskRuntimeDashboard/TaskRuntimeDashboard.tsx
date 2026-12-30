@@ -1,3 +1,4 @@
+import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Pagination, Segmented, Select } from 'antd'
@@ -306,6 +307,27 @@ type DashboardData = {
 
 const PAGE_SIZE = 20
 const FACET_RAIL_THRESHOLD = 1160
+const FACET_WIDTH_STORAGE_KEY = 'flock.runtimeFacetRail.width'
+const FACET_DEFAULT_WIDTH = 272
+const FACET_MIN_WIDTH = 220
+const FACET_MAX_WIDTH = 400
+
+const loadRuntimeFacetWidth = (fallback = FACET_DEFAULT_WIDTH) => {
+  if (typeof window === 'undefined') return fallback
+  try {
+    const raw = Number(window.localStorage.getItem(FACET_WIDTH_STORAGE_KEY))
+    if (
+      Number.isFinite(raw) &&
+      raw >= FACET_MIN_WIDTH &&
+      raw <= FACET_MAX_WIDTH
+    ) {
+      return raw
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback
+}
 const SEARCH_DEBOUNCE_MS = 300
 const SUBSCRIPTION_DEBOUNCE_MS = 700
 
@@ -457,7 +479,65 @@ const ActivityView = ({
   const prevWideRef = useRef<boolean | null>(null)
   const [isWideShell, setIsWideShell] = useState(false)
   const [railUserCollapsed, setRailUserCollapsed] = useState(false)
+  const [facetWidth, setFacetWidth] = useState(() => loadRuntimeFacetWidth())
+  const [facetDragging, setFacetDragging] = useState(false)
+  const facetDragRef = useRef({ x: 0, width: FACET_DEFAULT_WIDTH })
   const showFacetRail = isWideShell && !railUserCollapsed
+
+  const handleStartFacetResize = (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => {
+    event.preventDefault()
+    facetDragRef.current = { x: event.clientX, width: facetWidth }
+    setFacetDragging(true)
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = Math.max(
+        FACET_MIN_WIDTH,
+        Math.min(
+          FACET_MAX_WIDTH,
+          facetDragRef.current.width +
+            (moveEvent.clientX - facetDragRef.current.x)
+        )
+      )
+      setFacetWidth(next)
+    }
+    const onUp = (upEvent: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      setFacetDragging(false)
+      const finalWidth = Math.max(
+        FACET_MIN_WIDTH,
+        Math.min(
+          FACET_MAX_WIDTH,
+          facetDragRef.current.width +
+            (upEvent.clientX - facetDragRef.current.x)
+        )
+      )
+      setFacetWidth(finalWidth)
+      try {
+        window.localStorage.setItem(
+          FACET_WIDTH_STORAGE_KEY,
+          String(Math.round(finalWidth))
+        )
+      } catch {
+        // ignore storage errors
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const handleResetFacetWidth = () => {
+    setFacetWidth(FACET_DEFAULT_WIDTH)
+    try {
+      window.localStorage.setItem(
+        FACET_WIDTH_STORAGE_KEY,
+        String(FACET_DEFAULT_WIDTH)
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }
   // 线程模式已由服务端完成聚合与分页，直接使用服务端返回的节点，避免本页收缩闪动。
   const groupedTasks = useMemo(() => groupTaskRuns(taskRuns), [taskRuns])
   const displayRows = useMemo(() => {
@@ -614,7 +694,10 @@ const ActivityView = ({
 
   return (
     <div
-      className={`runtime-activity-shell${showFacetRail ? ' has-facet-rail' : ''}`}
+      className={`runtime-activity-shell${showFacetRail ? ' has-facet-rail' : ''}${facetDragging ? ' is-facet-dragging' : ''}`}
+      style={
+        { '--runtime-facet-width': `${facetWidth}px` } as React.CSSProperties
+      }
       ref={shellRef}
     >
       {showFacetRail && (
@@ -680,7 +763,7 @@ const ActivityView = ({
           </section>
 
           {mergedProjects.length > 0 && (
-            <section className="runtime-facet-group">
+            <section className="runtime-facet-group is-projects-group">
               <h3 className="runtime-facet-heading">工作区</h3>
               <div className="runtime-facet-list is-projects">
                 <button
@@ -720,6 +803,15 @@ const ActivityView = ({
               </div>
             </section>
           )}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整快速筛选栏宽度"
+            title="拖拽调整宽度（双击复位）"
+            className={`runtime-facet-resizer${facetDragging ? ' is-dragging' : ''}`}
+            onPointerDown={handleStartFacetResize}
+            onDoubleClick={handleResetFacetWidth}
+          />
         </aside>
       )}
 

@@ -75,11 +75,37 @@ import {
   togglePinThread,
 } from './threadPrefs'
 
+const SCENARIO_SIDEBAR_WIDTH_KEY = 'flock.scenarioSidebar.width'
+const SCENARIO_SIDEBAR_DEFAULT_WIDTH = 288
+const SCENARIO_SIDEBAR_MIN_WIDTH = 220
+const SCENARIO_SIDEBAR_MAX_WIDTH = 420
+
+const loadScenarioSidebarWidth = (
+  fallback = SCENARIO_SIDEBAR_DEFAULT_WIDTH
+) => {
+  if (typeof window === 'undefined') return fallback
+  try {
+    const raw = Number(window.localStorage.getItem(SCENARIO_SIDEBAR_WIDTH_KEY))
+    if (
+      Number.isFinite(raw) &&
+      raw >= SCENARIO_SIDEBAR_MIN_WIDTH &&
+      raw <= SCENARIO_SIDEBAR_MAX_WIDTH
+    ) {
+      return raw
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback
+}
+
 const parseProjectIdFromThreadKey = (threadKey) => {
   const key = String(threadKey || '')
   if (!key.startsWith('project:')) return undefined
   const rest = key.slice('project:'.length)
-  const colonIdx = rest.indexOf(':')
+  const colonIdx = rest.startsWith('local:')
+    ? rest.indexOf(':', 'local:'.length)
+    : rest.indexOf(':')
   return (colonIdx === -1 ? rest : rest.slice(0, colonIdx)) || undefined
 }
 
@@ -571,6 +597,64 @@ const ScenarioWorkspace = ({
   const [workbenchWidth, setWorkbenchWidth] = useState(() =>
     loadWorkbenchWidth(420)
   )
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    loadScenarioSidebarWidth()
+  )
+  const [sidebarDragging, setSidebarDragging] = useState(false)
+  const sidebarDragRef = useRef({ x: 0, width: SCENARIO_SIDEBAR_DEFAULT_WIDTH })
+
+  const handleStartSidebarResize = (event) => {
+    event.preventDefault()
+    sidebarDragRef.current = { x: event.clientX, width: sidebarWidth }
+    setSidebarDragging(true)
+    const onMove = (moveEvent) => {
+      const next = Math.max(
+        SCENARIO_SIDEBAR_MIN_WIDTH,
+        Math.min(
+          SCENARIO_SIDEBAR_MAX_WIDTH,
+          sidebarDragRef.current.width +
+            (moveEvent.clientX - sidebarDragRef.current.x)
+        )
+      )
+      setSidebarWidth(next)
+    }
+    const onUp = (upEvent) => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      setSidebarDragging(false)
+      const finalWidth = Math.max(
+        SCENARIO_SIDEBAR_MIN_WIDTH,
+        Math.min(
+          SCENARIO_SIDEBAR_MAX_WIDTH,
+          sidebarDragRef.current.width +
+            (upEvent.clientX - sidebarDragRef.current.x)
+        )
+      )
+      setSidebarWidth(finalWidth)
+      try {
+        window.localStorage.setItem(
+          SCENARIO_SIDEBAR_WIDTH_KEY,
+          String(Math.round(finalWidth))
+        )
+      } catch {
+        // ignore storage errors
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const handleResetSidebarWidth = () => {
+    setSidebarWidth(SCENARIO_SIDEBAR_DEFAULT_WIDTH)
+    try {
+      window.localStorage.setItem(
+        SCENARIO_SIDEBAR_WIDTH_KEY,
+        String(SCENARIO_SIDEBAR_DEFAULT_WIDTH)
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }
   const [selectedWorkbenchArtifact, setSelectedWorkbenchArtifact] =
     useState(null)
   const [draftThreads, setDraftThreads] = useState([])
@@ -706,6 +790,37 @@ const ScenarioWorkspace = ({
     () => workspaceData?.workspaceProjects || [],
     [workspaceData]
   )
+  const selectableProjects = useMemo(() => {
+    const projectMap = new Map()
+    const threadById = new Map()
+    for (const pt of projectThreads) {
+      if (pt?.projectId) threadById.set(pt.projectId, pt)
+    }
+    for (const p of workspaceProjects) {
+      if (!p?.id) continue
+      const threadMeta = threadById.get(p.id)
+      projectMap.set(p.id, {
+        ...p,
+        rootPath: threadMeta?.rootPath || p.rootPath || null,
+        platforms: threadMeta?.platforms || [],
+        isManaged: true,
+      })
+    }
+    for (const pt of projectThreads) {
+      if (!pt?.projectId || projectMap.has(pt.projectId)) continue
+      projectMap.set(pt.projectId, {
+        id: pt.projectId,
+        key: pt.projectKey,
+        name: pt.projectName,
+        rootPath: pt.rootPath || null,
+        defaultBranch: pt.defaultBranch || '',
+        gitValid: Boolean(pt.gitValid),
+        platforms: pt.platforms || [],
+        isManaged: false,
+      })
+    }
+    return [...projectMap.values()]
+  }, [workspaceProjects, projectThreads])
   const workflowTemplates = useMemo(
     () => workspaceData?.workflowTemplates || [],
     [workspaceData]
@@ -1314,11 +1429,11 @@ const ScenarioWorkspace = ({
   const currentSubtitle = isLocalRunThread
     ? `本机 ${formatToolLabel(activeLocalRun?.platform, true)} 会话${
         activeLocalRun?.projectId
-          ? ` · ${workspaceProjects.find((p) => p.id === activeLocalRun.projectId)?.name || ''}`
+          ? ` · ${selectableProjects.find((p) => p.id === activeLocalRun.projectId)?.name || ''}`
           : ''
       }`
     : thread?.subtitle || activeScenario?.description || '持续对话与受控执行'
-  const activeProject = workspaceProjects.find(
+  const activeProject = selectableProjects.find(
     (p) => p.id === (selectedProjectId || activeLocalRun?.projectId)
   )
   const messages = thread?.messages || []
@@ -1327,13 +1442,19 @@ const ScenarioWorkspace = ({
   return (
     <section
       ref={workspaceRef}
-      className={`scenario-workspace ${inspectorOpen ? '' : 'is-inspector-collapsed'}`}
-      style={{ '--workbench-width': `${workbenchWidth}px` }}
+      className={`scenario-workspace ${inspectorOpen ? '' : 'is-inspector-collapsed'}${sidebarDragging ? ' is-sidebar-dragging' : ''}`}
+      style={{
+        '--workbench-width': `${workbenchWidth}px`,
+        '--scenario-sidebar-width': `${sidebarWidth}px`,
+      }}
       aria-label="场景工作台"
     >
       {/* 左栏：Codex 风格线程列表 + 项目线程树 + 场景模板 */}
       <ScenarioThreadSidebar
         sidebarRef={scenarioSidebarRef}
+        onStartResize={handleStartSidebarResize}
+        onResetResize={handleResetSidebarWidth}
+        sidebarDragging={sidebarDragging}
         activeThreadKey={activeThreadKey}
         onSelectThread={setActiveThreadKey}
         onCreateThread={handleCreateThread}
@@ -1564,7 +1685,7 @@ const ScenarioWorkspace = ({
                       {thread?.greeting || '你好，告诉我你想推进的任务。'}
                     </p>
                     {!activeThreadKey.startsWith('project:') &&
-                      workspaceProjects.length > 0 && (
+                      selectableProjects.length > 0 && (
                         <div className="scenario-greeting-workspace">
                           <span className="scenario-greeting-workspace-label">
                             <FolderGit2 size={14} aria-hidden="true" />
@@ -1582,11 +1703,13 @@ const ScenarioWorkspace = ({
                               setSelectedProjectId(val || null)
                             }
                             style={{ minWidth: 220 }}
-                            options={workspaceProjects.map((p) => ({
+                            options={selectableProjects.map((p) => ({
                               value: p.id,
                               label: p.defaultBranch
                                 ? `${p.name} (${p.defaultBranch})`
-                                : p.name,
+                                : p.isManaged
+                                  ? p.name
+                                  : `${p.name} · 本地`,
                             }))}
                           />
                           {selectedProjectId && (
@@ -1986,13 +2109,13 @@ const ScenarioWorkspace = ({
               isProjectThread={activeThreadKey.startsWith('project:')}
               currentTitle={currentTitle}
               activeProjectName={
-                workspaceProjects.find((p) => p.id === selectedProjectId)
+                selectableProjects.find((p) => p.id === selectedProjectId)
                   ?.name ||
                 thread?.projectName ||
                 ''
               }
               agents={agents}
-              projects={workspaceProjects}
+              projects={selectableProjects}
               workflowTemplates={workflowTemplates}
               quickActions={currentQuickActions}
               tasks={tasks}
@@ -2265,7 +2388,7 @@ const ScenarioWorkspace = ({
       <Drawer
         open={paramDrawerOpen}
         title={`填参运行 · ${currentTitle}`}
-        width={480}
+        size={480}
         onClose={() => setParamDrawerOpen(false)}
         footer={
           <Flex justify="flex-end" gap={8}>
@@ -2381,7 +2504,7 @@ const ScenarioWorkspace = ({
             <Alert
               type="warning"
               showIcon
-              message={
+              title={
                 templateConfig.confirmNotice ||
                 '该场景启用了二次确认护栏，请核对目标与指令内容后再派发。'
               }
@@ -2391,7 +2514,7 @@ const ScenarioWorkspace = ({
               <span>引擎：{formatToolLabel(selectedTool)}</span>
               <span>
                 项目：
-                {workspaceProjects.find((p) => p.id === selectedProjectId)
+                {selectableProjects.find((p) => p.id === selectedProjectId)
                   ?.name ||
                   thread?.projectName ||
                   '未指定'}
@@ -2410,9 +2533,9 @@ const ScenarioWorkspace = ({
         initialTitle={kbDraft?.title || ''}
         initialContent={kbDraft?.content || ''}
         initialProjectKey={
-          workspaceProjects.find((p) => p.id === selectedProjectId)?.key || ''
+          selectableProjects.find((p) => p.id === selectedProjectId)?.key || ''
         }
-        projects={workspaceProjects}
+        projects={selectableProjects}
         sourceType="scenario-reply"
         sourceRef={kbDraft?.sourceRef || activeThreadKey}
         onClose={() => setKbDraft(null)}

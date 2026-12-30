@@ -149,14 +149,9 @@ export const WORKBENCH_KNOWLEDGE_QUERY = gql`
       projectKey
       tags
       excerpt
-      updatedAt
+      content
+      createdAt
     }
-  }
-`
-
-export const WORKBENCH_KNOWLEDGE_CONTENT_QUERY = gql`
-  query WorkbenchKnowledgeNoteContent($path: String!) {
-    localKnowledgeNoteContent(path: $path)
   }
 `
 

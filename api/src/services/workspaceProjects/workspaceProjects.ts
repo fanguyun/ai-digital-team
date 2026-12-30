@@ -9,6 +9,11 @@ import {
   probeGitRepository as probeGitRepo,
   WORKTREE_STATUS,
 } from 'src/lib/gitWorktree'
+import {
+  collectDiscoveredLocalProjects,
+  findNativeLocalProjectById,
+  normalizeDirPath,
+} from 'src/lib/localAgentState'
 import { resolveRepoRoot } from 'src/lib/roleEvaluationDispatch'
 
 const BUILTIN_PROJECT_KEY = 'digital-team'
@@ -114,6 +119,84 @@ export const workspaceProjects = async () => {
     orderBy: [{ isBuiltin: 'desc' }, { createdAt: 'asc' }],
   })
   return Promise.all(rows.map((row) => enrichProject(row)))
+}
+
+export const localAgentProjects = async () => {
+  const registered = await db.workspaceProject.findMany({
+    select: { repoPath: true },
+  })
+  const discovered = collectDiscoveredLocalProjects(
+    registered.map((item) => item.repoPath)
+  )
+  return discovered.map((entry) => ({
+    id: entry.projectId,
+    key: entry.projectKey,
+    name: entry.projectName,
+    rootPath: entry.rootPath,
+    platforms: entry.platforms,
+  }))
+}
+
+export const resolveOrAdoptWorkspaceProjectId = async (
+  projectId?: string | null
+): Promise<string | null> => {
+  const raw = String(projectId || '').trim()
+  if (!raw) return null
+  if (!raw.startsWith('local:')) return raw
+
+  const registered = await db.workspaceProject.findMany({
+    select: { id: true, repoPath: true },
+  })
+  const local = findNativeLocalProjectById(
+    raw,
+    registered.map((item) => item.repoPath)
+  )
+  if (!local?.rootPath) {
+    throw new UserInputError('未找到对应的本地 Agent 项目，请刷新后重试')
+  }
+
+  const normalizedLocal = normalizeDirPath(local.rootPath)
+  let best: { id: string; len: number } | null = null
+  for (const item of registered) {
+    const root = normalizeDirPath(item.repoPath)
+    if (!root) continue
+    if (
+      normalizedLocal === root ||
+      normalizedLocal.startsWith(`${root}${path.sep}`)
+    ) {
+      if (!best || root.length > best.len) {
+        best = { id: item.id, len: root.length }
+      }
+    }
+  }
+  if (best) return best.id
+
+  const probe = await probeGitRepo(local.rootPath)
+  if (!probe.valid) {
+    throw new UserInputError(
+      '该本地目录不是 Git 仓库，请先初始化 Git 或留空项目以使用默认工作区'
+    )
+  }
+
+  const existing = await db.workspaceProject.findUnique({
+    where: { repoPath: probe.resolvedPath },
+    select: { id: true },
+  })
+  if (existing) return existing.id
+
+  try {
+    const created = await createWorkspaceProject({
+      input: { name: local.projectName, repoPath: local.rootPath },
+    })
+    return created.id
+  } catch (error) {
+    const retried = await db.workspaceProject.findUnique({
+      where: { repoPath: probe.resolvedPath },
+      select: { id: true },
+    })
+    if (retried) return retried.id
+    throw error
+  }
 }
 
 export const probeGitRepository = async ({ repoPath }: { repoPath: string }) =>

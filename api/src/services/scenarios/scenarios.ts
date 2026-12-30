@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -10,12 +11,16 @@ import {
   resolveVaultFile,
 } from 'src/lib/artifactVault'
 import { db } from 'src/lib/db'
+import { probeGitRepository } from 'src/lib/gitWorktree'
 import {
+  findNativeLocalProjectById,
   formatSyntheticSessionRunId,
   loadAllNativeAgentStates,
   normalizeDirPath,
+  slugifyLocalProject,
   type NativeAgentProject,
   type NativeAgentThread,
+  type ResolvedLocalAgentProject,
 } from 'src/lib/localAgentState'
 import { searchLocalKnowledgeForPrompt } from 'src/lib/localKnowledge'
 import {
@@ -38,6 +43,7 @@ import {
   startWorkflow,
 } from 'src/lib/workflowRuntime'
 import { createTask, dispatchTask } from 'src/services/tasks/tasks'
+import { createWorkspaceProject } from 'src/services/workspaceProjects/workspaceProjects'
 
 export type ScenarioQuickAction = {
   id: string
@@ -1000,7 +1006,9 @@ export const parseThreadKey = (threadKey: string) => {
     if (!rest) {
       throw new UserInputError('项目会话标识不能为空')
     }
-    const colonIdx = rest.indexOf(':')
+    const colonIdx = rest.startsWith('local:')
+      ? rest.indexOf(':', 'local:'.length)
+      : rest.indexOf(':')
     if (colonIdx === -1) {
       return {
         kind: 'project' as const,
@@ -1056,6 +1064,65 @@ const resolveThreadTarget = async (threadKey: string) => {
     }
   }
   if (parsed.kind === 'project') {
+    if (parsed.projectId.startsWith('local:')) {
+      const registered =
+        (await db.workspaceProject?.findMany?.({
+          select: {
+            id: true,
+            key: true,
+            name: true,
+            repoPath: true,
+            defaultBranch: true,
+          },
+        })) ?? []
+      const local = findNativeLocalProjectById(
+        parsed.projectId,
+        registered.map((p) => p.repoPath)
+      )
+      if (!local) {
+        throw new UserInputError('未找到对应的本地 Agent 项目')
+      }
+      const normLocal = normalizeDirPath(local.rootPath)
+      if (normLocal) {
+        let best: (typeof registered)[number] | null = null
+        let bestLen = -1
+        for (const item of registered) {
+          const root = normalizeDirPath(item.repoPath)
+          if (!root) continue
+          if (
+            normLocal === root ||
+            normLocal.startsWith(`${root}${path.sep}`)
+          ) {
+            if (root.length > bestLen) {
+              bestLen = root.length
+              best = item
+            }
+          }
+        }
+        if (best) {
+          return {
+            kind: 'project' as const,
+            threadKey: parsed.threadKey,
+            scenario: null,
+            project: best,
+            subId: parsed.subId,
+          }
+        }
+      }
+      return {
+        kind: 'project' as const,
+        threadKey: parsed.threadKey,
+        scenario: null,
+        project: {
+          id: local.projectId,
+          key: local.projectKey,
+          name: local.projectName,
+          repoPath: local.rootPath || '',
+          defaultBranch: '',
+        },
+        subId: parsed.subId,
+      }
+    }
     const project = await db.workspaceProject.findUnique({
       where: { id: parsed.projectId },
     })
@@ -1176,7 +1243,11 @@ export const scenarioWorkspace = async () => {
       continue
     }
 
-    if (parsed.kind === 'project' && knownProjectIds.has(parsed.projectId)) {
+    if (
+      parsed.kind === 'project' &&
+      (knownProjectIds.has(parsed.projectId) ||
+        parsed.projectId.startsWith('local:'))
+    ) {
       const list = projectThreadsByProject.get(parsed.projectId) || []
       list.push({
         threadKey: key,
@@ -1184,6 +1255,7 @@ export const scenarioWorkspace = async () => {
           stat.firstUserTitle ||
           stat.lastMessagePreview ||
           projectNameById.get(parsed.projectId) ||
+          parsed.projectId.replace(/^local:/, '') ||
           '项目线程',
         projectId: parsed.projectId,
         source: 'scenario',
@@ -1387,12 +1459,6 @@ export const scenarioWorkspace = async () => {
     }
   >()
   const discoveredKeyById = new Map<string, string>()
-
-  const slugifyLocalProject = (value: string) =>
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'workspace'
 
   const registeredWithPaths = projects
     .map((project) => ({
@@ -1710,6 +1776,22 @@ export const scenarioWorkspace = async () => {
   for (const [projId, localList] of localByProject.entries()) {
     const existing = projectThreadsByProject.get(projId) || []
     projectThreadsByProject.set(projId, [...existing, ...localList])
+  }
+  for (const [projId, persistedList] of projectThreadsByProject.entries()) {
+    if (!projId.startsWith('local:')) continue
+    const mapKey = discoveredKeyById.get(projId)
+    const bucket = mapKey ? discoveredProjects.get(mapKey) : null
+    if (bucket) {
+      bucket.threads.push(...persistedList)
+    } else {
+      const label = projId.replace(/^local:/, '') || 'workspace'
+      const createdBucket = ensureDiscoveredBucket({
+        projectId: projId,
+        projectKey: label,
+        projectName: label,
+      })
+      createdBucket.threads.push(...persistedList)
+    }
   }
   standaloneThreads.push(...localStandalone)
 
@@ -2611,22 +2693,74 @@ export const sendScenarioMessage = async ({
   }
   const tool = rawTool
 
-  const projectId =
-    safeTrim(input?.projectId, 64) ||
+  const rawProjectId =
+    safeTrim(input?.projectId, 128) ||
     target.project?.id ||
     scenario?.defaultProjectId ||
     null
 
+  let projectId: string | null = null
   let projectName: string | null = target.project?.name ?? null
   let projectKey: string | null =
     (target.project as { key?: string | null } | null)?.key ?? null
-  if ((!projectName || !projectKey) && projectId) {
-    const project = await db.workspaceProject.findUnique({
-      where: { id: projectId },
-      select: { key: true, name: true },
-    })
-    projectName = projectName || project?.name || null
-    projectKey = projectKey || project?.key || null
+  let unregisteredLocal: ResolvedLocalAgentProject | null = null
+
+  if (rawProjectId?.startsWith('local:')) {
+    const registered =
+      (await db.workspaceProject?.findMany?.({
+        select: { id: true, key: true, name: true, repoPath: true },
+      })) ?? []
+    const resolvedLocal = findNativeLocalProjectById(
+      rawProjectId,
+      registered.map((p) => p.repoPath)
+    )
+    if (!resolvedLocal) {
+      throw new UserInputError(
+        '未找到对应的本地 Agent 项目，请刷新工作台后重试'
+      )
+    }
+
+    const normalizedLocalRoot = normalizeDirPath(resolvedLocal.rootPath)
+    let matchedRegistered: (typeof registered)[number] | null = null
+    if (normalizedLocalRoot) {
+      let bestLen = -1
+      for (const item of registered) {
+        const itemRoot = normalizeDirPath(item.repoPath)
+        if (!itemRoot) continue
+        if (
+          normalizedLocalRoot === itemRoot ||
+          normalizedLocalRoot.startsWith(`${itemRoot}${path.sep}`)
+        ) {
+          if (itemRoot.length > bestLen) {
+            bestLen = itemRoot.length
+            matchedRegistered = item
+          }
+        }
+      }
+    }
+
+    if (matchedRegistered) {
+      projectId = matchedRegistered.id
+      projectKey = matchedRegistered.key
+      projectName = matchedRegistered.name
+    } else {
+      if (!resolvedLocal.rootPath || !existsSync(resolvedLocal.rootPath)) {
+        throw new UserInputError('该本地项目目录不存在或不可访问')
+      }
+      unregisteredLocal = resolvedLocal
+      projectName = resolvedLocal.projectName
+      projectKey = resolvedLocal.projectKey
+    }
+  } else {
+    projectId = rawProjectId
+    if ((!projectName || !projectKey) && projectId) {
+      const project = await db.workspaceProject.findUnique({
+        where: { id: projectId },
+        select: { key: true, name: true },
+      })
+      projectName = projectName || project?.name || null
+      projectKey = projectKey || project?.key || null
+    }
   }
 
   const readOnly =
@@ -2695,6 +2829,47 @@ export const sendScenarioMessage = async ({
   let linkedTaskId: string | null = null
   let assistantContent = ''
 
+  const resolveLocalProjectForWriteOrWorkflow = async (
+    local: ResolvedLocalAgentProject
+  ): Promise<{ dbProjectId: string | null }> => {
+    if (!local.rootPath) return { dbProjectId: null }
+    const probe = await probeGitRepository(local.rootPath)
+    if (!probe.valid) {
+      return { dbProjectId: null }
+    }
+    const existing = await db.workspaceProject?.findUnique?.({
+      where: { repoPath: probe.resolvedPath },
+      select: { id: true, key: true, name: true },
+    })
+    if (existing) {
+      projectKey = existing.key
+      projectName = existing.name
+      return { dbProjectId: existing.id }
+    }
+    try {
+      const createdProj = await createWorkspaceProject({
+        input: {
+          name: local.projectName,
+          repoPath: local.rootPath,
+        },
+      })
+      projectKey = createdProj.key
+      projectName = createdProj.name
+      return { dbProjectId: createdProj.id }
+    } catch (error) {
+      const retried = await db.workspaceProject?.findUnique?.({
+        where: { repoPath: probe.resolvedPath },
+        select: { id: true, key: true, name: true },
+      })
+      if (retried) {
+        projectKey = retried.key
+        projectName = retried.name
+        return { dbProjectId: retried.id }
+      }
+      throw error
+    }
+  }
+
   if (continueTaskId) {
     const existingTask = await db.task.findUnique({
       where: { id: continueTaskId },
@@ -2723,12 +2898,18 @@ export const sendScenarioMessage = async ({
     }
   } else if (effectiveWorkflowKey) {
     try {
+      let workflowProjectId = projectId
+      if (unregisteredLocal) {
+        const resolved =
+          await resolveLocalProjectForWriteOrWorkflow(unregisteredLocal)
+        workflowProjectId = resolved.dbProjectId
+      }
       const created = await createResearchWorkflow({
         templateKey: effectiveWorkflowKey,
         title,
         questions: composedBrief,
         scope: projectName || '当前工作区范围',
-        projectId: projectId || undefined,
+        projectId: workflowProjectId || undefined,
       })
       linkedTaskId = created.id
       try {
@@ -2745,6 +2926,23 @@ export const sendScenarioMessage = async ({
       assistantContent = `无法启动工作流（${effectiveWorkflowKey}）：${reason}。请检查模板配置或切换为普通对话场景。`
     }
   } else {
+    let taskProjectId = projectId
+    let useSharedUnregistered = false
+    if (unregisteredLocal) {
+      if (readOnly || mode === 'plan') {
+        taskProjectId = null
+        useSharedUnregistered = true
+      } else {
+        const resolved =
+          await resolveLocalProjectForWriteOrWorkflow(unregisteredLocal)
+        if (resolved.dbProjectId) {
+          taskProjectId = resolved.dbProjectId
+        } else {
+          taskProjectId = null
+          useSharedUnregistered = true
+        }
+      }
+    }
     const created = await createTask({
       input: {
         title,
@@ -2757,12 +2955,25 @@ export const sendScenarioMessage = async ({
         readOnly,
         useKnowledge: true,
         mode,
-        projectId: projectId || undefined,
+        projectId: taskProjectId || undefined,
+        ...(useSharedUnregistered ? { isolationMode: 'shared' } : {}),
       },
     })
     linkedTaskId = created.id
     try {
-      await dispatchTask({ id: created.id, tool, mode })
+      await dispatchTask({
+        id: created.id,
+        tool,
+        mode,
+        ...(useSharedUnregistered && unregisteredLocal?.rootPath
+          ? {
+              cwdOverride: unregisteredLocal.rootPath,
+              originProjectKey: unregisteredLocal.projectId,
+              originProjectName: unregisteredLocal.projectName,
+              preserveUnregisteredProject: true,
+            }
+          : {}),
+      })
       assistantContent = `已接手并派发执行「${title}」（${tool}），结果生成后会同步展示在下方卡片和右侧「事项」栏。`
     } catch (dispatchError) {
       const reason =

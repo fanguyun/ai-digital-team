@@ -2181,14 +2181,15 @@ textarea:focus-visible,
   font-size: 12px;
 }
 
-.quick-launcher-project select {
+.quick-launcher-project .ant-select {
   max-width: 220px;
-  border: 0;
-  outline: 0;
-  color: var(--text);
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
+  font-size: 12px;
+}
+
+.quick-launcher-project .ant-select-selector {
+  padding-left: 0 !important;
+  padding-right: 18px !important;
+  color: var(--text) !important;
 }
 
 .quick-launcher-chip {
@@ -3037,7 +3038,9 @@ html.is-tray-surface body {
 }
 
 .quick-launcher-runbook-grid label,
-.quick-launcher-runbook-extra label {
+.quick-launcher-runbook-grid .quick-launcher-runbook-field,
+.quick-launcher-runbook-extra label,
+.quick-launcher-runbook-extra .quick-launcher-runbook-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3045,9 +3048,7 @@ html.is-tray-surface body {
   color: var(--muted);
 }
 
-.quick-launcher-runbook-grid select,
-.quick-launcher-runbook-extra input,
-.quick-launcher-runbook-extra select {
+.quick-launcher-runbook-extra input {
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--border);
@@ -3064,7 +3065,8 @@ html.is-tray-surface body {
   margin-top: 8px;
 }
 
-.quick-launcher-runbook-extra label {
+.quick-launcher-runbook-extra label,
+.quick-launcher-runbook-extra .quick-launcher-runbook-field {
   flex: 1 1 auto;
 }
 
@@ -3371,12 +3373,35 @@ html.is-tray-surface body {
 }
 
 .scenario-sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
+}
+
+.scenario-sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.scenario-sidebar-resizer:hover,
+.scenario-sidebar-resizer.is-dragging {
+  background: color-mix(in srgb, var(--focus-ring) 40%, transparent);
+}
+
+.scenario-workspace.is-sidebar-dragging {
+  user-select: none;
+  cursor: col-resize;
 }
 
 .scenario-sidebar-head {
@@ -3802,7 +3827,7 @@ html.is-tray-surface body {
   align-items: center;
   justify-content: center;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   cursor: pointer;
   transition: opacity 0.14s ease, transform 0.12s ease;
 }
@@ -4433,14 +4458,9 @@ textarea:focus-visible,
 }
 
 .scenario-workspace {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 320px;
   height: calc(100vh - var(--topbar-height));
   border-top: 0;
   background: var(--background);
-}
-
-.scenario-workspace.is-inspector-collapsed {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
 
 .scenario-sidebar {
@@ -5118,6 +5138,57 @@ time {
   flex-direction: column;
   gap: 2px;
   min-width: 196px;
+}
+
+.scenario-popover-menu.is-project-picker {
+  width: 248px;
+  max-width: 280px;
+}
+
+.scenario-popover-project-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12px;
+  outline: none;
+}
+
+.scenario-popover-project-search::placeholder {
+  color: var(--muted-foreground);
+}
+
+.scenario-popover-project-search:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 20%, transparent);
+}
+
+.scenario-popover-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.scenario-popover-project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-popover-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  text-align: center;
 }
 
 .scenario-popover-panel {
@@ -6154,196 +6225,7 @@ time {
   background: var(--secondary);
 }
 
-/* 13. Runtime Dashboard Responsive Left Facet Rail (DESIGN.md) */
-.runtime-activity-shell {
-  display: block;
-  margin-top: 20px;
-}
-
-.runtime-activity-shell.has-facet-rail {
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-.runtime-activity-shell .runtime-toolbar {
-  margin-top: 0;
-}
-
-.runtime-activity-main {
-  min-width: 0;
-}
-
-.runtime-facet-rail {
-  position: sticky;
-  top: 72px;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  background: var(--card);
-}
-
-.runtime-facet-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.runtime-facet-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.runtime-facet-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs, 4px);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: 11.5px;
-  font-weight: 400;
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease;
-}
-
-.runtime-facet-action-btn:hover {
-  background: var(--secondary);
-  border-color: var(--border);
-  color: var(--foreground);
-}
-
-.runtime-facet-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.runtime-facet-heading {
-  margin: 0;
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--muted-foreground);
-}
-
-.runtime-facet-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.runtime-facet-list.is-projects {
-  max-height: 46vh;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.runtime-facet-item {
-  width: 100%;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 6px);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease;
-}
-
-.runtime-facet-item svg {
-  flex-shrink: 0;
-}
-
-.runtime-facet-item .runtime-facet-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.runtime-facet-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
-.runtime-facet-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success, #15803d);
-  flex-shrink: 0;
-}
-
-.runtime-facet-count {
-  font-size: 11px;
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-}
-
-.runtime-facet-item.active .runtime-facet-count {
-  color: var(--foreground);
-}
-
-.runtime-facet-item:hover {
-  background: var(--secondary);
-  color: var(--foreground);
-}
-
-.runtime-facet-item.active {
-  background: var(--secondary);
-  border-color: var(--border);
-  color: var(--foreground);
-  font-weight: 500;
-}
-
-.runtime-facet-expand {
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: background-color 0.14s ease;
-}
-
-.runtime-facet-expand:hover {
-  background: var(--secondary);
-}
+/* 13. Runtime Dashboard Left Facet Rail moved to web/src/styles/runtime-facet.css */
 
 /* 14. Converged Runs / Tasks Subview Bar (DESIGN.md) */
 .workspace-subview-bar {
@@ -6468,7 +6350,8 @@ time {
 }
 
 .scenario-preset-btn:hover {
-  background: var(--accent, var(--border));
+  background: var(--hover-surface);
+  border-color: var(--border-strong, var(--border));
 }
 
 .scenario-template-section {
@@ -6749,7 +6632,8 @@ time {
 }
 
 .action-digest-banner button:hover {
-  background: var(--accent, var(--border));
+  background: var(--hover-surface);
+  border-color: var(--border-strong, var(--border));
 }
 
 .action-digest-list {
@@ -6836,7 +6720,8 @@ time {
 }
 
 .action-digest-actions button:hover {
-  background: var(--accent, var(--border));
+  background: var(--hover-surface);
+  border-color: var(--border-strong, var(--border));
 }
 
 .action-digest-actions button.is-subtle {
@@ -8028,7 +7913,7 @@ time {
 
 .thread-conv-stop:hover:not(:disabled),
 .scenario-stop-btn:hover:not(:disabled) {
-  background: var(--accent, var(--border));
+  background: var(--hover-surface);
   border-color: var(--foreground);
 }
 
@@ -8040,12 +7925,13 @@ time {
 
 /* 19. Conversation Workbench Split Pane (DESIGN.md) */
 .scenario-workspace {
+  --scenario-sidebar-width: 288px;
   grid-template-columns:
-    var(--sidebar-width) minmax(0, 1fr) var(--workbench-width, 420px);
+    var(--scenario-sidebar-width) minmax(0, 1fr) var(--workbench-width, 420px);
 }
 
 .scenario-workspace.is-inspector-collapsed {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--scenario-sidebar-width) minmax(0, 1fr);
 }
 
 .scenario-inspector-inner {
@@ -9347,7 +9233,7 @@ time {
 
 .scenario-agent-filter {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   margin-top: 8px;
   padding: 2px;
@@ -10544,174 +10430,7 @@ time {
   border-radius: var(--radius-xs, 4px);
 }
 
-.automation-history-subtitle {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-
-.automation-history-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 48px 0;
-  font-size: 13px;
-  color: var(--muted-foreground);
-}
-
-.automation-history-layout {
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 16px;
-  min-height: 460px;
-  height: calc(100vh - 140px);
-}
-
-.automation-history-list-col {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  border-right: 1px solid var(--border);
-  padding-right: 8px;
-}
-
-.automation-history-search-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.automation-history-search-count {
-  font-size: 11px;
-  color: var(--muted-foreground);
-  padding-left: 2px;
-}
-
-.automation-history-empty-filter {
-  margin: 12px 4px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
-.automation-history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.automation-history-item {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-  color: var(--foreground);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
-}
-
-.automation-history-item:hover {
-  background: var(--muted-surface, var(--secondary));
-  border-color: var(--border-strong);
-}
-
-.automation-history-item.is-active {
-  background: var(--muted-surface, var(--secondary));
-  border-color: var(--muted-foreground);
-}
-
-.automation-history-item-title {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--foreground);
-  word-break: break-word;
-}
-
-.automation-history-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-}
-
-.automation-history-item-meta .ant-tag {
-  margin-inline-end: 0;
-  font-size: 11px;
-  line-height: 18px;
-}
-
-.automation-history-item-preview {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--muted-foreground);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.automation-history-detail {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.automation-history-detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.automation-history-detail-head h3 {
-  margin: 0 0 6px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.automation-history-detail-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px 4px 20px 0;
-}
-
-@media (max-width: 768px) {
-  .automation-history-layout {
-    grid-template-columns: 1fr;
-    height: auto;
-  }
-
-  .automation-history-list {
-    max-height: 220px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding-right: 0;
-    padding-bottom: 10px;
-  }
-}
+/* Automation history drawer styles moved to web/src/styles/automation-history.css */
 
 /* Scenario greeting workspace picker & history drawer responsive width */
 .scenario-greeting-workspace {
@@ -10746,11 +10465,7 @@ time {
   font-weight: 500;
 }
 
-@media (max-width: 1200px) {
-  .automation-history-drawer .ant-drawer-content-wrapper {
-    width: min(760px, 94vw) !important;
-  }
-}
+
 
 /* Icon & button vertical alignment fixes */
 .action-card-side button {

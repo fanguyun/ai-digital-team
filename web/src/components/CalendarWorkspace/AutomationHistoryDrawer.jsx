@@ -174,7 +174,7 @@ export default function AutomationHistoryDrawer({
     <Drawer
       open={Boolean(item)}
       onClose={onClose}
-      size="50%"
+      size="70%"
       rootClassName="automation-history-drawer"
       destroyOnHidden
       title={

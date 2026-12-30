@@ -433,7 +433,7 @@ export const StageDetailDrawer = ({
               <Alert
                 type="info"
                 showIcon
-                message="尚未到达该阶段"
+                title="尚未到达该阶段"
                 description="这条运行还没有进入这个阶段，暂时没有可展示的内容。"
               />
             ) : sources.loading && !sources.data ? (
@@ -442,7 +442,7 @@ export const StageDetailDrawer = ({
               <Alert
                 type="warning"
                 showIcon
-                message="读取任务资料失败"
+                title="读取任务资料失败"
                 description={sources.error.message}
               />
             ) : (
@@ -547,7 +547,7 @@ export const StageDetailDrawer = ({
           <Alert
             type="warning"
             showIcon
-            message="读取产物失败"
+            title="读取产物失败"
             description={artifactContent.error.message}
           />
         ) : artifact?.kind === 'report' || isMarkdownPath(artifact?.path) ? (

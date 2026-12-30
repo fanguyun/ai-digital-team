@@ -52,6 +52,14 @@ jest.mock('src/services/tasks/tasks', () => ({
   dispatchTask: jest.fn(),
 }))
 
+jest.mock('src/lib/gitWorktree', () => ({
+  probeGitRepository: jest.fn(),
+}))
+
+jest.mock('src/services/workspaceProjects/workspaceProjects', () => ({
+  createWorkspaceProject: jest.fn(),
+}))
+
 jest.mock('src/lib/workflowRuntime', () => ({
   createResearchWorkflow: jest.fn(),
   saveWorkflowTemplate: jest.fn(async () => ({ key: 'sc-custom' })),
@@ -102,7 +110,10 @@ jest.mock('src/lib/sessionTrace', () => ({
   })),
 }))
 
+import fs from 'node:fs'
+
 import { db } from 'src/lib/db'
+import { probeGitRepository } from 'src/lib/gitWorktree'
 import * as localAgentState from 'src/lib/localAgentState'
 import { readThreadMessages } from 'src/lib/roleEvaluationSessions'
 import {
@@ -111,6 +122,7 @@ import {
   startWorkflow,
 } from 'src/lib/workflowRuntime'
 import { createTask, dispatchTask } from 'src/services/tasks/tasks'
+import { createWorkspaceProject } from 'src/services/workspaceProjects/workspaceProjects'
 
 import {
   deleteScenario,
@@ -1698,5 +1710,201 @@ describe('scenarios service', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('sendScenarioMessage dispatches read-only local:* project without creating WorkspaceProject', async () => {
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValue({
+      id: 'sc-1',
+      key: 'main-chat',
+      name: '主聊天',
+      agentSlug: 'main-agent',
+      defaultTool: 'codex',
+      defaultProjectId: null,
+      readOnly: true,
+      templateConfigJson: '{}',
+      systemPrompt: '',
+    })
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({ id: 'm1' })
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(createTask as jest.Mock).mockResolvedValue({ id: 'task-local-ro' })
+    ;(dispatchTask as jest.Mock).mockResolvedValue({})
+
+    const localSpy = jest
+      .spyOn(localAgentState, 'findNativeLocalProjectById')
+      .mockReturnValue({
+        projectId: 'local:demo-app',
+        projectKey: 'demo-app',
+        projectName: 'demo-app',
+        rootPath: '/Users/fan/demo-app',
+        platforms: ['codex'],
+      })
+    const existsSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(true)
+
+    try {
+      await sendScenarioMessage({
+        input: {
+          threadKey: 'scenario:main-chat',
+          content: '检查一下项目结构',
+          tool: 'codex',
+          projectId: 'local:demo-app',
+          readOnly: true,
+          mode: 'auto',
+        },
+      })
+
+      expect(createWorkspaceProject).not.toHaveBeenCalled()
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            projectId: undefined,
+            isolationMode: 'shared',
+            readOnly: true,
+          }),
+        })
+      )
+      expect(dispatchTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'task-local-ro',
+          cwdOverride: '/Users/fan/demo-app',
+          originProjectKey: 'local:demo-app',
+          originProjectName: 'demo-app',
+          preserveUnregisteredProject: true,
+        })
+      )
+    } finally {
+      localSpy.mockRestore()
+      existsSpy.mockRestore()
+    }
+  })
+
+  it('sendScenarioMessage auto-creates WorkspaceProject for writable git local:* project and falls back to shared for non-git', async () => {
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValue({
+      id: 'sc-1',
+      key: 'main-chat',
+      name: '主聊天',
+      agentSlug: 'main-agent',
+      defaultTool: 'codex',
+      defaultProjectId: null,
+      readOnly: false,
+      templateConfigJson: '{}',
+      systemPrompt: '',
+    })
+    ;(db.workspaceProject.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.workspaceProject.findUnique as jest.Mock).mockResolvedValue(null)
+    ;(db.scenarioMessage.findMany as jest.Mock).mockResolvedValue([])
+    ;(db.scenarioMessage.create as jest.Mock).mockResolvedValue({ id: 'm1' })
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([])
+    ;(createTask as jest.Mock).mockResolvedValue({ id: 'task-local-rw' })
+    ;(dispatchTask as jest.Mock).mockResolvedValue({})
+
+    const localSpy = jest
+      .spyOn(localAgentState, 'findNativeLocalProjectById')
+      .mockReturnValue({
+        projectId: 'local:demo-git',
+        projectKey: 'demo-git',
+        projectName: 'demo-git',
+        rootPath: '/Users/fan/demo-git',
+        platforms: ['codex'],
+      })
+    const existsSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(true)
+
+    try {
+      // Git repo -> auto-creates minimal WorkspaceProject
+      ;(probeGitRepository as jest.Mock).mockResolvedValueOnce({
+        valid: true,
+        resolvedPath: '/Users/fan/demo-git',
+      })
+      ;(createWorkspaceProject as jest.Mock).mockResolvedValueOnce({
+        id: 'uuid-demo-git',
+        key: 'demo-git',
+        name: 'demo-git',
+      })
+
+      await sendScenarioMessage({
+        input: {
+          threadKey: 'scenario:main-chat',
+          content: '修改 README',
+          tool: 'codex',
+          projectId: 'local:demo-git',
+          readOnly: false,
+          mode: 'auto',
+        },
+      })
+
+      expect(createWorkspaceProject).toHaveBeenCalledWith({
+        input: { name: 'demo-git', repoPath: '/Users/fan/demo-git' },
+      })
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            projectId: 'uuid-demo-git',
+            readOnly: false,
+          }),
+        })
+      )
+      expect(dispatchTask).toHaveBeenCalledWith({
+        id: 'task-local-rw',
+        tool: 'codex',
+        mode: 'auto',
+      })
+
+      // Non-git dir -> shared fallback without creating WorkspaceProject
+      ;(createWorkspaceProject as jest.Mock).mockClear()
+      ;(createTask as jest.Mock).mockClear()
+      ;(dispatchTask as jest.Mock).mockClear()
+      ;(probeGitRepository as jest.Mock).mockResolvedValueOnce({
+        valid: false,
+      })
+
+      await sendScenarioMessage({
+        input: {
+          threadKey: 'scenario:main-chat',
+          content: '整理笔记',
+          tool: 'codex',
+          projectId: 'local:demo-git',
+          readOnly: false,
+          mode: 'auto',
+        },
+      })
+
+      expect(createWorkspaceProject).not.toHaveBeenCalled()
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            projectId: undefined,
+            isolationMode: 'shared',
+          }),
+        })
+      )
+      expect(dispatchTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'task-local-rw',
+          cwdOverride: '/Users/fan/demo-git',
+          originProjectKey: 'local:demo-git',
+          originProjectName: 'demo-git',
+          preserveUnregisteredProject: true,
+        })
+      )
+    } finally {
+      localSpy.mockRestore()
+      existsSpy.mockRestore()
+    }
+  })
+
+  it('parseThreadKey supports project:local:<slug> and project:local:<slug>:<subId>', () => {
+    expect(parseThreadKey('project:local:game-web')).toEqual({
+      kind: 'project',
+      threadKey: 'project:local:game-web',
+      projectId: 'local:game-web',
+      subId: null,
+    })
+    expect(parseThreadKey('project:local:game-web:abc-123')).toEqual({
+      kind: 'project',
+      threadKey: 'project:local:game-web:abc-123',
+      projectId: 'local:game-web',
+      subId: 'abc-123',
+    })
   })
 })

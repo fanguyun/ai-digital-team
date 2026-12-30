@@ -29,6 +29,14 @@ export const schema = gql`
     gitError: String
   }
 
+  type LocalAgentProject {
+    id: ID!
+    key: String!
+    name: String!
+    rootPath: String
+    platforms: [String!]!
+  }
+
   input CreateWorkspaceProjectInput {
     name: String!
     repoPath: String!
@@ -44,6 +52,7 @@ export const schema = gql`
 
   type Query {
     workspaceProjects: [WorkspaceProject!]! @requireAuth
+    localAgentProjects: [LocalAgentProject!]! @requireAuth
     probeGitRepository(repoPath: String!): GitRepoProbe! @requireAuth
   }
 

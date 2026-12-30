@@ -1,0 +1,232 @@
+/* Runtime Dashboard Responsive Left Facet Rail (DESIGN.md) */
+.runtime-activity-shell {
+  display: block;
+  margin-top: 20px;
+}
+
+.runtime-activity-shell.has-facet-rail {
+  display: grid;
+  grid-template-columns: var(--runtime-facet-width, 272px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.runtime-activity-shell.is-facet-dragging {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.runtime-activity-shell .runtime-toolbar {
+  margin-top: 0;
+}
+
+.runtime-activity-main {
+  min-width: 0;
+}
+
+.runtime-facet-rail {
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--card);
+}
+
+.runtime-facet-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.runtime-facet-resizer:hover,
+.runtime-facet-resizer.is-dragging {
+  background: color-mix(in srgb, var(--focus-ring) 40%, transparent);
+}
+
+.runtime-facet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  flex-shrink: 0;
+}
+
+.runtime-facet-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.runtime-facet-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 400;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.runtime-facet-action-btn:hover {
+  background: var(--secondary);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+
+.runtime-facet-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.runtime-facet-group.is-projects-group {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.runtime-facet-heading {
+  margin: 0;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
+
+.runtime-facet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.runtime-facet-list.is-projects {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+@media (max-height: 520px) {
+  .runtime-facet-rail {
+    overflow-y: auto;
+  }
+
+  .runtime-facet-group.is-projects-group {
+    overflow: visible;
+  }
+}
+
+.runtime-facet-item {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.runtime-facet-item svg {
+  flex-shrink: 0;
+}
+
+.runtime-facet-item .runtime-facet-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-facet-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.runtime-facet-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success, #15803d);
+  flex-shrink: 0;
+}
+
+.runtime-facet-count {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.runtime-facet-item.active .runtime-facet-count {
+  color: var(--foreground);
+}
+
+.runtime-facet-item:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.runtime-facet-item.active {
+  background: var(--secondary);
+  border-color: var(--border);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.runtime-facet-expand {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.runtime-facet-expand:hover {
+  background: var(--secondary);
+}

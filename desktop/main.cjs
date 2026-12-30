@@ -34,9 +34,11 @@ const {
   prepareWorkspace,
   rememberWorkspace,
   resolveDataRoot,
+  resolveDevServerConfig,
   resolveLogPath,
   resolvePorts,
   resolveRuntimeRoot,
+  resolveSharedDesktopDataRoot,
 } = require('./paths.cjs')
 const {
   quitWarning,
@@ -95,6 +97,7 @@ if (!gotLock) {
   let launcherShortcut = DEFAULT_SHORTCUT
   let shortcutStatus = { ok: true, registered: false, error: '' }
   let ipcRegistered = false
+  let desktopAuthed = false
   let lastLauncherShownAt = 0
   let lastTrayShownAt = 0
   let runtime
@@ -224,6 +227,32 @@ if (!gotLock) {
     }
   }
 
+  const checkDesktopAuth = async () => {
+    if (
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      !runtime?.webUrl ||
+      isQuitting
+    ) {
+      return false
+    }
+    try {
+      const authRes = await mainWindow.webContents.session.fetch(
+        runtime.webUrl + '/.api/functions/auth',
+        {
+          method: 'GET',
+          credentials: 'include',
+          signal: AbortSignal.timeout(3000),
+        }
+      )
+      desktopAuthed = authRes.ok
+      return authRes.ok
+    } catch {
+      desktopAuthed = false
+      return false
+    }
+  }
+
   const readPendingTasks = async () => {
     if (
       !mainWindow ||
@@ -232,6 +261,9 @@ if (!gotLock) {
       isQuitting
     ) {
       return pendingTasks
+    }
+    if (!desktopAuthed && !(await checkDesktopAuth())) {
+      return []
     }
     try {
       const response = await mainWindow.webContents.session.fetch(
@@ -262,9 +294,22 @@ if (!gotLock) {
           }),
         }
       )
+      if (response.status === 401) {
+        desktopAuthed = false
+        return []
+      }
       if (!response.ok) return pendingTasks
       const payload = await response.json()
       if (Array.isArray(payload?.errors) && payload.errors.length) {
+        const hasAuthErr = payload.errors.some(
+          (err) =>
+            err?.extensions?.code === 'UNAUTHENTICATED' ||
+            /请先登录/.test(String(err?.message || ''))
+        )
+        if (hasAuthErr) {
+          desktopAuthed = false
+          return []
+        }
         return pendingTasks
       }
       const list = Array.isArray(payload?.data?.tasks) ? payload.data.tasks : []
@@ -883,6 +928,12 @@ if (!gotLock) {
 
   const restart = async (workspace = runtime.workspace) => {
     if (isQuitting || quitInProgress || restarting) return
+    if (runtime?.isExternalDev) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.reloadIgnoringCache()
+      }
+      return
+    }
     restarting = true
     try {
       const current = service.current
@@ -1004,14 +1055,32 @@ if (!gotLock) {
     if (!app.isPackaged && app.dock) {
       app.dock.setIcon(path.join(__dirname, '../web/public/flock.png'))
     }
-    runtime = {
-      ports: resolvePorts(),
-      runtimeRoot: resolveRuntimeRoot({
-        isPackaged: app.isPackaged,
-        resourcesPath: process.resourcesPath,
-      }),
-      dataRoot: resolveDataRoot({ userDataPath: app.getPath('userData') }),
-    }
+    const devServer = !app.isPackaged
+      ? resolveDevServerConfig(process.env)
+      : null
+    runtime = devServer
+      ? {
+          isExternalDev: true,
+          ports: devServer.ports,
+          webUrl: devServer.webUrl,
+          runtimeRoot: resolveRuntimeRoot({
+            isPackaged: false,
+            resourcesPath: process.resourcesPath,
+          }),
+          dataRoot: resolveSharedDesktopDataRoot({
+            appDataPath: app.getPath('appData'),
+            productName,
+            env: process.env,
+          }),
+        }
+      : {
+          ports: resolvePorts(),
+          runtimeRoot: resolveRuntimeRoot({
+            isPackaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+          }),
+          dataRoot: resolveDataRoot({ userDataPath: app.getPath('userData') }),
+        }
     runtime.logPath = resolveLogPath(runtime.dataRoot)
     mkdirSync(runtime.dataRoot, { recursive: true })
     await checkDataRoot(runtime.dataRoot)
@@ -1021,44 +1090,76 @@ if (!gotLock) {
     runtime.workspace = app.isPackaged
       ? await prepareWorkspace({ dataRoot: runtime.dataRoot, dialog })
       : runtime.runtimeRoot
-    if (!runtime.workspace || !(await selectPorts())) {
+    if (
+      !runtime.workspace ||
+      (!runtime.isExternalDev && !(await selectPorts()))
+    ) {
       isQuitting = true
       app.quit()
       return
     }
     const fresh = !existsSync(path.join(runtime.dataRoot, 'pdt.sqlite'))
-    const secrets = loadDesktopSecrets({
-      dataRoot: runtime.dataRoot,
-      safeStorage,
-    })
-    runtime.runtimeToken = secrets.TASK_RUNTIME_WRITE_TOKEN
-    log('启动桌面壳，运行目录 ' + runtime.runtimeRoot)
-
-    service = createService({
-      launch: () =>
-        startCedar({
-          ...runtime,
-          env: { ...process.env, ...secrets },
-          onLog: (stream, message) =>
-            log('[' + stream + '] ' + message.trimEnd()),
-        }),
-      log,
-      onChange: (state) => {
-        lastTasks = null
-        if (state !== 'ready') {
-          pendingTasks = []
-          runNotifier.reset()
+    const secrets = runtime.isExternalDev
+      ? {
+          ...(process.env.TASK_RUNTIME_WRITE_TOKEN
+            ? { TASK_RUNTIME_WRITE_TOKEN: process.env.TASK_RUNTIME_WRITE_TOKEN }
+            : {}),
+          ...(process.env.AUTH_USERNAME
+            ? { AUTH_USERNAME: process.env.AUTH_USERNAME }
+            : {}),
+          ...(process.env.AUTH_PASSWORD
+            ? { AUTH_PASSWORD: process.env.AUTH_PASSWORD }
+            : {}),
         }
-        updateTray()
-        if (state === 'ready' && runtime.ready) void refresh()
-      },
-      onFailure: handleFailure,
-    })
+      : loadDesktopSecrets({
+          dataRoot: runtime.dataRoot,
+          safeStorage,
+        })
+    runtime.runtimeToken = secrets.TASK_RUNTIME_WRITE_TOKEN
 
-    await service.start()
-    if (isQuitting) return
-    if (!service.current) {
-      throw new Error('Cedar 本地服务启动后立即退出')
+    if (runtime.isExternalDev) {
+      const externalServiceToken = { external: true }
+      service = {
+        state: 'ready',
+        current: externalServiceToken,
+        start: async () => undefined,
+        stop: async () => undefined,
+      }
+      log(
+        '启动桌面热更新模式，连接 ' +
+          runtime.webUrl +
+          '，共享数据目录 ' +
+          runtime.dataRoot
+      )
+    } else {
+      log('启动桌面壳，运行目录 ' + runtime.runtimeRoot)
+
+      service = createService({
+        launch: () =>
+          startCedar({
+            ...runtime,
+            env: { ...process.env, ...secrets },
+            onLog: (stream, message) =>
+              log('[' + stream + '] ' + message.trimEnd()),
+          }),
+        log,
+        onChange: (state) => {
+          lastTasks = null
+          if (state !== 'ready') {
+            pendingTasks = []
+            runNotifier.reset()
+          }
+          updateTray()
+          if (state === 'ready' && runtime.ready) void refresh()
+        },
+        onFailure: handleFailure,
+      })
+
+      await service.start()
+      if (isQuitting) return
+      if (!service.current) {
+        throw new Error('Cedar 本地服务启动后立即退出')
+      }
     }
 
     registerIpcHandlers()
@@ -1081,6 +1182,7 @@ if (!gotLock) {
       if (!response.ok && response.status !== 401) {
         throw new Error('本地登录服务异常，HTTP ' + response.status)
       }
+      desktopAuthed = response.ok
       if (response.ok && fresh && !process.env.AUTH_PASSWORD) {
         const choice = dialog.showMessageBoxSync({
           message: '本机账号已创建',
@@ -1107,7 +1209,9 @@ if (!gotLock) {
     ensureTrayPopoverWindow()
     launcherShortcut = readShortcut(runtime.dataRoot)
     runtime.backups = createBackups({ runtime, dialog, log })
-    void runtime.backups.check()
+    if (!runtime.isExternalDev) {
+      void runtime.backups.check()
+    }
     tray = createTray({
       backups: runtime.backups,
       iconPath: path.join(__dirname, 'FlockTemplate.png'),

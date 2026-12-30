@@ -15,8 +15,10 @@ import {
   Select,
   Switch,
   Tag,
+  TimePicker,
   Tooltip,
 } from 'antd'
+import dayjs from 'dayjs'
 import {
   Clock3,
   History,
@@ -131,6 +133,13 @@ const formatDateTime = (value) => {
   return `${mm}-${dd} ${hh}:${min}`
 }
 
+const toRunTime = (hour = 9, minute = 0) =>
+  dayjs()
+    .hour(typeof hour === 'number' ? hour : 9)
+    .minute(typeof minute === 'number' ? minute : 0)
+    .second(0)
+    .millisecond(0)
+
 const defaultFormValues = (agents = []) => ({
   id: null,
   name: '',
@@ -141,8 +150,7 @@ const defaultFormValues = (agents = []) => ({
   readOnly: true,
   enabled: true,
   frequency: 'DAILY',
-  hour: 9,
-  minute: 0,
+  runTime: toRunTime(9, 0),
   weekdays: [1, 2, 3, 4, 5],
   intervalHours: 6,
   skills: [],
@@ -273,8 +281,10 @@ export default function AutomationWorkspacePanel({
       readOnly: Boolean(item.readOnly),
       enabled: Boolean(item.enabled),
       frequency: freq,
-      hour: typeof sched.hour === 'number' ? sched.hour : 9,
-      minute: typeof sched.minute === 'number' ? sched.minute : 0,
+      runTime: toRunTime(
+        typeof sched.hour === 'number' ? sched.hour : 9,
+        typeof sched.minute === 'number' ? sched.minute : 0
+      ),
       weekdays:
         Array.isArray(sched.weekdays) && sched.weekdays.length > 0
           ? sched.weekdays
@@ -310,8 +320,8 @@ export default function AutomationWorkspacePanel({
             readOnly: Boolean(values.readOnly),
             enabled: Boolean(values.enabled),
             frequency: values.frequency,
-            hour: values.hour ?? 9,
-            minute: values.minute ?? 0,
+            hour: values.runTime ? values.runTime.hour() : 9,
+            minute: values.runTime ? values.runTime.minute() : 0,
             weekday: values.weekdays?.[0] ?? 1,
             weekdays:
               values.frequency === 'WEEKLY' ? values.weekdays || [1] : [],
@@ -742,6 +752,8 @@ export default function AutomationWorkspacePanel({
             <Form.Item name="projectId" label="关联项目（可选）">
               <Select
                 allowClear
+                showSearch
+                optionFilterProp="label"
                 placeholder="默认不绑定项目"
                 options={projects.map((p) => ({ value: p.id, label: p.name }))}
               />
@@ -772,14 +784,18 @@ export default function AutomationWorkspacePanel({
                 <InputNumber min={1} max={24} style={{ width: 120 }} />
               </Form.Item>
             ) : (
-              <Flex gap={10} align="flex-end">
-                <Form.Item name="hour" label="小时">
-                  <InputNumber min={0} max={23} style={{ width: 90 }} />
-                </Form.Item>
-                <Form.Item name="minute" label="分钟">
-                  <InputNumber min={0} max={59} style={{ width: 90 }} />
-                </Form.Item>
-              </Flex>
+              <Form.Item
+                name="runTime"
+                label="执行时间"
+                rules={[{ required: true, message: '请选择执行时间' }]}
+              >
+                <TimePicker
+                  format="HH:mm"
+                  allowClear={false}
+                  needConfirm={false}
+                  style={{ width: 120 }}
+                />
+              </Form.Item>
             )}
           </div>
 

@@ -1,0 +1,21 @@
+/* KaTeX math rendering inside MarkdownDocument */
+.markdown-document .katex {
+  font-size: 1.02em;
+  color: inherit;
+}
+
+.markdown-document .katex-display {
+  margin: 12px 0;
+  padding: 4px 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.markdown-document .katex-display > .katex {
+  white-space: nowrap;
+}
+
+.markdown-document table .katex-display {
+  margin: 4px 0;
+}

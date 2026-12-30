@@ -720,7 +720,7 @@ input:focus-visible,
   font-size: 12px;
 }
 .open-agent:hover {
-  background: #333;
+  opacity: 0.88;
 }
 .open-agent span {
   float: right;
@@ -857,7 +857,7 @@ input:focus-visible,
   background: var(--inverse);
 }
 .dispatch-submit:hover {
-  background: #333;
+  opacity: 0.88;
 }
 .dispatch-submit:disabled {
   opacity: 0.55;
@@ -1840,6 +1840,7 @@ input:focus-visible,
   --primary: #171717;
   --primary-foreground: #fafafa;
   --secondary: #f5f5f5;
+  --hover-surface: #eaeaea;
   --muted-surface: #f5f5f5;
   --muted-foreground: #696969;
   --border: #e5e5e5;
@@ -1900,6 +1901,7 @@ input:focus-visible,
   --primary: #e5e5e5;
   --primary-foreground: #171717;
   --secondary: #262626;
+  --hover-surface: #333333;
   --muted-surface: #262626;
   --muted-foreground: #acacac;
   --border: rgba(255, 255, 255, 0.07);
@@ -7053,7 +7055,7 @@ body {
 .action-card-side .action-card-buttons button.is-primary {
   border-color: transparent;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 .action-card-side button:disabled {

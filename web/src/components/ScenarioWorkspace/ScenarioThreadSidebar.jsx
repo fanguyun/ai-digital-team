@@ -28,11 +28,11 @@ import { applyThreadPrefs } from './threadPrefs'
 const THREAD_PREVIEW_LIMIT = 5
 const AGENT_FILTER_STORAGE_KEY = 'pdt-sidebar-agent-filter'
 const AGENT_FILTER_OPTIONS = [
-  { key: 'all', label: '全部', tool: null },
   { key: 'codex', label: 'Codex', tool: 'codex' },
   { key: 'deepseek-harness', label: 'DSH', tool: 'deepseek-harness' },
   { key: 'antigravity', label: 'AGY', tool: 'antigravity' },
 ]
+const DEFAULT_AGENT_FILTER = AGENT_FILTER_OPTIONS[0].key
 const VALID_AGENT_FILTER_KEYS = new Set(
   AGENT_FILTER_OPTIONS.map((opt) => opt.key)
 )
@@ -40,9 +40,9 @@ const VALID_AGENT_FILTER_KEYS = new Set(
 const readSavedAgentFilter = () => {
   try {
     const raw = window.localStorage.getItem(AGENT_FILTER_STORAGE_KEY)
-    return raw && VALID_AGENT_FILTER_KEYS.has(raw) ? raw : 'all'
+    return raw && VALID_AGENT_FILTER_KEYS.has(raw) ? raw : DEFAULT_AGENT_FILTER
   } catch {
-    return 'all'
+    return DEFAULT_AGENT_FILTER
   }
 }
 
@@ -70,6 +70,9 @@ const formatRelativeTime = (value) => {
 
 const ScenarioThreadSidebar = ({
   sidebarRef,
+  onStartResize,
+  onResetResize,
+  sidebarDragging = false,
   activeThreadKey,
   onSelectThread,
   onCreateThread,
@@ -107,7 +110,7 @@ const ScenarioThreadSidebar = ({
   const activeAgentLabel =
     AGENT_FILTER_OPTIONS.find((opt) => opt.key === agentFilter)?.label || ''
   const matchesAgentFilter = (item) =>
-    agentFilter === 'all' || item.platform === agentFilter
+    !item.platform || item.platform === agentFilter
 
   useEffect(() => {
     if (editingKey) {
@@ -187,24 +190,18 @@ const ScenarioThreadSidebar = ({
         [...mergedMap.values()],
         threadPrefs
       )
-      const agentThreads =
-        agentFilter === 'all'
-          ? projectAllThreads
-          : projectAllThreads.filter(matchesAgentFilter)
-      if (agentFilter !== 'all') {
-        agentThreads.sort((a, b) => {
-          const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
-          if (pinDiff !== 0) return pinDiff
-          const aHasOrder = typeof a.nativeOrder === 'number'
-          const bHasOrder = typeof b.nativeOrder === 'number'
-          if (aHasOrder && bHasOrder) return a.nativeOrder - b.nativeOrder
-          if (aHasOrder) return -1
-          if (bHasOrder) return 1
-          return 0
-        })
-      }
+      const agentThreads = projectAllThreads.filter(matchesAgentFilter)
+      agentThreads.sort((a, b) => {
+        const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+        if (pinDiff !== 0) return pinDiff
+        const aHasOrder = typeof a.nativeOrder === 'number'
+        const bHasOrder = typeof b.nativeOrder === 'number'
+        if (aHasOrder && bHasOrder) return a.nativeOrder - b.nativeOrder
+        if (aHasOrder) return -1
+        if (bHasOrder) return 1
+        return 0
+      })
       const projectBelongsToAgent =
-        agentFilter === 'all' ||
         agentThreads.length > 0 ||
         (Array.isArray(project.platforms) &&
           project.platforms.includes(agentFilter))
@@ -251,13 +248,10 @@ const ScenarioThreadSidebar = ({
         0,
         filteredProjectThreads.length - visibleThreads.length
       )
-      const activeTaskCount =
-        agentFilter === 'all'
-          ? project.activeTaskCount
-          : filteredProjectThreads.reduce(
-              (sum, t) => sum + (t.activeTaskCount || 0),
-              0
-            )
+      const activeTaskCount = filteredProjectThreads.reduce(
+        (sum, t) => sum + (t.activeTaskCount || 0),
+        0
+      )
       const latestActivityMs = filteredProjectThreads.reduce((max, t) => {
         const ts = t.lastActivityAt ? new Date(t.lastActivityAt).getTime() : 0
         return ts > max ? ts : max
@@ -275,21 +269,19 @@ const ScenarioThreadSidebar = ({
     })
     .filter(Boolean)
 
-  if (agentFilter !== 'all') {
-    projectEntries.sort((a, b) => {
-      const aPos = a.project.nativePositions?.[agentFilter]
-      const bPos = b.project.nativePositions?.[agentFilter]
-      const aHasPos = typeof aPos === 'number'
-      const bHasPos = typeof bPos === 'number'
-      if (aHasPos && bHasPos) return aPos - bPos
-      if (aHasPos) return -1
-      if (bHasPos) return 1
-      const aHas = a.filteredProjectThreads.length > 0 ? 1 : 0
-      const bHas = b.filteredProjectThreads.length > 0 ? 1 : 0
-      if (aHas !== bHas) return bHas - aHas
-      return b.latestActivityMs - a.latestActivityMs
-    })
-  }
+  projectEntries.sort((a, b) => {
+    const aPos = a.project.nativePositions?.[agentFilter]
+    const bPos = b.project.nativePositions?.[agentFilter]
+    const aHasPos = typeof aPos === 'number'
+    const bHasPos = typeof bPos === 'number'
+    if (aHasPos && bHasPos) return aPos - bPos
+    if (aHasPos) return -1
+    if (bHasPos) return 1
+    const aHas = a.filteredProjectThreads.length > 0 ? 1 : 0
+    const bHas = b.filteredProjectThreads.length > 0 ? 1 : 0
+    if (aHas !== bHas) return bHas - aHas
+    return b.latestActivityMs - a.latestActivityMs
+  })
 
   for (const entry of projectEntries) {
     entry.isExpanded =
@@ -543,9 +535,7 @@ const ScenarioThreadSidebar = ({
 
         {allStandalone.length === 0 ? (
           <p className="scenario-empty-hint scenario-thread-empty">
-            {agentFilter !== 'all'
-              ? `暂无 ${activeAgentLabel} 独立线程`
-              : '暂无独立线程'}
+            {`暂无 ${activeAgentLabel} 独立线程`}
           </p>
         ) : (
           <div className="scenario-thread-list">
@@ -593,9 +583,7 @@ const ScenarioThreadSidebar = ({
 
         {projectEntries.length === 0 ? (
           <p className="scenario-empty-hint">
-            {agentFilter !== 'all'
-              ? `暂无 ${activeAgentLabel} 关联项目`
-              : '暂无工作区项目。'}
+            {`暂无 ${activeAgentLabel} 关联项目`}
           </p>
         ) : (
           <div className="scenario-project-groups">
@@ -664,28 +652,49 @@ const ScenarioThreadSidebar = ({
                         >
                           <Plus size={12} aria-hidden="true" />
                         </button>
-                      ) : project.rootPath && onAdoptProject ? (
-                        <Tooltip title="纳管为工作区项目">
+                      ) : project.rootPath ? (
+                        <>
                           <button
                             type="button"
-                            className="scenario-project-add scenario-project-adopt"
-                            aria-label={`纳管项目 ${project.projectName} 为工作区`}
-                            disabled={adoptingProjectId === project.projectId}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onAdoptProject(project)
+                            className="scenario-project-add"
+                            aria-label={`在 ${project.projectName} 下新开线程`}
+                            title={`在 ${project.projectName} 下新开线程`}
+                            onClick={() => {
+                              setExpandedProjects((prev) => ({
+                                ...prev,
+                                [project.projectId]: true,
+                              }))
+                              onCreateThread?.(project.projectId)
                             }}
                           >
-                            <FolderPlus size={12} aria-hidden="true" />
+                            <Plus size={12} aria-hidden="true" />
                           </button>
-                        </Tooltip>
+                          {onAdoptProject && (
+                            <Tooltip title="纳管为工作区项目">
+                              <button
+                                type="button"
+                                className="scenario-project-add scenario-project-adopt"
+                                aria-label={`纳管项目 ${project.projectName} 为工作区`}
+                                disabled={
+                                  adoptingProjectId === project.projectId
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  onAdoptProject(project)
+                                }}
+                              >
+                                <FolderPlus size={12} aria-hidden="true" />
+                              </button>
+                            </Tooltip>
+                          )}
+                        </>
                       ) : null}
                     </div>
 
                     {isExpanded && (
                       <div className="scenario-project-threads">
                         {filteredProjectThreads.length === 0 ? (
-                          isRegisteredProject ? (
+                          isRegisteredProject || project.rootPath ? (
                             <button
                               type="button"
                               className="scenario-thread-empty-btn"
@@ -810,6 +819,17 @@ const ScenarioThreadSidebar = ({
           </div>
         )}
       </div>
+      {onStartResize && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整左侧栏宽度"
+          title="拖拽调整宽度（双击复位）"
+          className={`scenario-sidebar-resizer${sidebarDragging ? ' is-dragging' : ''}`}
+          onPointerDown={onStartResize}
+          onDoubleClick={onResetResize}
+        />
+      )}
     </aside>
   )
 }

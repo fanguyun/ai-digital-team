@@ -260,7 +260,7 @@ const KnowledgeSettings = () => {
         <Alert
           type="error"
           showIcon
-          message="读取知识库配置失败"
+          title="读取知识库配置失败"
           description={error.message}
         />
       )}

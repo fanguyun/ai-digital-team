@@ -215,7 +215,7 @@ const ThreadPanel = ({ evaluation, draft, setDraft, notice, setNotice }) => {
       <Alert
         type="info"
         showIcon
-        message="这条评估还没有关联到本地会话"
+        title="这条评估还没有关联到本地会话"
         description="会话 id 会在评估启动后自动补全；若一直没有，说明派发时没能识别到会话文件。"
       />
     )
@@ -228,7 +228,7 @@ const ThreadPanel = ({ evaluation, draft, setDraft, notice, setNotice }) => {
         <p className="eval-history-empty">正在读取会话…</p>
       )}
       {error && !messages.length && (
-        <Alert type="error" showIcon message="会话读取失败。" />
+        <Alert type="error" showIcon title="会话读取失败。" />
       )}
       {!loading && !messages.length && (
         <p className="eval-history-empty">会话里还没有消息。</p>
@@ -249,7 +249,7 @@ const ThreadPanel = ({ evaluation, draft, setDraft, notice, setNotice }) => {
         ))}
       </div>
 
-      {notice && <Alert type="error" showIcon message={notice} />}
+      {notice && <Alert type="error" showIcon title={notice} />}
 
       <div className="eval-composer">
         <MarkdownEditor
@@ -286,7 +286,7 @@ const ReportPanel = ({ evaluation }) => {
       <Alert
         type="info"
         showIcon
-        message="报告还不可读"
+        title="报告还不可读"
         description={error.message}
       />
     )

@@ -1,5 +1,9 @@
 import { db } from 'src/lib/db'
 import {
+  findNativeLocalProjectById,
+  normalizeDirPath,
+} from 'src/lib/localAgentState'
+import {
   commitProjectChanges,
   executeWorkbenchCommand,
   listProjectDirectory,
@@ -15,6 +19,25 @@ const resolveWorkbenchProject = async (
   projectId?: string | null,
   projectKey?: string | null
 ) => {
+  if (projectId?.startsWith('local:')) {
+    const found = findNativeLocalProjectById(projectId)
+    if (found?.rootPath) {
+      const normalized = normalizeDirPath(found.rootPath)
+      const existing = await db.workspaceProject?.findUnique?.({
+        where: { repoPath: normalized },
+      })
+      if (existing) return existing
+      return {
+        id: found.projectId,
+        key: found.projectKey,
+        name: found.projectName,
+        repoPath: found.rootPath,
+        defaultBranch: '',
+        symlinkPaths: [] as string[],
+        isBuiltin: false,
+      }
+    }
+  }
   if (projectId) {
     const byId = await db.workspaceProject.findUnique({
       where: { id: projectId },

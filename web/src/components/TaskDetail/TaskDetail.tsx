@@ -1222,7 +1222,7 @@ export const TaskDetail = ({
         title={activePreview?.label || '产物预览'}
         open={Boolean(activePreview)}
         onClose={() => setActivePreview(null)}
-        width={760}
+        size={760}
         extra={
           activePreview ? (
             <Flex align="center" gap={8}>
@@ -1271,7 +1271,7 @@ export const TaskDetail = ({
               <Alert
                 type="error"
                 showIcon
-                message="读取内容失败"
+                title="读取内容失败"
                 description={previewError.message}
               />
             ) : isMarkdownPath(activePreview.path) &&
@@ -1291,7 +1291,7 @@ export const TaskDetail = ({
         title="代码变更审阅"
         open={diffDrawerOpen && Boolean(linkedTask)}
         onClose={() => setDiffDrawerOpen(false)}
-        width={920}
+        size={920}
       >
         {linkedTask && (
           <TaskDiffViewer

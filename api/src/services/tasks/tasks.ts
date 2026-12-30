@@ -90,7 +90,10 @@ import {
 } from 'src/lib/workflowRuntime'
 import { reconcileRunningEvaluations } from 'src/services/roleEvaluations/roleEvaluations'
 import { resolveTaskImages } from 'src/services/taskImages/taskImages'
-import { resolveTaskProject } from 'src/services/workspaceProjects/workspaceProjects'
+import {
+  resolveOrAdoptWorkspaceProjectId,
+  resolveTaskProject,
+} from 'src/services/workspaceProjects/workspaceProjects'
 
 const maxConcurrentWorktreeRuns = () => {
   const raw = Number(process.env.MAX_CONCURRENT_WORKTREE_RUNS)
@@ -643,10 +646,11 @@ export const createTask = async ({ input }: { input: CreateTaskInput }) => {
       ? ISOLATION_MODE.SHARED
       : ISOLATION_MODE.WORKTREE
 
-  const projectId = text(input?.projectId, 64, '目标项目') || null
+  const rawProjectId = text(input?.projectId, 128, '目标项目') || null
   let resolvedProjectId: string | null = null
   let resolvedBaseBranch = text(input?.baseBranch, 120, '基线分支') || null
-  if (projectId) {
+  if (rawProjectId) {
+    const projectId = await resolveOrAdoptWorkspaceProjectId(rawProjectId)
     const project = await resolveTaskProject(projectId)
     resolvedProjectId = project.id
     if (!resolvedBaseBranch) resolvedBaseBranch = project.defaultBranch
@@ -736,7 +740,10 @@ export const updateTask = async ({
     data.isolationMode = nextIsolation
   }
   if (input?.projectId !== undefined) {
-    const nextProjectId = text(input.projectId, 64, '目标项目') || null
+    const rawNextProjectId = text(input.projectId, 128, '目标项目') || null
+    const nextProjectId = rawNextProjectId
+      ? await resolveOrAdoptWorkspaceProjectId(rawNextProjectId)
+      : null
     if (
       row.worktreePath &&
       row.worktreeStatus === WORKTREE_STATUS.ACTIVE &&

@@ -22,7 +22,6 @@ import {
   PROJECT_FILE_QUERY,
   WORKBENCH_ARTIFACT_CONTENT_QUERY,
   WORKBENCH_EVIDENCE_CONTENT_QUERY,
-  WORKBENCH_KNOWLEDGE_CONTENT_QUERY,
   WORKBENCH_KNOWLEDGE_QUERY,
   WORKBENCH_PLAN_CONTENT_QUERY,
 } from './workbenchQueries'
@@ -97,15 +96,6 @@ const WorkbenchArtifactsTab = ({
     }
   )
 
-  const { data: kbContentData, loading: kbLoading } = useQuery(
-    WORKBENCH_KNOWLEDGE_CONTENT_QUERY,
-    {
-      variables: { path: active?.path },
-      skip: active?.kind !== 'knowledge' || !active?.path,
-      fetchPolicy: 'cache-first',
-    }
-  )
-
   const isLoading =
     active?.kind === 'artifact'
       ? artifactLoading
@@ -115,9 +105,14 @@ const WorkbenchArtifactsTab = ({
           ? evidenceLoading
           : active?.kind === 'file'
             ? fileLoading
-            : active?.kind === 'knowledge'
-              ? kbLoading
-              : false
+            : false
+
+  const activeKnowledgeContent =
+    active?.kind === 'knowledge'
+      ? kbNotes.find((item) => item.path === active?.path)?.content ||
+        active?.content ||
+        ''
+      : ''
 
   const content =
     active?.kind === 'artifact'
@@ -129,7 +124,7 @@ const WorkbenchArtifactsTab = ({
           : active?.kind === 'file'
             ? fileData?.projectFileContent?.content || ''
             : active?.kind === 'knowledge'
-              ? kbContentData?.localKnowledgeNoteContent || ''
+              ? activeKnowledgeContent
               : ''
 
   const activeIsMarkdown =

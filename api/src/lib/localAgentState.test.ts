@@ -5,6 +5,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 
 import {
+  findNativeLocalProjectById,
   formatSyntheticSessionRunId,
   loadAntigravityNativeState,
   loadCodexNativeState,
@@ -441,5 +442,82 @@ describe('localAgentState', () => {
       projectPath: null,
       projectName: null,
     })
+  })
+
+  it('resolves native local projects by ID with collision suffixes and registered fallback', () => {
+    const now = new Date('2026-12-29T10:00:00.000Z')
+    const nativeStates = {
+      codex: {
+        projects: [
+          {
+            platform: 'codex' as const,
+            name: 'app',
+            rootPath: '/Users/fan/work/app',
+            position: 0,
+          },
+          {
+            platform: 'codex' as const,
+            name: 'app',
+            rootPath: '/Users/fan/personal/app',
+            position: 1,
+          },
+        ],
+        threads: [],
+      },
+      dsh: { projects: [], threads: [] },
+      antigravity: {
+        projects: [],
+        threads: [
+          {
+            platform: 'antigravity' as const,
+            sessionId: 'agy-1',
+            title: 'thread',
+            summary: null,
+            cwdPath: '/Users/fan/registered-repo',
+            projectPath: '/Users/fan/registered-repo',
+            projectName: 'registered-repo',
+            status: 'COMPLETED' as const,
+            startedAt: now,
+            updatedAt: now,
+            turnCount: 1,
+            inputTokens: null,
+            outputTokens: null,
+            cachedTokens: null,
+            totalTokens: null,
+            nativeOrder: 0,
+          },
+        ],
+      },
+    }
+
+    expect(
+      findNativeLocalProjectById('local:app', [], nativeStates)
+    ).toMatchObject({
+      projectId: 'local:app',
+      projectKey: 'app',
+      rootPath: '/Users/fan/work/app',
+      platforms: ['codex'],
+    })
+    expect(
+      findNativeLocalProjectById('local:app-2', [], nativeStates)
+    ).toMatchObject({
+      projectId: 'local:app-2',
+      rootPath: '/Users/fan/personal/app',
+    })
+    // Falls back to unfiltered list if already registered
+    expect(
+      findNativeLocalProjectById(
+        'local:registered-repo',
+        ['/Users/fan/registered-repo'],
+        nativeStates
+      )
+    ).toMatchObject({
+      projectId: 'local:registered-repo',
+      rootPath: '/Users/fan/registered-repo',
+      platforms: ['antigravity'],
+    })
+    expect(
+      findNativeLocalProjectById('non-local-uuid', [], nativeStates)
+    ).toBeNull()
   })
 })

@@ -15,6 +15,8 @@ const path = require('node:path')
 
 const DEFAULT_WEB_PORT = 8900
 const DEFAULT_API_PORT = 8901
+const LEGACY_APP_NAMES = ['个人数字团队', 'WingCrew']
+const LOCAL_DEV_HOSTS = new Set(['127.0.0.1', 'localhost'])
 
 const portFrom = (value, fallback) => {
   const port = Number(value)
@@ -25,6 +27,64 @@ const resolvePorts = (env = process.env) => ({
   web: portFrom(env.PDT_WEB_PORT, DEFAULT_WEB_PORT),
   api: portFrom(env.PDT_API_PORT, DEFAULT_API_PORT),
 })
+
+const resolveSharedDesktopDataRoot = ({
+  appDataPath,
+  productName = 'Flock',
+  env = process.env,
+  exists = existsSync,
+}) => {
+  const override = env.PDT_DATA_DIR?.trim()
+  if (override) return path.resolve(override)
+
+  const candidates = [...LEGACY_APP_NAMES, productName].map((name) =>
+    path.join(appDataPath, name)
+  )
+  const withDb = candidates.find((dir) => exists(path.join(dir, 'pdt.sqlite')))
+  if (withDb) return withDb
+
+  const existingLegacy = LEGACY_APP_NAMES.map((name) =>
+    path.join(appDataPath, name)
+  ).find((dir) => exists(dir))
+  if (existingLegacy) return existingLegacy
+
+  return path.join(appDataPath, productName)
+}
+
+const parseLocalDevUrl = (raw, label) => {
+  let parsed
+  try {
+    parsed = new URL(raw)
+  } catch {
+    throw new Error(`${label} 不是有效的 URL：${raw}`)
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error(`${label} 仅支持 http/https 协议：${raw}`)
+  }
+  if (!LOCAL_DEV_HOSTS.has(parsed.hostname)) {
+    throw new Error(`${label} 仅允许连接本机地址（127.0.0.1 / localhost）`)
+  }
+  return parsed
+}
+
+const resolveDevServerConfig = (env = process.env) => {
+  const rawWebUrl = env.FLOCK_DEV_WEB_URL?.trim()
+  if (!rawWebUrl) return null
+
+  const webUrl = parseLocalDevUrl(rawWebUrl, 'FLOCK_DEV_WEB_URL')
+  const rawApiUrl =
+    env.FLOCK_DEV_API_URL?.trim() || `http://127.0.0.1:${DEFAULT_API_PORT}`
+  const apiUrl = parseLocalDevUrl(rawApiUrl, 'FLOCK_DEV_API_URL')
+
+  return {
+    webUrl: webUrl.origin,
+    apiUrl: apiUrl.origin,
+    ports: {
+      web: Number(webUrl.port) || DEFAULT_WEB_PORT,
+      api: Number(apiUrl.port) || DEFAULT_API_PORT,
+    },
+  }
+}
 
 const resolveRuntimeRoot = ({ isPackaged = false, resourcesPath } = {}) =>
   isPackaged
@@ -150,8 +210,11 @@ module.exports = {
   rememberWorkspace,
   DEFAULT_API_PORT,
   DEFAULT_WEB_PORT,
+  LEGACY_APP_NAMES,
   resolveDataRoot,
+  resolveDevServerConfig,
   resolveLogPath,
   resolvePorts,
   resolveRuntimeRoot,
+  resolveSharedDesktopDataRoot,
 }

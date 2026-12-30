@@ -122,6 +122,7 @@ const ScenarioComposer = ({
   const [slidersOpen, setSlidersOpen] = useState(false)
   const [engineOpen, setEngineOpen] = useState(false)
   const [projectOpen, setProjectOpen] = useState(false)
+  const [projectSearch, setProjectSearch] = useState('')
   const [snippets, setSnippets] = useState(() => loadPromptSnippets())
   const [snippetModalOpen, setSnippetModalOpen] = useState(false)
   const [snippetDraft, setSnippetDraft] = useState({
@@ -168,6 +169,7 @@ const ScenarioComposer = ({
               (p) =>
                 !q ||
                 p.name.toLowerCase().includes(q) ||
+                (p.key || '').toLowerCase().includes(q) ||
                 (p.defaultBranch || '').toLowerCase().includes(q)
             )
             .map((p) => ({
@@ -175,7 +177,9 @@ const ScenarioComposer = ({
               type: 'project',
               id: p.id,
               label: p.name,
-              meta: p.defaultBranch || '项目',
+              meta:
+                p.defaultBranch ||
+                (String(p.id).startsWith('local:') ? '本地项目' : '项目'),
             }))
       return [...agentItems, ...projectItems].slice(0, 8)
     }
@@ -723,32 +727,76 @@ const ScenarioComposer = ({
     </div>
   )
 
+  const projectQuery = projectSearch.trim().toLowerCase()
+  const filteredProjects = projects.filter((p) => {
+    if (!projectQuery) return true
+    return (
+      String(p.name || '')
+        .toLowerCase()
+        .includes(projectQuery) ||
+      String(p.key || '')
+        .toLowerCase()
+        .includes(projectQuery) ||
+      String(p.rootPath || '')
+        .toLowerCase()
+        .includes(projectQuery)
+    )
+  })
+
   const projectPopoverContent = (
-    <div className="scenario-popover-menu">
-      <button
-        type="button"
-        className={`scenario-popover-item ${!selectedProjectId ? 'is-active' : ''}`}
-        onClick={() => {
-          onProjectChange?.(undefined)
-          setProjectOpen(false)
-        }}
-      >
-        <span>不绑定项目</span>
-      </button>
-      {projects.map((p) => (
+    <div className="scenario-popover-menu is-project-picker">
+      {projects.length > 6 && (
+        <input
+          type="text"
+          className="scenario-popover-project-search"
+          aria-label="搜索工作区项目"
+          placeholder="搜索项目…"
+          value={projectSearch}
+          onChange={(e) => setProjectSearch(e.target.value)}
+        />
+      )}
+      {!projectQuery && (
         <button
-          key={p.id}
           type="button"
-          className={`scenario-popover-item ${selectedProjectId === p.id ? 'is-active' : ''}`}
+          className={`scenario-popover-item ${!selectedProjectId ? 'is-active' : ''}`}
           onClick={() => {
-            onProjectChange?.(p.id)
+            onProjectChange?.(undefined)
             setProjectOpen(false)
+            setProjectSearch('')
           }}
         >
-          <FolderGit2 size={13} aria-hidden="true" />
-          <span>{p.name}</span>
+          <span>不绑定项目</span>
         </button>
-      ))}
+      )}
+      <div className="scenario-popover-project-list">
+        {filteredProjects.length > 0 ? (
+          filteredProjects.map((p) => {
+            const isLocal = String(p.id).startsWith('local:')
+            return (
+              <button
+                key={p.id}
+                type="button"
+                title={p.rootPath || p.name}
+                className={`scenario-popover-item ${selectedProjectId === p.id ? 'is-active' : ''}`}
+                onClick={() => {
+                  onProjectChange?.(p.id)
+                  setProjectOpen(false)
+                  setProjectSearch('')
+                }}
+              >
+                {isLocal ? (
+                  <Folder size={13} aria-hidden="true" />
+                ) : (
+                  <FolderGit2 size={13} aria-hidden="true" />
+                )}
+                <span className="scenario-popover-project-name">{p.name}</span>
+              </button>
+            )
+          })
+        ) : (
+          <div className="scenario-popover-empty">未找到匹配项目</div>
+        )}
+      </div>
     </div>
   )
 
@@ -1100,7 +1148,10 @@ const ScenarioComposer = ({
           {!isProjectThread && projects.length > 0 ? (
             <Popover
               open={projectOpen}
-              onOpenChange={setProjectOpen}
+              onOpenChange={(nextOpen) => {
+                setProjectOpen(nextOpen)
+                if (!nextOpen) setProjectSearch('')
+              }}
               trigger="click"
               placement="topLeft"
               content={projectPopoverContent}

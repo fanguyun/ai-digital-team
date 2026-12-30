@@ -22,6 +22,7 @@ import {
   type ScenarioScheduleFrequency,
   type ScenarioTemplateConfig,
 } from 'src/services/scenarios/scenarios'
+import { resolveOrAdoptWorkspaceProjectId } from 'src/services/workspaceProjects/workspaceProjects'
 
 export type AutomationOutputItemDto = {
   id: string
@@ -983,6 +984,12 @@ export const saveAutomation = async ({
       : Boolean(input.enabled)
 
   const key = existing ? existing.key : `auto-${Date.now().toString(36)}`
+  const resolvedProjectId =
+    input.projectId !== undefined
+      ? input.projectId
+        ? await resolveOrAdoptWorkspaceProjectId(input.projectId)
+        : null
+      : existing?.defaultProjectId || null
 
   const saved = await saveScenario({
     input: {
@@ -994,10 +1001,7 @@ export const saveAutomation = async ({
       kind: existing ? existing.kind : 'AUTOMATION',
       agentSlug: input.agentSlug || existing?.agentSlug || 'main-agent',
       defaultTool: tool,
-      defaultProjectId:
-        input.projectId !== undefined
-          ? input.projectId
-          : existing?.defaultProjectId || null,
+      defaultProjectId: resolvedProjectId,
       systemPrompt: existing?.systemPrompt || '',
       readOnly,
       templateConfig: {

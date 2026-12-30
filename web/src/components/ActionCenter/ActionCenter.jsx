@@ -70,7 +70,10 @@ const ARCHIVE_TASK = gql`
 
 const ARCHIVE_TASKS = gql`
   mutation ActionCenterArchiveTasks($ids: [ID!]!) {
-    archiveTasks(ids: $ids)
+    archiveTasks(ids: $ids) {
+      id
+      archivedAt
+    }
   }
 `
 

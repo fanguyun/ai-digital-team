@@ -204,7 +204,7 @@ const RemoteApps = ({ onOpenSidebar }) => {
         <Alert
           style={{ margin: '14px 0' }}
           type={notice.type}
-          message={notice.message}
+          title={notice.message}
           showIcon
           closable
           onClose={() => setNotice(null)}
@@ -214,7 +214,7 @@ const RemoteApps = ({ onOpenSidebar }) => {
         <Typography.Text>正在读取应用列表…</Typography.Text>
       )}
       {error && !apps.length && (
-        <Alert type="error" showIcon message="暂时无法读取应用列表。" />
+        <Alert type="error" showIcon title="暂时无法读取应用列表。" />
       )}
 
       <div className="remote-apps-grid">

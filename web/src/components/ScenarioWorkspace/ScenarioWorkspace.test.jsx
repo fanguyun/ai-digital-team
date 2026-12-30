@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@cedarjs/testing/web'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@cedarjs/testing/web'
 import { useMutation, useQuery } from '@cedarjs/web'
 
 import { parseAssistantReply } from './scenarioMessageFormat'
@@ -125,6 +131,7 @@ const projectThreads = [
     projectName: 'Flock',
     defaultBranch: 'main',
     gitValid: true,
+    platforms: ['codex'],
     threadKey: 'project:p1',
     lastMessagePreview: null,
     lastActivityAt: null,
@@ -222,7 +229,7 @@ describe('ScenarioWorkspace', () => {
     setupMocks({ SaveScenario: saveMock })
     render(<ScenarioWorkspace agents={agents} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '新建场景' }))
+    fireEvent.click(screen.getByRole('button', { name: '添加自定义场景' }))
     expect(screen.getByText('新建场景')).toBeInTheDocument()
 
     const nameInput =
@@ -505,5 +512,118 @@ describe('ScenarioWorkspace', () => {
     expect(screen.getByRole('button', { name: '复制' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '任务详情 · 1' }))
     expect(onOpenTask).toHaveBeenCalledWith('t1')
+  })
+
+  it('lists and sends messages with unregistered local:* projects from projectThreads', async () => {
+    const sendMock = jest.fn().mockResolvedValue({ data: {} })
+    const manyLocalProjects = [
+      {
+        projectId: 'local:game-web',
+        projectKey: 'game-web',
+        projectName: 'game-official-web',
+        rootPath: '/Users/fan/game-official-web',
+        defaultBranch: '',
+        gitValid: false,
+        platforms: ['codex'],
+        threadKey: 'local-project:game-web',
+        lastMessagePreview: null,
+        lastActivityAt: null,
+        activeTaskCount: 0,
+        threads: [],
+      },
+      ...[1, 2, 3, 4, 5, 6].map((idx) => ({
+        projectId: `local:extra-${idx}`,
+        projectKey: `extra-${idx}`,
+        projectName: `extra-proj-${idx}`,
+        rootPath: `/Users/fan/extra-proj-${idx}`,
+        defaultBranch: '',
+        gitValid: false,
+        platforms: ['codex'],
+        threadKey: `local-project:extra-${idx}`,
+        lastMessagePreview: null,
+        lastActivityAt: null,
+        activeTaskCount: 0,
+        threads: [],
+      })),
+    ]
+
+    useQuery.mockImplementation((query) => {
+      const op = query.definitions[0].name.value
+      if (op === 'ScenarioWorkspaceData') {
+        return {
+          data: {
+            scenarioWorkspace: {
+              scenarios,
+              projectThreads: [...projectThreads, ...manyLocalProjects],
+            },
+            workspaceProjects: [
+              {
+                id: 'proj-1',
+                key: 'digital-team',
+                name: '个人数字团队',
+                defaultBranch: 'main',
+                gitValid: true,
+              },
+            ],
+            workflowTemplates: [],
+          },
+          loading: false,
+          refetch: jest.fn(),
+        }
+      }
+      if (op === 'ScenarioThreadData') {
+        return {
+          data: {
+            scenarioThread: {
+              threadKey: 'scenario:main-chat',
+              title: '主聊天',
+              subtitle: '数字总机',
+              greeting: '你好',
+              placeholder: '输入指令',
+              scenario: scenarios[0],
+              projectId: null,
+              projectName: null,
+              messages: [],
+              tasks: [],
+            },
+          },
+          loading: false,
+          refetch: jest.fn(),
+        }
+      }
+      return { data: {}, loading: false, refetch: jest.fn() }
+    })
+    useMutation.mockImplementation(() => [sendMock, { loading: false }])
+
+    render(<ScenarioWorkspace agents={agents} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '切换关联项目' }))
+    const searchInput = await screen.findByLabelText('搜索工作区项目')
+    fireEvent.change(searchInput, { target: { value: 'game-official' } })
+
+    const pickerList = searchInput
+      .closest('.is-project-picker')
+      .querySelector('.scenario-popover-project-list')
+    const localOption = within(pickerList).getByRole('button', {
+      name: 'game-official-web',
+    })
+    fireEvent.click(localOption)
+
+    const composer = screen.getByLabelText('输入场景对话指令')
+    fireEvent.change(composer, { target: { value: '检查这个本地项目' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送指令' }))
+
+    await waitFor(() => {
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variables: {
+            input: expect.objectContaining({
+              projectId: 'local:game-web',
+              content: '检查这个本地项目',
+            }),
+          },
+        })
+      )
+    })
   })
 })

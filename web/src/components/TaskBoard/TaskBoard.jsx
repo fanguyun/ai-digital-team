@@ -504,6 +504,13 @@ const BOARD_WORKSPACE_PROJECTS = gql`
       branches
       gitValid
     }
+    localAgentProjects {
+      id
+      key
+      name
+      rootPath
+      platforms
+    }
   }
 `
 
@@ -721,7 +728,7 @@ const TaskBoard = ({
 }) => {
   const app = AntdApp.useApp?.()
   const appNotification = app?.notification
-  const [timeTab, setTimeTab] = useState('all')
+  const [timeTab, setTimeTab] = useState('today')
   const [archiveView, setArchiveView] = useState('active')
   const [columnFilter, setColumnFilter] = useState(null)
   const [customRange, setCustomRange] = useState(null)
@@ -784,6 +791,24 @@ const TaskBoard = ({
     () => projectsData?.workspaceProjects || [],
     [projectsData]
   )
+  const selectableProjects = useMemo(() => {
+    const merged = [...workspaceProjects]
+    const seen = new Set(workspaceProjects.map((p) => p.id))
+    for (const local of projectsData?.localAgentProjects || []) {
+      if (!local?.id || seen.has(local.id)) continue
+      seen.add(local.id)
+      merged.push({
+        id: local.id,
+        key: local.key,
+        name: local.name,
+        rootPath: local.rootPath,
+        defaultBranch: '',
+        gitValid: true,
+        isLocal: true,
+      })
+    }
+    return merged
+  }, [workspaceProjects, projectsData])
 
   const [form] = Form.useForm()
   const [modalOpen, setModalOpen] = useState(false)
@@ -1569,7 +1594,7 @@ const TaskBoard = ({
         <Alert
           style={{ margin: '14px 0' }}
           type={notice.type}
-          message={notice.message}
+          title={notice.message}
           showIcon
           closable
           onClose={() => setNotice(null)}
@@ -1580,12 +1605,12 @@ const TaskBoard = ({
           style={{ margin: '14px 0' }}
           type="warning"
           showIcon
-          message={`工作区有 ${workspace.changedCount} 个未提交改动`}
+          title={`工作区有 ${workspace.changedCount} 个未提交改动`}
           description="派发后的产物来自 git 改动对比，可能混入与本次任务无关的文件。"
         />
       )}
       {error && !tasks.length && (
-        <Alert type="error" showIcon message="任务列表读取失败。" />
+        <Alert type="error" showIcon title="任务列表读取失败。" />
       )}
       {loading && !tasks.length && (
         <p className="task-board-empty">正在读取任务…</p>
@@ -1830,7 +1855,7 @@ const TaskBoard = ({
         title={current?.title || '任务详情'}
         destroyOnHidden
       >
-        {targetError && <Alert type="error" message={targetError.message} />}
+        {targetError && <Alert type="error" title={targetError.message} />}
         {!current && !targetError && <p role="status">正在读取任务详情…</p>}
         {current && !targetError && (
           <TaskDetail
@@ -2060,7 +2085,7 @@ const TaskBoard = ({
                   />
                 </Form.Item>
               </Flex>
-              {workspaceProjects.length > 0 && (
+              {selectableProjects.length > 0 && (
                 <Flex gap={12} align="flex-start" wrap="wrap">
                   <Form.Item
                     name="projectId"
@@ -2068,17 +2093,23 @@ const TaskBoard = ({
                     style={{ flex: 2, minWidth: 180 }}
                   >
                     <Select
+                      showSearch
+                      optionFilterProp="label"
                       placeholder="默认使用个人数字团队仓库"
-                      options={workspaceProjects.map((project) => ({
-                        label: `${project.name} (${project.defaultBranch})`,
+                      options={selectableProjects.map((project) => ({
+                        label: project.defaultBranch
+                          ? `${project.name} (${project.defaultBranch})`
+                          : project.isLocal
+                            ? `${project.name} · 本地`
+                            : project.name,
                         value: project.id,
-                        disabled: !project.gitValid,
+                        disabled: !project.isLocal && !project.gitValid,
                       }))}
                       onChange={(nextProjectId) => {
-                        const chosen = workspaceProjects.find(
+                        const chosen = selectableProjects.find(
                           (item) => item.id === nextProjectId
                         )
-                        if (chosen) {
+                        if (chosen && chosen.defaultBranch) {
                           form.setFieldValue('baseBranch', chosen.defaultBranch)
                         }
                       }}
@@ -2396,9 +2427,9 @@ const TaskDetail = ({
             {task.planPath || '无有效方案'}
           </p>
           {planLoading && <p role="status">正在读取方案…</p>}
-          {planError && <Alert type="error" message={planError.message} />}
+          {planError && <Alert type="error" title={planError.message} />}
           {!planLoading && !planReady && !planError && (
-            <Alert type="warning" message="无有效方案正文，请重新生成方案。" />
+            <Alert type="warning" title="无有效方案正文，请重新生成方案。" />
           )}
           {planReady && <MarkdownDocument content={planData.taskPlanContent} />}
           <Select

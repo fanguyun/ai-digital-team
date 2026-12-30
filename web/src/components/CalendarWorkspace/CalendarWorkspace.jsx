@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Checkbox,
+  DatePicker,
   Flex,
   Form,
   Input,
@@ -17,6 +18,7 @@ import {
   Tag,
   Tooltip,
 } from 'antd'
+import dayjs from 'dayjs'
 import {
   CalendarPlus,
   ChevronLeft,
@@ -118,6 +120,13 @@ export const CALENDAR_WORKSPACE_QUERY = gql`
     workspaceProjects {
       id
       name
+    }
+    localAgentProjects {
+      id
+      key
+      name
+      rootPath
+      platforms
     }
     scenarioWorkspace {
       scenarios {
@@ -487,7 +496,18 @@ export default function CalendarWorkspace({
   const events = useMemo(() => workspace?.events || [], [workspace])
   const todos = useMemo(() => workspace?.todos || [], [workspace])
   const freeSlots = useMemo(() => workspace?.freeSlots || [], [workspace])
-  const projects = useMemo(() => data?.workspaceProjects || [], [data])
+  const projects = useMemo(() => {
+    const managed = data?.workspaceProjects || []
+    const seen = new Set(managed.map((p) => p.id))
+    const locals = (data?.localAgentProjects || [])
+      .filter((item) => item?.id && !seen.has(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: `${item.name} · 本地`,
+        isLocal: true,
+      }))
+    return [...managed, ...locals]
+  }, [data])
   const readOnlyScenarios = useMemo(
     () =>
       (data?.scenarioWorkspace?.scenarios || []).filter(
@@ -1578,13 +1598,21 @@ export default function CalendarWorkspace({
                       { value: 90, label: '90 分钟' },
                     ]}
                   />
-                  <Input
-                    type="date"
+                  <DatePicker
                     size="small"
+                    allowClear
                     aria-label="待办截止日期"
-                    value={newTodoDueDate}
-                    onChange={(e) => setNewTodoDueDate(e.target.value)}
-                    style={{ width: 132 }}
+                    placeholder="截止日期"
+                    format="YYYY-MM-DD"
+                    value={
+                      newTodoDueDate
+                        ? dayjs(newTodoDueDate, 'YYYY-MM-DD')
+                        : null
+                    }
+                    onChange={(val) =>
+                      setNewTodoDueDate(val ? val.format('YYYY-MM-DD') : '')
+                    }
+                    style={{ width: 136 }}
                   />
                   {readOnlyScenarios.length > 0 && (
                     <Select
@@ -1818,27 +1846,41 @@ export default function CalendarWorkspace({
                 </Form.Item>
                 <Flex gap={10}>
                   <Form.Item label="开始时间" style={{ flex: 1 }}>
-                    <Input
-                      type="datetime-local"
+                    <DatePicker
                       aria-label="开始时间"
-                      value={eventModal.startAt}
-                      onChange={(e) =>
+                      showTime={{ format: 'HH:mm', minuteStep: 5 }}
+                      format="YYYY-MM-DD HH:mm"
+                      needConfirm={false}
+                      style={{ width: '100%' }}
+                      value={
+                        eventModal.startAt
+                          ? dayjs(eventModal.startAt, 'YYYY-MM-DDTHH:mm')
+                          : null
+                      }
+                      onChange={(val) =>
                         setEventModal((prev) => ({
                           ...prev,
-                          startAt: e.target.value,
+                          startAt: val ? val.format('YYYY-MM-DDTHH:mm') : '',
                         }))
                       }
                     />
                   </Form.Item>
                   <Form.Item label="结束时间" style={{ flex: 1 }}>
-                    <Input
-                      type="datetime-local"
+                    <DatePicker
                       aria-label="结束时间"
-                      value={eventModal.endAt}
-                      onChange={(e) =>
+                      showTime={{ format: 'HH:mm', minuteStep: 5 }}
+                      format="YYYY-MM-DD HH:mm"
+                      needConfirm={false}
+                      style={{ width: '100%' }}
+                      value={
+                        eventModal.endAt
+                          ? dayjs(eventModal.endAt, 'YYYY-MM-DDTHH:mm')
+                          : null
+                      }
+                      onChange={(val) =>
                         setEventModal((prev) => ({
                           ...prev,
-                          endAt: e.target.value,
+                          endAt: val ? val.format('YYYY-MM-DDTHH:mm') : '',
                         }))
                       }
                     />

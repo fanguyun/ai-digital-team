@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { Select } from 'antd'
 import {
   ChevronRight,
   Maximize2,
@@ -242,17 +243,17 @@ export default function AgentOffice({
           ))}
         </div>
         {mode === '3d' && (
-          <select
+          <Select
+            size="small"
             aria-label="3D 场景"
+            className="ao-scene-select"
             value={room}
-            onChange={(event) => setRoom(event.target.value as SceneName)}
-          >
-            {Object.entries(scenes).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => setRoom(value as SceneName)}
+            options={Object.entries(scenes).map(([id, label]) => ({
+              value: id,
+              label,
+            }))}
+          />
         )}
         <div className="ao-counts" role="status">
           {Object.entries(statuses).map(([key, label]) => {

@@ -108,12 +108,12 @@ const SaveKnowledgeModal = ({
       width={620}
     >
       <Flex vertical gap={12}>
-        {errorMsg && <Alert type="error" showIcon message={errorMsg} />}
+        {errorMsg && <Alert type="error" showIcon title={errorMsg} />}
         {savedPath && (
           <Alert
             type="success"
             showIcon
-            message="已沉淀到本地知识库（不污染项目 Git）"
+            title="已沉淀到本地知识库（不污染项目 Git）"
             description={<code>{savedPath}</code>}
           />
         )}

@@ -27,6 +27,7 @@
     "build": "yarn db:generate:sqlite && cedar build",
     "type-check": "yarn db:generate:sqlite && cedar type-check",
     "desktop:dev": "electron .",
+    "desktop:hot": "node scripts/desktop-hot.mjs",
     "desktop:test": "yarn db:generate:sqlite && node --test desktop/*.test.cjs",
     "desktop:package": "node scripts/package-desktop.mjs",
     "task-runtime": "node scripts/task-runtime.mjs",

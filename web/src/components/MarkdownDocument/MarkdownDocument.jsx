@@ -3,7 +3,10 @@ import { isValidElement, useMemo, useState } from 'react'
 import { Segmented, Skeleton } from 'antd'
 import { Check, ChevronDown, Copy, WrapText } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import 'katex/dist/katex.min.css'
 
 import { useQuery } from '@cedarjs/web'
 
@@ -249,7 +252,11 @@ function MarkdownDocument({ content, toggle = true, onOpenFileLink }) {
 
   const preview = (
     <div className="markdown-document">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
+        components={components}
+      >
         {source}
       </ReactMarkdown>
     </div>

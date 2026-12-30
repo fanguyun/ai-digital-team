@@ -19,6 +19,7 @@ import {
   Download,
   FolderGit2,
   Link2Off,
+  Lock,
   Menu,
   Palette,
   PlugZap,
@@ -33,6 +34,7 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import AccountSecuritySettings from 'src/components/AccountSecuritySettings/AccountSecuritySettings'
 import ActionRegistrySettings from 'src/components/ActionRegistrySettings/ActionRegistrySettings'
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 import AppearanceSettings from 'src/components/AppearanceSettings/AppearanceSettings'
@@ -44,6 +46,7 @@ import WorkspaceProjects from 'src/components/WorkspaceProjects/WorkspaceProject
 
 const SETTINGS_TAB_KEYS = new Set([
   'health',
+  'security',
   'appearance',
   'actions',
   'workflows',
@@ -58,6 +61,7 @@ const NAV_GROUPS = [
     title: '系统与健康',
     items: [
       { key: 'health', label: '能力健康', icon: Activity },
+      { key: 'security', label: '账号与安全', icon: Lock },
       { key: 'updates', label: '版本与更新', icon: Download },
     ],
   },
@@ -689,6 +693,8 @@ const CapabilityHealthCenter = ({
         return <KnowledgeSettings />
       case 'updates':
         return <AppUpdateSettings />
+      case 'security':
+        return <AccountSecuritySettings />
       case 'health':
       default:
         return healthContent
