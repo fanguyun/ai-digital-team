@@ -155,6 +155,12 @@ if (!gotLock) {
       minWidth: 1100,
       minHeight: 720,
       show: false,
+      ...(process.platform === 'darwin'
+        ? {
+            titleBarStyle: 'hiddenInset',
+            trafficLightPosition: { x: 16, y: 15 },
+          }
+        : {}),
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,

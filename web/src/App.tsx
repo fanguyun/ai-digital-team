@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 
 import { ApolloLink } from '@apollo/client'
 import dayjs from 'dayjs'
@@ -24,6 +24,7 @@ import './styles/automation-history.css'
 import './styles/action-failure-diagnosis.css'
 import './styles/sidebar-agent-dock.css'
 import './styles/settings-health.css'
+import './styles/ui-craft-polish.css'
 
 dayjs.locale('zh-cn')
 
@@ -37,19 +38,35 @@ interface AppProps {
   children?: ReactNode
 }
 
-const App = ({ children }: AppProps) => (
-  <FatalErrorBoundary page={FatalErrorPage}>
-    <ThemeProvider>
-      <GlobalLoadingBar />
-      <RedwoodProvider titleTemplate="%PageTitle | %AppTitle">
-        <AuthProvider>
-          <RedwoodApolloProvider graphQLClientConfig={graphQLClientConfig}>
-            {children}
-          </RedwoodApolloProvider>
-        </AuthProvider>
-      </RedwoodProvider>
-    </ThemeProvider>
-  </FatalErrorBoundary>
-)
+const App = ({ children }: AppProps) => {
+  useEffect(() => {
+    const desktop = (
+      window as Window & {
+        flockDesktop?: { isDesktop?: boolean; platform?: string }
+      }
+    ).flockDesktop
+    if (!desktop?.isDesktop) return undefined
+    document.documentElement.dataset.desktopPlatform =
+      desktop.platform || 'desktop'
+    return () => {
+      delete document.documentElement.dataset.desktopPlatform
+    }
+  }, [])
+
+  return (
+    <FatalErrorBoundary page={FatalErrorPage}>
+      <ThemeProvider>
+        <GlobalLoadingBar />
+        <RedwoodProvider titleTemplate="%PageTitle | %AppTitle">
+          <AuthProvider>
+            <RedwoodApolloProvider graphQLClientConfig={graphQLClientConfig}>
+              {children}
+            </RedwoodApolloProvider>
+          </AuthProvider>
+        </RedwoodProvider>
+      </ThemeProvider>
+    </FatalErrorBoundary>
+  )
+}
 
 export default App

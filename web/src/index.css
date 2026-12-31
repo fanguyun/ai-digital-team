@@ -1821,29 +1821,30 @@ input:focus-visible,
   --dur-fast: var(--duration-fast);
   --dur-base: var(--duration-normal);
 
-  /* Floating-only shadows */
-  --shadow-xs: none;
-  --shadow-sm: 0 1px 3px rgb(0 0 0 / 6%);
-  --shadow-md: 0 4px 12px rgb(0 0 0 / 10%);
-  --shadow-lg: 0 12px 32px rgb(0 0 0 / 14%);
+  /* Tactile desktop shadows */
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 4%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 4%), 0 0 0 1px rgb(0 0 0 / 3%);
+  --shadow-sm: 0 2px 6px rgb(0 0 0 / 6%);
+  --shadow-md: 0 6px 16px rgb(0 0 0 / 10%);
+  --shadow-lg: 0 14px 36px rgb(0 0 0 / 14%);
 
-  /* DESIGN.md semantic colors (Light) */
-  --background: #ffffff;
+  /* DESIGN.md semantic colors (Light — subtle canvas vs elevated card contrast) */
+  --background: #f7f7f8;
   --foreground: #0a0a0a;
-  --sidebar: #fafafa;
+  --sidebar: #f3f3f5;
   --sidebar-foreground: #0a0a0a;
-  --sidebar-accent: #f5f5f5;
+  --sidebar-accent: #e9e9ec;
   --editor-surface: #ffffff;
   --card: #ffffff;
   --primary: #171717;
   --primary-foreground: #fafafa;
-  --secondary: #f5f5f5;
+  --secondary: #f1f1f3;
   /* Hover surface for neutral controls; never use solid --accent as plain hover bg */
   --hover-surface: #eaeaea;
-  --muted-surface: #f5f5f5;
+  --muted-surface: #f1f1f3;
   --muted-foreground: #696969;
-  --border: #e5e5e5;
-  --border-strong: #d4d4d4;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
   --focus-ring: #2563eb;
   --info: #1d4ed8;
   --success: #15803d;
@@ -1890,21 +1891,22 @@ input:focus-visible,
 [data-theme='dark'],
 .dark {
   color-scheme: dark;
-  --background: #0a0a0a;
+  --background: #0b0b0d;
   --foreground: #f0f0f0;
-  --sidebar: #171717;
+  --sidebar: #111113;
   --sidebar-foreground: #f0f0f0;
-  --sidebar-accent: #262626;
-  --editor-surface: #1e1e1e;
-  --card: #171717;
+  --sidebar-accent: #1d1d21;
+  --editor-surface: #1c1c20;
+  --card: #161619;
   --primary: #e5e5e5;
   --primary-foreground: #171717;
-  --secondary: #262626;
+  --secondary: #202024;
   --hover-surface: #333333;
-  --muted-surface: #262626;
+  --muted-surface: #202024;
   --muted-foreground: #acacac;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 32%), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --focus-ring: #60a5fa;
   --info: #60a5fa;
   --success: #4ade80;

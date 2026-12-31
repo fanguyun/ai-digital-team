@@ -14,6 +14,7 @@ import {
   Popconfirm,
   Segmented,
   Select,
+  Skeleton,
   Space,
   Switch,
   Tag,
@@ -672,7 +673,13 @@ const McpManagerTab = ({
       </Flex>
 
       {loading && !servers.length && (
-        <Typography.Text>正在读取本地 MCP 配置…</Typography.Text>
+        <div className="skill-market-grid" aria-label="正在读取本地 MCP 配置">
+          {[0, 1, 2].map((idx) => (
+            <Card key={idx}>
+              <Skeleton active paragraph={{ rows: 2 }} />
+            </Card>
+          ))}
+        </div>
       )}
       {error && !servers.length && (
         <Alert type="error" showIcon title="暂时无法读取本地 MCP 配置。" />
@@ -697,19 +704,29 @@ const McpManagerTab = ({
               extra={<McpStatusTag enabled={Boolean(server.enabled)} />}
               onClick={() => setSelectedId(server.id)}
             >
-              <Flex gap={6} wrap align="center" style={{ marginBottom: 10 }}>
-                <McpAgentTag agent={server.agent} />
-                <Tag style={{ margin: 0 }}>
+              <div className="meta-inline-strip">
+                <span className="meta-inline-item">
+                  <AgentToolIcon
+                    tool={AGENT_META[server.agent]?.tool || server.agent}
+                    size={12}
+                  />
+                  <span>{AGENT_META[server.agent]?.label || server.agent}</span>
+                </span>
+                <span className="meta-inline-item">
                   {TRANSPORT_LABELS[server.transport] || server.transport}
-                </Tag>
-                {!server.editable && <Tag style={{ margin: 0 }}>只读</Tag>}
+                </span>
+                {!server.editable && (
+                  <span className="meta-inline-item">只读</span>
+                )}
                 {envCount > 0 && (
-                  <Tag style={{ margin: 0 }}>Env {envCount}</Tag>
+                  <span className="meta-inline-item">Env {envCount}</span>
                 )}
                 {headerCount > 0 && (
-                  <Tag style={{ margin: 0 }}>Headers {headerCount}</Tag>
+                  <span className="meta-inline-item">
+                    Headers {headerCount}
+                  </span>
                 )}
-              </Flex>
+              </div>
               <Typography.Paragraph
                 type="secondary"
                 ellipsis={{ rows: 2 }}

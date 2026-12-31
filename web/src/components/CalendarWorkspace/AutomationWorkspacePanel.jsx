@@ -568,14 +568,7 @@ export default function AutomationWorkspacePanel({
                         <strong className="automation-card-name">
                           {item.name}
                         </strong>
-                        <Tag>{SOURCE_LABELS[item.source] || item.source}</Tag>
                         <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
-                        <Tag>{item.readOnly ? '只读' : '可写'}</Tag>
-                        {item.fallbackTool && (
-                          <Tag>
-                            备用：{formatToolLabel(item.fallbackTool, true)}
-                          </Tag>
-                        )}
                         {runMeta && (
                           <Tag color={runMeta.color}>{runMeta.label}</Tag>
                         )}
@@ -589,11 +582,18 @@ export default function AutomationWorkspacePanel({
                       </div>
 
                       <div className="automation-card-meta">
+                        <span>{SOURCE_LABELS[item.source] || item.source}</span>
+                        <span>{item.readOnly ? '只读' : '可写'}</span>
                         <span>
                           <Clock3 size={12} aria-hidden="true" />{' '}
                           {item.schedule?.summary || '未配置周期'}
                         </span>
                         <span>{formatToolLabel(item.tool, true)}</span>
+                        {item.fallbackTool && (
+                          <span>
+                            备用：{formatToolLabel(item.fallbackTool, true)}
+                          </span>
+                        )}
                         {item.editable && (
                           <span>
                             {agentNameBySlug.get(item.agentSlug) ||

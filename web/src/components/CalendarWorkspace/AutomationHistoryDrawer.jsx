@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { Alert, Button, Drawer, Empty, Flex, Input, Spin, Tag } from 'antd'
+import { Alert, Button, Drawer, Empty, Flex, Input, Skeleton, Tag } from 'antd'
 import {
   BookmarkPlus,
   Check,
@@ -225,9 +225,11 @@ export default function AutomationHistoryDrawer({
       )}
 
       {outputsLoading && outputs.length === 0 ? (
-        <div className="automation-history-loading">
-          <Spin />
-          <span>正在加载历史输出…</span>
+        <div
+          className="automation-history-loading"
+          aria-label="正在加载历史输出"
+        >
+          <Skeleton active paragraph={{ rows: 4 }} style={{ width: '100%' }} />
         </div>
       ) : outputs.length === 0 ? (
         <Empty

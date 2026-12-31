@@ -8,6 +8,7 @@ import {
   Flex,
   Input,
   Segmented,
+  Skeleton,
   Tabs,
   Tag,
   Typography,
@@ -462,7 +463,13 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
           </Flex>
 
           {loading && !plugins.length && (
-            <Typography.Text>正在读取已安装插件…</Typography.Text>
+            <div className="skill-market-grid" aria-label="正在读取已安装插件">
+              {[0, 1, 2].map((idx) => (
+                <Card key={idx}>
+                  <Skeleton active paragraph={{ rows: 2 }} />
+                </Card>
+              ))}
+            </div>
           )}
           {error && !plugins.length && (
             <Alert type="error" showIcon title="暂时无法读取已安装插件。" />
@@ -479,20 +486,23 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
                   extra={<PluginStatusTag enabled={Boolean(plugin.enabled)} />}
                   onClick={() => setSelectedPluginId(plugin.id)}
                 >
-                  <Flex
-                    gap={6}
-                    wrap
-                    align="center"
-                    style={{ marginBottom: 10 }}
-                  >
-                    <PluginAgentTag agent={plugin.agent} />
+                  <div className="meta-inline-strip">
+                    <span className="meta-inline-item">
+                      <AgentToolIcon
+                        tool={AGENT_META[plugin.agent]?.tool || plugin.agent}
+                        size={12}
+                      />
+                      <span>
+                        {AGENT_META[plugin.agent]?.label || plugin.agent}
+                      </span>
+                    </span>
                     {versionLabel && (
-                      <Tag style={{ margin: 0 }}>{versionLabel}</Tag>
+                      <span className="meta-inline-item">{versionLabel}</span>
                     )}
                     {plugin.source && (
-                      <Tag style={{ margin: 0 }}>{plugin.source}</Tag>
+                      <span className="meta-inline-item">{plugin.source}</span>
                     )}
-                  </Flex>
+                  </div>
                   {(plugin.capabilities || []).length > 0 && (
                     <Flex
                       gap={6}
@@ -565,7 +575,13 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
           </Flex>
 
           {loading && !skills.length && (
-            <Typography.Text>正在读取已安装技能…</Typography.Text>
+            <div className="skill-market-grid" aria-label="正在读取已安装技能">
+              {[0, 1, 2].map((idx) => (
+                <Card key={idx}>
+                  <Skeleton active paragraph={{ rows: 2 }} />
+                </Card>
+              ))}
+            </div>
           )}
           {error && !skills.length && (
             <Alert type="error" showIcon title="暂时无法读取已安装技能。" />

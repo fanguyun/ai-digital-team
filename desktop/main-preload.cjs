@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('flockDesktop', {
   isDesktop: true,
+  platform: process.platform,
   supportsWebview: true,
   checkForUpdate: () => ipcRenderer.invoke('desktop:check-update'),
   installUpdate: (options) =>
