@@ -89,6 +89,13 @@ export const schema = gql`
     message: String!
   }
 
+  type TestLocalMcpServerResult {
+    ok: Boolean!
+    latencyMs: Int!
+    summary: String!
+    detail: String!
+  }
+
   type UpdateInstalledSkillResult {
     skill: InstalledSkill!
     message: String!
@@ -108,5 +115,11 @@ export const schema = gql`
     toggleLocalMcpServer(id: ID!, enabled: Boolean!): SaveLocalMcpServerResult!
       @requireAuth
     deleteLocalMcpServer(id: ID!): DeleteLocalMcpServerResult! @requireAuth
+    syncLocalMcpServer(
+      id: ID!
+      targetAgent: String!
+      targetName: String
+    ): SaveLocalMcpServerResult! @requireAuth
+    testLocalMcpServer(id: ID!): TestLocalMcpServerResult! @requireAuth
   }
 `

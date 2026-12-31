@@ -131,6 +131,7 @@ export type AutomationItem = {
   editable: Scalars['Boolean']['output'];
   enabled: Scalars['Boolean']['output'];
   expectedLastRunAt?: Maybe<Scalars['DateTime']['output']>;
+  fallbackTool?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   lastRunAt?: Maybe<Scalars['DateTime']['output']>;
   lastRunId?: Maybe<Scalars['ID']['output']>;
@@ -346,6 +347,13 @@ export type Cedar = {
   prismaVersion?: Maybe<Scalars['String']['output']>;
   /** The version of CedarJS. */
   version?: Maybe<Scalars['String']['output']>;
+};
+
+export type CleanupLegacySyncedMessagesResult = {
+  __typename?: 'CleanupLegacySyncedMessagesResult';
+  backupPath?: Maybe<Scalars['String']['output']>;
+  deletedCount: Scalars['Int']['output'];
+  message: Scalars['String']['output'];
 };
 
 export type CreateCalendarEventInput = {
@@ -643,6 +651,16 @@ export type LocalCalendarEvent = {
   writable: Scalars['Boolean']['output'];
 };
 
+export type LocalDataMaintenanceInfo = {
+  __typename?: 'LocalDataMaintenanceInfo';
+  backupCount: Scalars['Int']['output'];
+  dbPath?: Maybe<Scalars['String']['output']>;
+  dbSizeBytes: Scalars['Int']['output'];
+  legacySyncedJunkCount: Scalars['Int']['output'];
+  ticker: TaskTickerHealth;
+  totalScenarioMessages: Scalars['Int']['output'];
+};
+
 export type LocalKnowledgeNote = {
   __typename?: 'LocalKnowledgeNote';
   content: Scalars['String']['output'];
@@ -674,6 +692,7 @@ export type Mutation = {
   cancelTask: Task;
   capabilityApplyFixes: CapabilityApplyResult;
   capabilityFixPlan: CapabilityFixPlan;
+  cleanupLegacySyncedMessages: CleanupLegacySyncedMessagesResult;
   cleanupTaskWorktree: Task;
   clearRagKnowledgeSource: RagKnowledgeSource;
   clearScenarioThread: Scalars['Boolean']['output'];
@@ -740,6 +759,8 @@ export type Mutation = {
   sendScenarioMessage: ScenarioThread;
   stageWorkbenchFiles: WorkbenchGitStatus;
   startWorkflow: Task;
+  syncLocalMcpServer: SaveLocalMcpServerResult;
+  testLocalMcpServer: TestLocalMcpServerResult;
   /** ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置 */
   testRagKnowledgeSource: RagKnowledgeTest;
   toggleAutomation: AutomationItem;
@@ -1146,6 +1167,18 @@ export type MutationstartWorkflowArgs = {
 };
 
 
+export type MutationsyncLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  targetAgent: Scalars['String']['input'];
+  targetName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationtestLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationtestRagKnowledgeSourceArgs = {
   token?: InputMaybe<Scalars['String']['input']>;
 };
@@ -1285,6 +1318,7 @@ export type Query = {
   knowledgePublicationTargets: KnowledgePublicationTargets;
   knowledgePublications: Array<KnowledgePublication>;
   localAgentProjects: Array<LocalAgentProject>;
+  localDataMaintenance: LocalDataMaintenanceInfo;
   localKnowledgeNotes: Array<LocalKnowledgeNote>;
   opsPresets: Array<OpsPreset>;
   probeGitRepository: GitRepoProbe;
@@ -1815,6 +1849,7 @@ export type SaveAutomationInput = {
   agentSlug?: InputMaybe<Scalars['String']['input']>;
   description?: InputMaybe<Scalars['String']['input']>;
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  fallbackTool?: InputMaybe<Scalars['String']['input']>;
   frequency: Scalars['String']['input'];
   hour?: InputMaybe<Scalars['Int']['input']>;
   id?: InputMaybe<Scalars['ID']['input']>;
@@ -2010,9 +2045,11 @@ export type ScenarioQuickActionInput = {
 export type ScenarioSchedule = {
   __typename?: 'ScenarioSchedule';
   enabled: Scalars['Boolean']['output'];
+  fallbackTool?: Maybe<Scalars['String']['output']>;
   frequency: Scalars['String']['output'];
   hour: Scalars['Int']['output'];
   intervalHours: Scalars['Int']['output'];
+  lastFallbackKey?: Maybe<Scalars['String']['output']>;
   lastRunAt?: Maybe<Scalars['String']['output']>;
   lastRunKey?: Maybe<Scalars['String']['output']>;
   minute: Scalars['Int']['output'];
@@ -2024,6 +2061,7 @@ export type ScenarioSchedule = {
 
 export type ScenarioScheduleInput = {
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  fallbackTool?: InputMaybe<Scalars['String']['input']>;
   frequency?: InputMaybe<Scalars['String']['input']>;
   hour?: InputMaybe<Scalars['Int']['input']>;
   intervalHours?: InputMaybe<Scalars['Int']['input']>;
@@ -2451,6 +2489,17 @@ export type TaskTemplate = {
   title: Scalars['String']['output'];
 };
 
+export type TaskTickerHealth = {
+  __typename?: 'TaskTickerHealth';
+  errorCount: Scalars['Int']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastRunAt?: Maybe<Scalars['DateTime']['output']>;
+  lastSuccessAt?: Maybe<Scalars['DateTime']['output']>;
+  runCount: Scalars['Int']['output'];
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type TaskWorkflow = {
   __typename?: 'TaskWorkflow';
   currentStep: Scalars['Int']['output'];
@@ -2553,6 +2602,14 @@ export type TeamWeeklyReport = {
   totalTasks: Scalars['Int']['output'];
   totalTokenCoverage: RuntimeMetricCoverage;
   totalTokens: Scalars['Float']['output'];
+};
+
+export type TestLocalMcpServerResult = {
+  __typename?: 'TestLocalMcpServerResult';
+  detail: Scalars['String']['output'];
+  latencyMs: Scalars['Int']['output'];
+  ok: Scalars['Boolean']['output'];
+  summary: Scalars['String']['output'];
 };
 
 export type UpdateCalendarEventInput = {
@@ -2992,6 +3049,7 @@ export type ResolversTypes = {
   CapabilitySummary: ResolverTypeWrapper<CapabilitySummary>;
   CapabilityToolCheck: ResolverTypeWrapper<CapabilityToolCheck>;
   Cedar: ResolverTypeWrapper<Cedar>;
+  CleanupLegacySyncedMessagesResult: ResolverTypeWrapper<CleanupLegacySyncedMessagesResult>;
   CreateCalendarEventInput: CreateCalendarEventInput;
   CreateCalendarTodoInput: CreateCalendarTodoInput;
   CreateRemoteAppInput: CreateRemoteAppInput;
@@ -3026,6 +3084,7 @@ export type ResolversTypes = {
   LocalAgentProject: ResolverTypeWrapper<LocalAgentProject>;
   LocalCalendar: ResolverTypeWrapper<LocalCalendar>;
   LocalCalendarEvent: ResolverTypeWrapper<LocalCalendarEvent>;
+  LocalDataMaintenanceInfo: ResolverTypeWrapper<LocalDataMaintenanceInfo>;
   LocalKnowledgeNote: ResolverTypeWrapper<LocalKnowledgeNote>;
   McpKeyValueInput: McpKeyValueInput;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
@@ -3111,12 +3170,14 @@ export type ResolversTypes = {
   TaskRunTool: ResolverTypeWrapper<TaskRunTool>;
   TaskRunTrace: ResolverTypeWrapper<TaskRunTrace>;
   TaskTemplate: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaTaskTemplate, MakeRelationsOptional<TaskTemplate, AllMappedModels>, AllMappedModels>>;
+  TaskTickerHealth: ResolverTypeWrapper<TaskTickerHealth>;
   TaskWorkflow: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaTaskWorkflow, MakeRelationsOptional<TaskWorkflow, AllMappedModels>, AllMappedModels>>;
   TaskWorktreeDiff: ResolverTypeWrapper<TaskWorktreeDiff>;
   TaskWorktreeDiffFile: ResolverTypeWrapper<TaskWorktreeDiffFile>;
   TeamDeliveryStat: ResolverTypeWrapper<TeamDeliveryStat>;
   TeamRuntimeOverview: ResolverTypeWrapper<TeamRuntimeOverview>;
   TeamWeeklyReport: ResolverTypeWrapper<TeamWeeklyReport>;
+  TestLocalMcpServerResult: ResolverTypeWrapper<TestLocalMcpServerResult>;
   Time: ResolverTypeWrapper<Scalars['Time']['output']>;
   UpdateCalendarEventInput: UpdateCalendarEventInput;
   UpdateCalendarTodoInput: UpdateCalendarTodoInput;
@@ -3184,6 +3245,7 @@ export type ResolversParentTypes = {
   CapabilitySummary: CapabilitySummary;
   CapabilityToolCheck: CapabilityToolCheck;
   Cedar: Cedar;
+  CleanupLegacySyncedMessagesResult: CleanupLegacySyncedMessagesResult;
   CreateCalendarEventInput: CreateCalendarEventInput;
   CreateCalendarTodoInput: CreateCalendarTodoInput;
   CreateRemoteAppInput: CreateRemoteAppInput;
@@ -3218,6 +3280,7 @@ export type ResolversParentTypes = {
   LocalAgentProject: LocalAgentProject;
   LocalCalendar: LocalCalendar;
   LocalCalendarEvent: LocalCalendarEvent;
+  LocalDataMaintenanceInfo: LocalDataMaintenanceInfo;
   LocalKnowledgeNote: LocalKnowledgeNote;
   McpKeyValueInput: McpKeyValueInput;
   Mutation: Record<PropertyKey, never>;
@@ -3300,12 +3363,14 @@ export type ResolversParentTypes = {
   TaskRunTool: TaskRunTool;
   TaskRunTrace: TaskRunTrace;
   TaskTemplate: MergePrismaWithSdlTypes<PrismaTaskTemplate, MakeRelationsOptional<TaskTemplate, AllMappedModels>, AllMappedModels>;
+  TaskTickerHealth: TaskTickerHealth;
   TaskWorkflow: MergePrismaWithSdlTypes<PrismaTaskWorkflow, MakeRelationsOptional<TaskWorkflow, AllMappedModels>, AllMappedModels>;
   TaskWorktreeDiff: TaskWorktreeDiff;
   TaskWorktreeDiffFile: TaskWorktreeDiffFile;
   TeamDeliveryStat: TeamDeliveryStat;
   TeamRuntimeOverview: TeamRuntimeOverview;
   TeamWeeklyReport: TeamWeeklyReport;
+  TestLocalMcpServerResult: TestLocalMcpServerResult;
   Time: Scalars['Time']['output'];
   UpdateCalendarEventInput: UpdateCalendarEventInput;
   UpdateCalendarTodoInput: UpdateCalendarTodoInput;
@@ -3480,6 +3545,7 @@ export type AutomationItemResolvers<ContextType = CedarGraphQLContext, ParentTyp
   editable: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   enabled: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   expectedLastRunAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  fallbackTool: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   id: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
   lastRunAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastRunId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
@@ -3512,6 +3578,7 @@ export type AutomationItemRelationResolvers<ContextType = CedarGraphQLContext, P
   editable?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   enabled?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   expectedLastRunAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  fallbackTool?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   id?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
   lastRunAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastRunId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
@@ -3878,6 +3945,18 @@ export type CedarRelationResolvers<ContextType = CedarGraphQLContext, ParentType
   version?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 };
 
+export type CleanupLegacySyncedMessagesResultResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['CleanupLegacySyncedMessagesResult'] = ResolversParentTypes['CleanupLegacySyncedMessagesResult']> = {
+  backupPath: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  deletedCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  message: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type CleanupLegacySyncedMessagesResultRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['CleanupLegacySyncedMessagesResult'] = ResolversParentTypes['CleanupLegacySyncedMessagesResult']> = {
+  backupPath?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  deletedCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  message?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
 export interface DateScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes['Date'], any> {
   name: 'Date';
 }
@@ -4238,6 +4317,24 @@ export type LocalCalendarEventRelationResolvers<ContextType = CedarGraphQLContex
   writable?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
 };
 
+export type LocalDataMaintenanceInfoResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['LocalDataMaintenanceInfo'] = ResolversParentTypes['LocalDataMaintenanceInfo']> = {
+  backupCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  dbPath: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  dbSizeBytes: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  legacySyncedJunkCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  ticker: OptArgsResolverFn<ResolversTypes['TaskTickerHealth'], ParentType, ContextType>;
+  totalScenarioMessages: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+};
+
+export type LocalDataMaintenanceInfoRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['LocalDataMaintenanceInfo'] = ResolversParentTypes['LocalDataMaintenanceInfo']> = {
+  backupCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  dbPath?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  dbSizeBytes?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  legacySyncedJunkCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  ticker?: RequiredResolverFn<ResolversTypes['TaskTickerHealth'], ParentType, ContextType>;
+  totalScenarioMessages?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+};
+
 export type LocalKnowledgeNoteResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['LocalKnowledgeNote'] = ResolversParentTypes['LocalKnowledgeNote']> = {
   content: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   createdAt: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
@@ -4274,6 +4371,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   cancelTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcancelTaskArgs, 'id'>>;
   capabilityApplyFixes?: Resolver<ResolversTypes['CapabilityApplyResult'], ParentType, ContextType, RequireFields<MutationcapabilityApplyFixesArgs, 'agentSlug'>>;
   capabilityFixPlan?: Resolver<ResolversTypes['CapabilityFixPlan'], ParentType, ContextType, RequireFields<MutationcapabilityFixPlanArgs, 'agentSlug'>>;
+  cleanupLegacySyncedMessages?: OptArgsResolverFn<ResolversTypes['CleanupLegacySyncedMessagesResult'], ParentType, ContextType>;
   cleanupTaskWorktree?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcleanupTaskWorktreeArgs, 'id'>>;
   clearRagKnowledgeSource?: OptArgsResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   clearScenarioThread?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationclearScenarioThreadArgs, 'threadKey'>>;
@@ -4337,6 +4435,8 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   sendScenarioMessage?: Resolver<ResolversTypes['ScenarioThread'], ParentType, ContextType, RequireFields<MutationsendScenarioMessageArgs, 'input'>>;
   stageWorkbenchFiles?: Resolver<ResolversTypes['WorkbenchGitStatus'], ParentType, ContextType, Partial<MutationstageWorkbenchFilesArgs>>;
   startWorkflow?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationstartWorkflowArgs, 'taskId' | 'version'>>;
+  syncLocalMcpServer?: Resolver<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationsyncLocalMcpServerArgs, 'id' | 'targetAgent'>>;
+  testLocalMcpServer?: Resolver<ResolversTypes['TestLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtestLocalMcpServerArgs, 'id'>>;
   testRagKnowledgeSource?: Resolver<ResolversTypes['RagKnowledgeTest'], ParentType, ContextType, Partial<MutationtestRagKnowledgeSourceArgs>>;
   toggleAutomation?: Resolver<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationtoggleAutomationArgs, 'enabled' | 'id'>>;
   toggleLocalMcpServer?: Resolver<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtoggleLocalMcpServerArgs, 'enabled' | 'id'>>;
@@ -4362,6 +4462,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   cancelTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcancelTaskArgs, 'id'>>;
   capabilityApplyFixes?: RequiredResolverFn<ResolversTypes['CapabilityApplyResult'], ParentType, ContextType, RequireFields<MutationcapabilityApplyFixesArgs, 'agentSlug'>>;
   capabilityFixPlan?: RequiredResolverFn<ResolversTypes['CapabilityFixPlan'], ParentType, ContextType, RequireFields<MutationcapabilityFixPlanArgs, 'agentSlug'>>;
+  cleanupLegacySyncedMessages?: RequiredResolverFn<ResolversTypes['CleanupLegacySyncedMessagesResult'], ParentType, ContextType>;
   cleanupTaskWorktree?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationcleanupTaskWorktreeArgs, 'id'>>;
   clearRagKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType>;
   clearScenarioThread?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationclearScenarioThreadArgs, 'threadKey'>>;
@@ -4425,6 +4526,8 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   sendScenarioMessage?: RequiredResolverFn<ResolversTypes['ScenarioThread'], ParentType, ContextType, RequireFields<MutationsendScenarioMessageArgs, 'input'>>;
   stageWorkbenchFiles?: RequiredResolverFn<ResolversTypes['WorkbenchGitStatus'], ParentType, ContextType, Partial<MutationstageWorkbenchFilesArgs>>;
   startWorkflow?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationstartWorkflowArgs, 'taskId' | 'version'>>;
+  syncLocalMcpServer?: RequiredResolverFn<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationsyncLocalMcpServerArgs, 'id' | 'targetAgent'>>;
+  testLocalMcpServer?: RequiredResolverFn<ResolversTypes['TestLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtestLocalMcpServerArgs, 'id'>>;
   testRagKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeTest'], ParentType, ContextType, Partial<MutationtestRagKnowledgeSourceArgs>>;
   toggleAutomation?: RequiredResolverFn<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationtoggleAutomationArgs, 'enabled' | 'id'>>;
   toggleLocalMcpServer?: RequiredResolverFn<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtoggleLocalMcpServerArgs, 'enabled' | 'id'>>;
@@ -4498,6 +4601,7 @@ export type QueryResolvers<ContextType = CedarGraphQLContext, ParentType extends
   knowledgePublicationTargets?: Resolver<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
   knowledgePublications?: Resolver<Array<ResolversTypes['KnowledgePublication']>, ParentType, ContextType, Partial<QueryknowledgePublicationsArgs>>;
   localAgentProjects?: OptArgsResolverFn<Array<ResolversTypes['LocalAgentProject']>, ParentType, ContextType>;
+  localDataMaintenance?: OptArgsResolverFn<ResolversTypes['LocalDataMaintenanceInfo'], ParentType, ContextType>;
   localKnowledgeNotes?: Resolver<Array<ResolversTypes['LocalKnowledgeNote']>, ParentType, ContextType, RequireFields<QuerylocalKnowledgeNotesArgs, 'limit'>>;
   opsPresets?: OptArgsResolverFn<Array<ResolversTypes['OpsPreset']>, ParentType, ContextType>;
   probeGitRepository?: Resolver<ResolversTypes['GitRepoProbe'], ParentType, ContextType, RequireFields<QueryprobeGitRepositoryArgs, 'repoPath'>>;
@@ -4560,6 +4664,7 @@ export type QueryRelationResolvers<ContextType = CedarGraphQLContext, ParentType
   knowledgePublicationTargets?: RequiredResolverFn<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
   knowledgePublications?: RequiredResolverFn<Array<ResolversTypes['KnowledgePublication']>, ParentType, ContextType, Partial<QueryknowledgePublicationsArgs>>;
   localAgentProjects?: RequiredResolverFn<Array<ResolversTypes['LocalAgentProject']>, ParentType, ContextType>;
+  localDataMaintenance?: RequiredResolverFn<ResolversTypes['LocalDataMaintenanceInfo'], ParentType, ContextType>;
   localKnowledgeNotes?: RequiredResolverFn<Array<ResolversTypes['LocalKnowledgeNote']>, ParentType, ContextType, RequireFields<QuerylocalKnowledgeNotesArgs, 'limit'>>;
   opsPresets?: RequiredResolverFn<Array<ResolversTypes['OpsPreset']>, ParentType, ContextType>;
   probeGitRepository?: RequiredResolverFn<ResolversTypes['GitRepoProbe'], ParentType, ContextType, RequireFields<QueryprobeGitRepositoryArgs, 'repoPath'>>;
@@ -5080,9 +5185,11 @@ export type ScenarioQuickActionRelationResolvers<ContextType = CedarGraphQLConte
 
 export type ScenarioScheduleResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['ScenarioSchedule'] = ResolversParentTypes['ScenarioSchedule']> = {
   enabled: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  fallbackTool: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   frequency: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   hour: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   intervalHours: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  lastFallbackKey: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   lastRunAt: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   lastRunKey: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   minute: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
@@ -5094,9 +5201,11 @@ export type ScenarioScheduleResolvers<ContextType = CedarGraphQLContext, ParentT
 
 export type ScenarioScheduleRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['ScenarioSchedule'] = ResolversParentTypes['ScenarioSchedule']> = {
   enabled?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  fallbackTool?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   frequency?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   hour?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   intervalHours?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  lastFallbackKey?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   lastRunAt?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   lastRunKey?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   minute?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
@@ -5774,6 +5883,26 @@ export type TaskTemplateRelationResolvers<ContextType = CedarGraphQLContext, Par
   title?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
 };
 
+export type TaskTickerHealthResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskTickerHealth'] = ResolversParentTypes['TaskTickerHealth']> = {
+  errorCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  lastError: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastRunAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  lastSuccessAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  runCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  startedAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  status: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type TaskTickerHealthRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskTickerHealth'] = ResolversParentTypes['TaskTickerHealth']> = {
+  errorCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  lastError?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastRunAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  lastSuccessAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  runCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  startedAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
+  status?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
 export type TaskWorkflowResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TaskWorkflow'] = ResolversParentTypes['TaskWorkflow']> = {
   currentStep: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   definition: OptArgsResolverFn<Maybe<ResolversTypes['JSON']>, ParentType, ContextType>;
@@ -5966,6 +6095,20 @@ export type TeamWeeklyReportRelationResolvers<ContextType = CedarGraphQLContext,
   totalTasks?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   totalTokenCoverage?: RequiredResolverFn<ResolversTypes['RuntimeMetricCoverage'], ParentType, ContextType>;
   totalTokens?: RequiredResolverFn<ResolversTypes['Float'], ParentType, ContextType>;
+};
+
+export type TestLocalMcpServerResultResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TestLocalMcpServerResult'] = ResolversParentTypes['TestLocalMcpServerResult']> = {
+  detail: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  latencyMs: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  ok: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  summary: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type TestLocalMcpServerResultRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['TestLocalMcpServerResult'] = ResolversParentTypes['TestLocalMcpServerResult']> = {
+  detail?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  latencyMs?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
+  ok?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  summary?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
 };
 
 export interface TimeScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes['Time'], any> {
@@ -6487,6 +6630,7 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   CapabilitySummary: CapabilitySummaryResolvers<ContextType>;
   CapabilityToolCheck: CapabilityToolCheckResolvers<ContextType>;
   Cedar: CedarResolvers<ContextType>;
+  CleanupLegacySyncedMessagesResult: CleanupLegacySyncedMessagesResultResolvers<ContextType>;
   Date: GraphQLScalarType;
   DateTime: GraphQLScalarType;
   DeleteLocalMcpServerResult: DeleteLocalMcpServerResultResolvers<ContextType>;
@@ -6508,6 +6652,7 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   LocalAgentProject: LocalAgentProjectResolvers<ContextType>;
   LocalCalendar: LocalCalendarResolvers<ContextType>;
   LocalCalendarEvent: LocalCalendarEventResolvers<ContextType>;
+  LocalDataMaintenanceInfo: LocalDataMaintenanceInfoResolvers<ContextType>;
   LocalKnowledgeNote: LocalKnowledgeNoteResolvers<ContextType>;
   Mutation: MutationResolvers<ContextType>;
   OpsPreset: OpsPresetResolvers<ContextType>;
@@ -6568,12 +6713,14 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   TaskRunTool: TaskRunToolResolvers<ContextType>;
   TaskRunTrace: TaskRunTraceResolvers<ContextType>;
   TaskTemplate: TaskTemplateResolvers<ContextType>;
+  TaskTickerHealth: TaskTickerHealthResolvers<ContextType>;
   TaskWorkflow: TaskWorkflowResolvers<ContextType>;
   TaskWorktreeDiff: TaskWorktreeDiffResolvers<ContextType>;
   TaskWorktreeDiffFile: TaskWorktreeDiffFileResolvers<ContextType>;
   TeamDeliveryStat: TeamDeliveryStatResolvers<ContextType>;
   TeamRuntimeOverview: TeamRuntimeOverviewResolvers<ContextType>;
   TeamWeeklyReport: TeamWeeklyReportResolvers<ContextType>;
+  TestLocalMcpServerResult: TestLocalMcpServerResultResolvers<ContextType>;
   Time: GraphQLScalarType;
   UpdateInstalledSkillResult: UpdateInstalledSkillResultResolvers<ContextType>;
   WeeklyAgentContribution: WeeklyAgentContributionResolvers<ContextType>;

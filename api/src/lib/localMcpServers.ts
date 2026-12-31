@@ -55,6 +55,13 @@ export type SaveLocalMcpServerInput = {
   headers?: McpKeyValueInput[] | null
 }
 
+export type TestLocalMcpServerResult = {
+  ok: boolean
+  latencyMs: number
+  summary: string
+  detail: string
+}
+
 export type McpScanConfig = {
   codexConfigPath: string
   dshPatchPath: string
@@ -1613,5 +1620,207 @@ export const deleteLocalMcpServer = (
   return {
     id: existing.id,
     message: `已删除 AGY MCP「${existing.name}」（已自动备份原配置）`,
+  }
+}
+
+const AGENT_SHORT_LABELS: Record<LocalMcpAgent, string> = {
+  codex: 'Codex',
+  dsh: 'DSH',
+  agy: 'AGY',
+}
+
+export const syncLocalMcpServer = (
+  {
+    id,
+    targetAgent,
+    targetName,
+  }: {
+    id: string
+    targetAgent: string
+    targetName?: string | null
+  },
+  config: McpScanConfig = defaultMcpScanConfig()
+): { server: InstalledMcpServer; message: string } => {
+  const source = collectRawEntries(config).find((item) => item.id === id)
+  if (!source) throw new UserInputError('未找到要同步的源 MCP 服务')
+
+  const destAgent = validateAgent(targetAgent)
+  const destName = validateName(targetName || source.name)
+  if (source.agent === destAgent && source.name === destName) {
+    throw new UserInputError('目标 Agent 与名称与源配置相同，无需同步')
+  }
+
+  const destTransport: LocalMcpTransport =
+    source.transport === 'stdio'
+      ? 'stdio'
+      : destAgent === 'codex'
+        ? 'http'
+        : source.transport === 'http'
+          ? 'streamable-http'
+          : source.transport
+
+  const saved = saveLocalMcpServer(
+    {
+      agent: destAgent,
+      name: destName,
+      enabled: source.enabled,
+      transport: destTransport,
+      command: source.command,
+      args: source.args,
+      cwd: source.cwd,
+      url: source.url,
+      timeoutMs: source.timeoutMs,
+      env: Object.entries(source.env).map(([key, value]) => ({ key, value })),
+      headers: Object.entries(source.headers).map(([key, value]) => ({
+        key,
+        value,
+      })),
+    },
+    config
+  )
+
+  return {
+    server: saved.server,
+    message: `已将「${source.name}」同步到 ${AGENT_SHORT_LABELS[destAgent]}（${destName}，已自动备份原配置）`,
+  }
+}
+
+const findExecutableInPath = (command: string, cwd?: string): string | null => {
+  const trimmed = command.trim()
+  if (!trimmed) return null
+
+  const isPathLike =
+    path.isAbsolute(trimmed) || trimmed.includes('/') || trimmed.includes('\\')
+  if (isPathLike) {
+    const candidate =
+      path.isAbsolute(trimmed) || !cwd ? trimmed : path.resolve(cwd, trimmed)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      return candidate
+    } catch {
+      return null
+    }
+  }
+
+  const envPath = process.env.PATH || ''
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue
+    const candidate = path.join(dir, trimmed)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      return candidate
+    } catch {
+      // continue scanning PATH
+    }
+  }
+  return null
+}
+
+const PROBE_TIMEOUT_MS = 5_000
+
+export const testLocalMcpServer = async (
+  { id }: { id: string },
+  config: McpScanConfig = defaultMcpScanConfig()
+): Promise<TestLocalMcpServerResult> => {
+  const entry = collectRawEntries(config).find((item) => item.id === id)
+  if (!entry) throw new UserInputError('MCP 服务不存在')
+
+  const startedAt = Date.now()
+  if (entry.transport === 'stdio') {
+    if (entry.cwd && !isDirectory(entry.cwd)) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        summary: '工作目录不存在',
+        detail: `目录不可访问：${entry.cwd}`,
+      }
+    }
+    const resolved = findExecutableInPath(entry.command, entry.cwd)
+    if (!resolved) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        summary: '未找到可执行命令',
+        detail: `无法在 PATH 或指定路径找到可执行文件：${entry.command}`,
+      }
+    }
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      summary: '启动命令可执行',
+      detail: `已定位可执行文件：${resolved}`,
+    }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
+  try {
+    const response = await fetch(entry.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...entry.headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'flock-mcp-probe', version: '1.0.0' },
+        },
+      }),
+      signal: controller.signal,
+    })
+    const latencyMs = Date.now() - startedAt
+    if (response.status >= 200 && response.status < 300) {
+      return {
+        ok: true,
+        latencyMs,
+        summary: `连接成功（HTTP ${response.status}）`,
+        detail: '端点已响应 MCP initialize 探测请求',
+      }
+    }
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        latencyMs,
+        summary: `鉴权失败（HTTP ${response.status}）`,
+        detail: '请检查请求头中的 Token / API Key 是否有效',
+      }
+    }
+    if ([400, 405, 406, 415].includes(response.status)) {
+      return {
+        ok: true,
+        latencyMs,
+        summary: `端点可达（HTTP ${response.status}）`,
+        detail: '服务在线响应，可能需通过客户端特定传输协议或会话参数握手',
+      }
+    }
+    return {
+      ok: false,
+      latencyMs,
+      summary: `服务返回异常（HTTP ${response.status}）`,
+      detail: response.statusText || '请检查远程 MCP 服务运行状态',
+    }
+  } catch (error) {
+    const latencyMs = Date.now() - startedAt
+    const aborted =
+      error instanceof Error &&
+      (error.name === 'AbortError' || /abort/i.test(error.message))
+    return {
+      ok: false,
+      latencyMs,
+      summary: aborted ? '连接超时（5s）' : '网络或连接异常',
+      detail: aborted
+        ? '在 5 秒内未收到目标 MCP 端点响应'
+        : error instanceof Error
+          ? error.message
+          : '请检查地址、代理或本机网络',
+    }
+  } finally {
+    clearTimeout(timer)
   }
 }

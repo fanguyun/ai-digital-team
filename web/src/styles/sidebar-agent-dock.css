@@ -42,6 +42,12 @@
   color: var(--warning-strong);
 }
 
+.sidebar-agent-dock-summary.is-alert {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .sidebar-agent-dock-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -85,6 +91,11 @@
   background: var(--warning-soft);
 }
 
+.sidebar-agent-tile.is-alert {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+}
+
 .sidebar-agent-stage {
   position: relative;
   display: grid;
@@ -103,6 +114,10 @@
 
 .sidebar-agent-tile.is-waiting .sidebar-agent-stage {
   border-color: var(--warning-line);
+}
+
+.sidebar-agent-tile.is-alert .sidebar-agent-stage {
+  border-color: var(--danger-line);
 }
 
 .sidebar-agent-icon {
@@ -186,6 +201,18 @@
   border: 1.5px solid var(--surface);
 }
 
+.sidebar-agent-alert-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  z-index: 3;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--danger);
+  border: 1.5px solid var(--surface);
+}
+
 .sidebar-agent-name {
   font-size: 11px;
   font-weight: 600;
@@ -211,6 +238,11 @@
 
 .sidebar-agent-tile.is-waiting .sidebar-agent-status {
   color: var(--warning-strong);
+  font-weight: 500;
+}
+
+.sidebar-agent-tile.is-alert .sidebar-agent-status {
+  color: var(--danger);
   font-weight: 500;
 }
 

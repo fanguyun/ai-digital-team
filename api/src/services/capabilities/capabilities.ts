@@ -6,6 +6,10 @@ import { promisify } from 'node:util'
 
 import { UserInputError } from '@cedarjs/graphql-server'
 
+import {
+  cleanupLegacySyncedMessages as runCleanupLegacySyncedMessages,
+  inspectLocalDataMaintenance,
+} from 'src/lib/localDataMaintenance'
 import { logger } from 'src/lib/logger'
 import {
   bindSkill,
@@ -113,6 +117,11 @@ export const capabilityHealth = async () => {
     cli,
   }
 }
+
+export const localDataMaintenance = () => inspectLocalDataMaintenance()
+
+export const cleanupLegacySyncedMessages = () =>
+  runCleanupLegacySyncedMessages()
 
 /** 从 manifest 里取岗位能力要求（capabilityRequirements） */
 const readAgentRequirements = (agentSlug: string) => {

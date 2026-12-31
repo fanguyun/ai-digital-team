@@ -32,6 +32,8 @@ export const schema = gql`
     intervalHours: Int!
     skills: [String!]!
     prompt: String!
+    fallbackTool: String
+    lastFallbackKey: String
     lastRunAt: String
     lastRunKey: String
   }
@@ -191,6 +193,7 @@ export const schema = gql`
     intervalHours: Int
     skills: [String!]
     prompt: String
+    fallbackTool: String
   }
 
   input ScenarioTemplateConfigInput {

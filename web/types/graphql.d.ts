@@ -112,6 +112,7 @@ export type AutomationItem = {
   editable: Scalars['Boolean']['output'];
   enabled: Scalars['Boolean']['output'];
   expectedLastRunAt?: Maybe<Scalars['DateTime']['output']>;
+  fallbackTool?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   lastRunAt?: Maybe<Scalars['DateTime']['output']>;
   lastRunId?: Maybe<Scalars['ID']['output']>;
@@ -327,6 +328,13 @@ export type Cedar = {
   prismaVersion?: Maybe<Scalars['String']['output']>;
   /** The version of CedarJS. */
   version?: Maybe<Scalars['String']['output']>;
+};
+
+export type CleanupLegacySyncedMessagesResult = {
+  __typename?: 'CleanupLegacySyncedMessagesResult';
+  backupPath?: Maybe<Scalars['String']['output']>;
+  deletedCount: Scalars['Int']['output'];
+  message: Scalars['String']['output'];
 };
 
 export type CreateCalendarEventInput = {
@@ -624,6 +632,16 @@ export type LocalCalendarEvent = {
   writable: Scalars['Boolean']['output'];
 };
 
+export type LocalDataMaintenanceInfo = {
+  __typename?: 'LocalDataMaintenanceInfo';
+  backupCount: Scalars['Int']['output'];
+  dbPath?: Maybe<Scalars['String']['output']>;
+  dbSizeBytes: Scalars['Int']['output'];
+  legacySyncedJunkCount: Scalars['Int']['output'];
+  ticker: TaskTickerHealth;
+  totalScenarioMessages: Scalars['Int']['output'];
+};
+
 export type LocalKnowledgeNote = {
   __typename?: 'LocalKnowledgeNote';
   content: Scalars['String']['output'];
@@ -655,6 +673,7 @@ export type Mutation = {
   cancelTask: Task;
   capabilityApplyFixes: CapabilityApplyResult;
   capabilityFixPlan: CapabilityFixPlan;
+  cleanupLegacySyncedMessages: CleanupLegacySyncedMessagesResult;
   cleanupTaskWorktree: Task;
   clearRagKnowledgeSource: RagKnowledgeSource;
   clearScenarioThread: Scalars['Boolean']['output'];
@@ -721,6 +740,8 @@ export type Mutation = {
   sendScenarioMessage: ScenarioThread;
   stageWorkbenchFiles: WorkbenchGitStatus;
   startWorkflow: Task;
+  syncLocalMcpServer: SaveLocalMcpServerResult;
+  testLocalMcpServer: TestLocalMcpServerResult;
   /** ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置 */
   testRagKnowledgeSource: RagKnowledgeTest;
   toggleAutomation: AutomationItem;
@@ -1127,6 +1148,18 @@ export type MutationstartWorkflowArgs = {
 };
 
 
+export type MutationsyncLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  targetAgent: Scalars['String']['input'];
+  targetName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationtestLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationtestRagKnowledgeSourceArgs = {
   token?: InputMaybe<Scalars['String']['input']>;
 };
@@ -1266,6 +1299,7 @@ export type Query = {
   knowledgePublicationTargets: KnowledgePublicationTargets;
   knowledgePublications: Array<KnowledgePublication>;
   localAgentProjects: Array<LocalAgentProject>;
+  localDataMaintenance: LocalDataMaintenanceInfo;
   localKnowledgeNotes: Array<LocalKnowledgeNote>;
   opsPresets: Array<OpsPreset>;
   probeGitRepository: GitRepoProbe;
@@ -1796,6 +1830,7 @@ export type SaveAutomationInput = {
   agentSlug?: InputMaybe<Scalars['String']['input']>;
   description?: InputMaybe<Scalars['String']['input']>;
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  fallbackTool?: InputMaybe<Scalars['String']['input']>;
   frequency: Scalars['String']['input'];
   hour?: InputMaybe<Scalars['Int']['input']>;
   id?: InputMaybe<Scalars['ID']['input']>;
@@ -1991,9 +2026,11 @@ export type ScenarioQuickActionInput = {
 export type ScenarioSchedule = {
   __typename?: 'ScenarioSchedule';
   enabled: Scalars['Boolean']['output'];
+  fallbackTool?: Maybe<Scalars['String']['output']>;
   frequency: Scalars['String']['output'];
   hour: Scalars['Int']['output'];
   intervalHours: Scalars['Int']['output'];
+  lastFallbackKey?: Maybe<Scalars['String']['output']>;
   lastRunAt?: Maybe<Scalars['String']['output']>;
   lastRunKey?: Maybe<Scalars['String']['output']>;
   minute: Scalars['Int']['output'];
@@ -2005,6 +2042,7 @@ export type ScenarioSchedule = {
 
 export type ScenarioScheduleInput = {
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  fallbackTool?: InputMaybe<Scalars['String']['input']>;
   frequency?: InputMaybe<Scalars['String']['input']>;
   hour?: InputMaybe<Scalars['Int']['input']>;
   intervalHours?: InputMaybe<Scalars['Int']['input']>;
@@ -2432,6 +2470,17 @@ export type TaskTemplate = {
   title: Scalars['String']['output'];
 };
 
+export type TaskTickerHealth = {
+  __typename?: 'TaskTickerHealth';
+  errorCount: Scalars['Int']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastRunAt?: Maybe<Scalars['DateTime']['output']>;
+  lastSuccessAt?: Maybe<Scalars['DateTime']['output']>;
+  runCount: Scalars['Int']['output'];
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type TaskWorkflow = {
   __typename?: 'TaskWorkflow';
   currentStep: Scalars['Int']['output'];
@@ -2534,6 +2583,14 @@ export type TeamWeeklyReport = {
   totalTasks: Scalars['Int']['output'];
   totalTokenCoverage: RuntimeMetricCoverage;
   totalTokens: Scalars['Float']['output'];
+};
+
+export type TestLocalMcpServerResult = {
+  __typename?: 'TestLocalMcpServerResult';
+  detail: Scalars['String']['output'];
+  latencyMs: Scalars['Int']['output'];
+  ok: Scalars['Boolean']['output'];
+  summary: Scalars['String']['output'];
 };
 
 export type UpdateCalendarEventInput = {
@@ -2980,7 +3037,7 @@ export type CalendarWorkspaceDataVariables = Exact<{
 }>;
 
 
-export type CalendarWorkspaceData = { __typename?: 'Query', calendarWorkspace: { __typename?: 'CalendarWorkspacePayload', status: { __typename?: 'CalendarBridgeStatus', available: boolean, permission: string, error?: string | null }, calendars: Array<{ __typename?: 'LocalCalendar', id: string, title: string, source: string, colorHex: string, writable: boolean, isDefault: boolean }>, events: Array<{ __typename?: 'LocalCalendarEvent', id: string, externalId: string, title: string, startAt: string, endAt: string, allDay: boolean, location: string, notes: string, calendarId: string, calendarTitle: string, calendarColorHex: string, writable: boolean, binding?: { __typename?: 'CalendarBindingSummary', id: string, eventId: string, bindingMode: string, agentSlug: string, tool: string, prompt: string, linkedTaskId?: string | null, linkedTaskStatus?: string | null, linkedTaskTitle?: string | null } | null }>, todos: Array<{ __typename?: 'CalendarTodoItem', id: string, title: string, notes: string, category: string, status: string, priority: string, estimatedMinutes: number, dueAt?: string | null, projectId?: string | null, projectName?: string | null, calendarEventId?: string | null, calendarId?: string | null, calendarTitle?: string | null, scheduledStartAt?: string | null, scheduledEndAt?: string | null, linkedTaskId?: string | null, linkedTaskStatus?: string | null, linkedTaskTitle?: string | null, autoDispatchScenarioKey?: string | null, createdAt: string, updatedAt: string }>, freeSlots: Array<{ __typename?: 'FreeTimeSlot', startAt: string, endAt: string, durationMinutes: number }> }, workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, name: string }>, localAgentProjects: Array<{ __typename?: 'LocalAgentProject', id: string, key: string, name: string, rootPath?: string | null, platforms: Array<string> }>, scenarioWorkspace: { __typename?: 'ScenarioWorkspaceData', scenarios: Array<{ __typename?: 'Scenario', key: string, name: string, readOnly: boolean, templateConfig: { __typename?: 'ScenarioTemplateConfig', guardrailMode: string } }> }, automations: Array<{ __typename?: 'AutomationItem', id: string, source: string, editable: boolean, scenarioId?: string | null, scenarioKey?: string | null, threadKey?: string | null, name: string, description: string, tool: string, agentSlug: string, projectId?: string | null, projectName?: string | null, readOnly: boolean, skills: Array<string>, prompt: string, status: string, enabled: boolean, lastRunAt?: string | null, lastRunStatus?: string | null, lastRunId?: string | null, lastTaskId?: string | null, targetThreadId?: string | null, cwdPath?: string | null, configPath?: string | null, updatedAt?: string | null, schedule: { __typename?: 'AutomationSchedule', kind: string, hour?: number | null, minute?: number | null, weekday?: number | null, weekdays: Array<number>, intervalHours?: number | null, timezone?: string | null, rawExpression: string, summary: string } }> };
+export type CalendarWorkspaceData = { __typename?: 'Query', calendarWorkspace: { __typename?: 'CalendarWorkspacePayload', status: { __typename?: 'CalendarBridgeStatus', available: boolean, permission: string, error?: string | null }, calendars: Array<{ __typename?: 'LocalCalendar', id: string, title: string, source: string, colorHex: string, writable: boolean, isDefault: boolean }>, events: Array<{ __typename?: 'LocalCalendarEvent', id: string, externalId: string, title: string, startAt: string, endAt: string, allDay: boolean, location: string, notes: string, calendarId: string, calendarTitle: string, calendarColorHex: string, writable: boolean, binding?: { __typename?: 'CalendarBindingSummary', id: string, eventId: string, bindingMode: string, agentSlug: string, tool: string, prompt: string, linkedTaskId?: string | null, linkedTaskStatus?: string | null, linkedTaskTitle?: string | null } | null }>, todos: Array<{ __typename?: 'CalendarTodoItem', id: string, title: string, notes: string, category: string, status: string, priority: string, estimatedMinutes: number, dueAt?: string | null, projectId?: string | null, projectName?: string | null, calendarEventId?: string | null, calendarId?: string | null, calendarTitle?: string | null, scheduledStartAt?: string | null, scheduledEndAt?: string | null, linkedTaskId?: string | null, linkedTaskStatus?: string | null, linkedTaskTitle?: string | null, autoDispatchScenarioKey?: string | null, createdAt: string, updatedAt: string }>, freeSlots: Array<{ __typename?: 'FreeTimeSlot', startAt: string, endAt: string, durationMinutes: number }> }, workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, name: string }>, localAgentProjects: Array<{ __typename?: 'LocalAgentProject', id: string, key: string, name: string, rootPath?: string | null, platforms: Array<string> }>, scenarioWorkspace: { __typename?: 'ScenarioWorkspaceData', scenarios: Array<{ __typename?: 'Scenario', key: string, name: string, readOnly: boolean, templateConfig: { __typename?: 'ScenarioTemplateConfig', guardrailMode: string } }> }, automations: Array<{ __typename?: 'AutomationItem', id: string, source: string, editable: boolean, scenarioId?: string | null, scenarioKey?: string | null, threadKey?: string | null, name: string, description: string, tool: string, agentSlug: string, projectId?: string | null, projectName?: string | null, readOnly: boolean, fallbackTool?: string | null, skills: Array<string>, prompt: string, status: string, enabled: boolean, lastRunAt?: string | null, lastRunStatus?: string | null, lastRunId?: string | null, lastTaskId?: string | null, targetThreadId?: string | null, cwdPath?: string | null, configPath?: string | null, updatedAt?: string | null, schedule: { __typename?: 'AutomationSchedule', kind: string, hour?: number | null, minute?: number | null, weekday?: number | null, weekdays: Array<number>, intervalHours?: number | null, timezone?: string | null, rawExpression: string, summary: string } }> };
 
 export type CreateCalendarEventVariables = Exact<{
   input: CreateCalendarEventInput;
@@ -3239,6 +3296,16 @@ export type ClearRagKnowledgeSourceVariables = Exact<{ [key: string]: never; }>;
 
 
 export type ClearRagKnowledgeSource = { __typename?: 'Mutation', clearRagKnowledgeSource: { __typename?: 'RagKnowledgeSource', enabled: boolean, hasToken: boolean, tokenHint?: string | null, configSource: string, baseUrl: string } };
+
+export type LocalDataMaintenanceVariables = Exact<{ [key: string]: never; }>;
+
+
+export type LocalDataMaintenance = { __typename?: 'Query', localDataMaintenance: { __typename?: 'LocalDataMaintenanceInfo', dbPath?: string | null, dbSizeBytes: number, backupCount: number, totalScenarioMessages: number, legacySyncedJunkCount: number, ticker: { __typename?: 'TaskTickerHealth', status: string, startedAt?: string | null, lastRunAt?: string | null, lastSuccessAt?: string | null, lastError?: string | null, runCount: number, errorCount: number } } };
+
+export type CleanupLegacySyncedMessagesVariables = Exact<{ [key: string]: never; }>;
+
+
+export type CleanupLegacySyncedMessages = { __typename?: 'Mutation', cleanupLegacySyncedMessages: { __typename?: 'CleanupLegacySyncedMessagesResult', deletedCount: number, backupPath?: string | null, message: string } };
 
 export type TaskImageDataUrlVariables = Exact<{
   id: Scalars['ID']['input'];
@@ -3567,6 +3634,22 @@ export type DeleteLocalMcpServerVariables = Exact<{
 
 
 export type DeleteLocalMcpServer = { __typename?: 'Mutation', deleteLocalMcpServer: { __typename?: 'DeleteLocalMcpServerResult', id: string, message: string } };
+
+export type SyncLocalMcpServerVariables = Exact<{
+  id: Scalars['ID']['input'];
+  targetAgent: Scalars['String']['input'];
+  targetName?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type SyncLocalMcpServer = { __typename?: 'Mutation', syncLocalMcpServer: { __typename?: 'SaveLocalMcpServerResult', message: string, server: { __typename?: 'InstalledMcpServer', id: string, name: string, agent: string } } };
+
+export type TestLocalMcpServerVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type TestLocalMcpServer = { __typename?: 'Mutation', testLocalMcpServer: { __typename?: 'TestLocalMcpServerResult', ok: boolean, latencyMs: number, summary: string, detail: string } };
 
 export type InstalledCapabilitiesVariables = Exact<{ [key: string]: never; }>;
 
@@ -4099,7 +4182,7 @@ export type AgentRuntimeChanged = { __typename?: 'Subscription', taskRunsChanged
 export type ActionCenterOverviewVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ActionCenterOverview = { __typename?: 'Query', taskRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, title: string, platform: string, externalReference?: string | null, primaryAgent: string, status: TaskRunStatus, summary?: string | null, taskId?: string | null, projectKey?: string | null, projectName?: string | null, updatedAt: string } }> }, recentCompletedRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, platform: string, externalReference?: string | null, taskId?: string | null, updatedAt: string } }> }, runtimeHealth: { __typename?: 'RuntimeHealth', database: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null }, realtime: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null } }, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, updatable: boolean }>, scenarioScheduledDigests: Array<{ __typename?: 'ScenarioScheduledDigest', id: string, taskId?: string | null, threadKey: string, scenarioName: string, actionLabel: string, title: string, status: string, tool?: string | null, agentSlug?: string | null, projectName?: string | null, summary: string, latestRunId?: string | null, createdAt: string, updatedAt: string }>, automations: Array<{ __typename?: 'AutomationItem', id: string, name: string, source: string, editable: boolean, tool: string, enabled: boolean, status: string, projectId?: string | null, projectName?: string | null, lastRunAt?: string | null, lastRunStatus?: string | null, expectedLastRunAt?: string | null, alertKind?: string | null, alertMessage?: string | null, updatedAt?: string | null, schedule: { __typename?: 'AutomationSchedule', summary: string } }>, tasks: Array<{ __typename?: 'Task', id: string, title: string, agentSlug: string, priority: string, status: string, projectId?: string | null, projectName?: string | null, updatedAt: string, reviewNote?: string | null, planPath?: string | null, workflow?: { __typename?: 'TaskWorkflow', status: string, currentStep: number, note?: string | null } | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string }>, runs: Array<{ __typename?: 'TaskRun', summary?: string | null, platform: string }> }>, workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, key: string, name: string, isBuiltin: boolean }> };
+export type ActionCenterOverview = { __typename?: 'Query', taskRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, title: string, platform: string, externalReference?: string | null, primaryAgent: string, status: TaskRunStatus, summary?: string | null, taskId?: string | null, projectKey?: string | null, projectName?: string | null, updatedAt: string } }> }, recentCompletedRuns: { __typename?: 'TaskRunConnection', edges: Array<{ __typename?: 'TaskRunEdge', node: { __typename?: 'TaskRun', id: string, platform: string, externalReference?: string | null, taskId?: string | null, updatedAt: string } }> }, runtimeHealth: { __typename?: 'RuntimeHealth', database: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null }, realtime: { __typename?: 'RuntimeComponentHealth', status: string, message?: string | null } }, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, updatable: boolean }>, scenarioScheduledDigests: Array<{ __typename?: 'ScenarioScheduledDigest', id: string, taskId?: string | null, threadKey: string, scenarioName: string, actionLabel: string, title: string, status: string, tool?: string | null, agentSlug?: string | null, projectName?: string | null, summary: string, latestRunId?: string | null, createdAt: string, updatedAt: string }>, automations: Array<{ __typename?: 'AutomationItem', id: string, name: string, source: string, editable: boolean, tool: string, fallbackTool?: string | null, enabled: boolean, status: string, projectId?: string | null, projectName?: string | null, lastRunAt?: string | null, lastRunStatus?: string | null, expectedLastRunAt?: string | null, alertKind?: string | null, alertMessage?: string | null, updatedAt?: string | null, schedule: { __typename?: 'AutomationSchedule', summary: string } }>, tasks: Array<{ __typename?: 'Task', id: string, title: string, agentSlug: string, priority: string, status: string, projectId?: string | null, projectName?: string | null, updatedAt: string, reviewNote?: string | null, planPath?: string | null, workflow?: { __typename?: 'TaskWorkflow', status: string, currentStep: number, note?: string | null } | null, blocker?: { __typename?: 'TaskEnvironmentBlock', prompt: string } | null, confirmation?: { __typename?: 'TaskConfirmation', runId: string, prompt: string } | null, artifacts: Array<{ __typename?: 'TaskArtifact', id: string }>, runs: Array<{ __typename?: 'TaskRun', summary?: string | null, platform: string }> }>, workspaceProjects: Array<{ __typename?: 'WorkspaceProject', id: string, key: string, name: string, isBuiltin: boolean }> };
 
 export type RoleEvaluationToolsVariables = Exact<{ [key: string]: never; }>;
 

@@ -55,6 +55,7 @@ export type AutomationItemDto = {
   projectId: string | null
   projectName: string | null
   readOnly: boolean
+  fallbackTool?: string | null
   skills: string[]
   prompt: string
   status: string
@@ -317,6 +318,10 @@ const toFlockDto = (
       ? projectNameById.get(row.defaultProjectId) || null
       : null,
     readOnly: Boolean(row.readOnly),
+    fallbackTool:
+      schedule.fallbackTool && schedule.fallbackTool !== row.defaultTool
+        ? schedule.fallbackTool
+        : null,
     skills: Array.isArray(schedule.skills) ? schedule.skills : [],
     prompt: schedule.prompt || '',
     status: schedule.enabled ? 'ACTIVE' : 'PAUSED',
@@ -750,6 +755,7 @@ const toNativeDto = async (
     projectId: matchedProject?.id || null,
     projectName: matchedProject?.name || null,
     readOnly: true,
+    fallbackTool: null,
     skills: [],
     prompt: item.prompt,
     status: item.status,
@@ -893,6 +899,7 @@ export const saveAutomation = async ({
     projectId?: string | null
     readOnly?: boolean | null
     enabled?: boolean | null
+    fallbackTool?: string | null
     frequency: string
     hour?: number | null
     minute?: number | null
@@ -991,6 +998,15 @@ export const saveAutomation = async ({
         : null
       : existing?.defaultProjectId || null
 
+  const rawFallback =
+    input.fallbackTool !== undefined
+      ? String(input.fallbackTool || '').trim()
+      : existingCfg?.schedule?.fallbackTool || ''
+  const fallbackTool =
+    rawFallback && ALLOWED_TOOLS.has(rawFallback) && rawFallback !== tool
+      ? rawFallback
+      : null
+
   const saved = await saveScenario({
     input: {
       id: existing?.id || null,
@@ -1019,6 +1035,7 @@ export const saveAutomation = async ({
           intervalHours: input.intervalHours ?? 6,
           skills,
           prompt,
+          fallbackTool,
         },
       },
     },

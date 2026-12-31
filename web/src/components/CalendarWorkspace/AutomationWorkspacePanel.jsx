@@ -158,6 +158,7 @@ const defaultFormValues = (agents = []) => ({
   runTime: toRunTime(9, 0),
   weekdays: [1, 2, 3, 4, 5],
   intervalHours: 6,
+  fallbackTool: null,
   skills: [],
   prompt: '',
 })
@@ -284,6 +285,7 @@ export default function AutomationWorkspacePanel({
       agentSlug: item.agentSlug || 'main-agent',
       projectId: item.projectId || undefined,
       readOnly: Boolean(item.readOnly),
+      fallbackTool: item.fallbackTool || undefined,
       enabled: Boolean(item.enabled),
       frequency: freq,
       runTime: toRunTime(
@@ -323,6 +325,7 @@ export default function AutomationWorkspacePanel({
             agentSlug: values.agentSlug || 'main-agent',
             projectId: values.projectId || null,
             readOnly: Boolean(values.readOnly),
+            fallbackTool: values.fallbackTool || null,
             enabled: Boolean(values.enabled),
             frequency: values.frequency,
             hour: values.runTime ? values.runTime.hour() : 9,
@@ -568,6 +571,11 @@ export default function AutomationWorkspacePanel({
                         <Tag>{SOURCE_LABELS[item.source] || item.source}</Tag>
                         <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
                         <Tag>{item.readOnly ? '只读' : '可写'}</Tag>
+                        {item.fallbackTool && (
+                          <Tag>
+                            备用：{formatToolLabel(item.fallbackTool, true)}
+                          </Tag>
+                        )}
                         {runMeta && (
                           <Tag color={runMeta.color}>{runMeta.label}</Tag>
                         )}
@@ -797,6 +805,27 @@ export default function AutomationWorkspacePanel({
               />
             </Form.Item>
           </div>
+
+          <Form.Item
+            name="fallbackTool"
+            label="备用引擎（可选，主引擎因额度/401/429/超时失败时自动切换重试一次）"
+          >
+            <Select
+              allowClear
+              placeholder="不自动切换"
+              options={TOOL_OPTIONS.filter(
+                (opt) => opt.value !== selectedTool
+              ).map((opt) => ({
+                value: opt.value,
+                label: (
+                  <Flex align="center" gap={6}>
+                    <AgentToolIcon tool={opt.value} size={14} />
+                    <span>{opt.label}</span>
+                  </Flex>
+                ),
+              }))}
+            />
+          </Form.Item>
 
           <div className="automation-form-schedule">
             <Form.Item

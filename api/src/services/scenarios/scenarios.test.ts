@@ -938,7 +938,11 @@ describe('scenarios service', () => {
     ;(db.calendarTodo.update as jest.Mock).mockResolvedValueOnce({})
 
     const first = await sweepScheduledScenarios({ now })
-    expect(first).toEqual({ scenarioTriggered: 1, todoTriggered: 1 })
+    expect(first).toEqual({
+      scenarioTriggered: 1,
+      fallbackTriggered: 0,
+      todoTriggered: 1,
+    })
     expect(db.scenario.update).toHaveBeenCalledTimes(1)
     expect(db.calendarTodo.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -972,7 +976,11 @@ describe('scenarios service', () => {
     ;(db.calendarTodo.findMany as jest.Mock).mockResolvedValueOnce([])
 
     const second = await sweepScheduledScenarios({ now })
-    expect(second).toEqual({ scenarioTriggered: 0, todoTriggered: 0 })
+    expect(second).toEqual({
+      scenarioTriggered: 0,
+      fallbackTriggered: 0,
+      todoTriggered: 0,
+    })
   })
 
   it('dispatches AUTOMATION kind schedules on matching weekdays and hides them from scenarioWorkspace', async () => {
@@ -1023,7 +1031,11 @@ describe('scenarios service', () => {
     ;(db.calendarTodo.findMany as jest.Mock).mockResolvedValueOnce([])
 
     const res = await sweepScheduledScenarios({ now: monday })
-    expect(res).toEqual({ scenarioTriggered: 1, todoTriggered: 0 })
+    expect(res).toEqual({
+      scenarioTriggered: 1,
+      fallbackTriggered: 0,
+      todoTriggered: 0,
+    })
     expect(createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({

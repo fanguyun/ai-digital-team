@@ -95,13 +95,40 @@ export const schema = gql`
     applied: [CapabilityFixResult!]!
   }
 
+  type TaskTickerHealth {
+    status: String!
+    startedAt: DateTime
+    lastRunAt: DateTime
+    lastSuccessAt: DateTime
+    lastError: String
+    runCount: Int!
+    errorCount: Int!
+  }
+
+  type LocalDataMaintenanceInfo {
+    dbPath: String
+    dbSizeBytes: Int!
+    backupCount: Int!
+    totalScenarioMessages: Int!
+    legacySyncedJunkCount: Int!
+    ticker: TaskTickerHealth!
+  }
+
+  type CleanupLegacySyncedMessagesResult {
+    deletedCount: Int!
+    backupPath: String
+    message: String!
+  }
+
   type Query {
     capabilityHealth: CapabilityHealth! @requireAuth
+    localDataMaintenance: LocalDataMaintenanceInfo! @requireAuth
   }
 
   type Mutation {
     capabilityFixPlan(agentSlug: String!): CapabilityFixPlan! @requireAuth
     capabilityApplyFixes(agentSlug: String!): CapabilityApplyResult!
       @requireAuth
+    cleanupLegacySyncedMessages: CleanupLegacySyncedMessagesResult! @requireAuth
   }
 `

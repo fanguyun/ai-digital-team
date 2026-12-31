@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 
 import { Tooltip } from 'antd'
 
+import { diagnoseFailure } from 'src/components/ActionCenter/failureDiagnosis'
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 
 export const LOCAL_AGENTS = [
@@ -10,13 +11,18 @@ export const LOCAL_AGENTS = [
   { id: 'antigravity', label: 'AGY' },
 ]
 
-export const summarizeRunsByPlatform = (runs = []) => {
+const ALERT_WINDOW_MS = 24 * 60 * 60 * 1000
+
+export const summarizeRunsByPlatform = (runs = [], now = Date.now()) => {
   const byPlatform = new Map()
   for (const agent of LOCAL_AGENTS) {
     byPlatform.set(agent.id, {
       state: 'idle',
       workingCount: 0,
       waitingCount: 0,
+      failedCount: 0,
+      alertLabel: null,
+      alertHint: null,
       primaryRun: null,
       titles: [],
     })
@@ -35,14 +41,36 @@ export const summarizeRunsByPlatform = (runs = []) => {
       if (run.title) bucket.titles.push(run.title)
     } else if (run.status === 'WAITING_CONFIRMATION') {
       bucket.waitingCount += 1
-      if (!bucket.primaryRun) bucket.primaryRun = run
+      if (
+        !bucket.primaryRun ||
+        (bucket.primaryRun.status !== 'RUNNING' &&
+          bucket.primaryRun.status !== 'QUEUED')
+      ) {
+        bucket.primaryRun = run
+      }
       if (run.title) bucket.titles.push(run.title)
+    } else if (run.status === 'FAILED') {
+      const updatedMs = run.updatedAt ? Date.parse(run.updatedAt) : NaN
+      const isRecent =
+        !Number.isFinite(updatedMs) || now - updatedMs <= ALERT_WINDOW_MS
+      if (!isRecent) continue
+      const diagnosis = diagnoseFailure(run.summary || '')
+      bucket.failedCount += 1
+      if (!bucket.alertLabel && diagnosis) {
+        bucket.alertLabel = diagnosis.label
+        bucket.alertHint = diagnosis.hint
+      }
+      if (!bucket.primaryRun) {
+        bucket.primaryRun = run
+      }
+      if (run.title && bucket.titles.length === 0) bucket.titles.push(run.title)
     }
   }
 
   for (const bucket of byPlatform.values()) {
     if (bucket.workingCount > 0) bucket.state = 'working'
     else if (bucket.waitingCount > 0) bucket.state = 'waiting'
+    else if (bucket.failedCount > 0 && bucket.alertLabel) bucket.state = 'alert'
     else bucket.state = 'idle'
   }
 
@@ -63,6 +91,9 @@ const buildTooltipContent = (agentLabel, info) => {
       ? `${agentLabel} 待确认：${first}`
       : `${agentLabel} 有 ${info.waitingCount} 项待确认`
   }
+  if (info.state === 'alert') {
+    return `${agentLabel} 最近异常：${info.alertLabel}${info.alertHint ? ` · ${info.alertHint}` : ''}`
+  }
   return `${agentLabel} 空闲 · 点击查看运行记录`
 }
 
@@ -77,11 +108,13 @@ const SidebarAgentDock = ({
   const totals = useMemo(() => {
     let working = 0
     let waiting = 0
+    let alerts = 0
     for (const info of summaryMap.values()) {
       working += info.workingCount
       waiting += info.waitingCount
+      if (info.state === 'alert') alerts += 1
     }
-    return { working, waiting }
+    return { working, waiting, alerts }
   }, [summaryMap])
 
   const summaryText =
@@ -89,7 +122,9 @@ const SidebarAgentDock = ({
       ? `${totals.working} 运行中`
       : totals.waiting > 0
         ? `${totals.waiting} 待确认`
-        : '空闲'
+        : totals.alerts > 0
+          ? `${totals.alerts} 异常`
+          : '空闲'
 
   return (
     <section
@@ -105,7 +140,9 @@ const SidebarAgentDock = ({
                 ? 'is-working'
                 : totals.waiting > 0
                   ? 'is-waiting'
-                  : ''
+                  : totals.alerts > 0
+                    ? 'is-alert'
+                    : ''
             }`.trim()}
           >
             {summaryText}
@@ -121,7 +158,9 @@ const SidebarAgentDock = ({
               ? '工作中'
               : info.state === 'waiting'
                 ? '待确认'
-                : '空闲'
+                : info.state === 'alert'
+                  ? info.alertLabel || '异常'
+                  : '空闲'
           const tooltipTitle = buildTooltipContent(agent.label, info)
           const showBadge =
             info.workingCount > 1 || (collapsed && info.workingCount > 0)
@@ -160,6 +199,12 @@ const SidebarAgentDock = ({
                   {info.state === 'waiting' && (
                     <span
                       className="sidebar-agent-wait-dot"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {info.state === 'alert' && (
+                    <span
+                      className="sidebar-agent-alert-dot"
                       aria-hidden="true"
                     />
                   )}

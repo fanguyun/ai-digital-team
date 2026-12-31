@@ -222,6 +222,7 @@ const ACTION_CENTER_OVERVIEW = gql`
       source
       editable
       tool
+      fallbackTool
       enabled
       status
       projectId

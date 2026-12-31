@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Drawer,
+  Dropdown,
   Flex,
   Form,
   Input,
@@ -18,7 +19,15 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import { Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Pencil,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react'
 
 import { useMutation } from '@cedarjs/web'
 
@@ -78,6 +87,38 @@ const DELETE_LOCAL_MCP = gql`
     deleteLocalMcpServer(id: $id) {
       id
       message
+    }
+  }
+`
+
+const SYNC_LOCAL_MCP = gql`
+  mutation SyncLocalMcpServer(
+    $id: ID!
+    $targetAgent: String!
+    $targetName: String
+  ) {
+    syncLocalMcpServer(
+      id: $id
+      targetAgent: $targetAgent
+      targetName: $targetName
+    ) {
+      message
+      server {
+        id
+        name
+        agent
+      }
+    }
+  }
+`
+
+const TEST_LOCAL_MCP = gql`
+  mutation TestLocalMcpServer($id: ID!) {
+    testLocalMcpServer(id: $id) {
+      ok
+      latencyMs
+      summary
+      detail
     }
   }
 `
@@ -292,6 +333,8 @@ const McpManagerTab = ({
   const [saveMcp] = useMutation(SAVE_LOCAL_MCP)
   const [toggleMcp] = useMutation(TOGGLE_LOCAL_MCP)
   const [deleteMcp] = useMutation(DELETE_LOCAL_MCP)
+  const [syncMcp] = useMutation(SYNC_LOCAL_MCP)
+  const [testMcp] = useMutation(TEST_LOCAL_MCP)
 
   const [agentFilter, setAgentFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -300,6 +343,9 @@ const McpManagerTab = ({
   const [editingServer, setEditingServer] = useState(null)
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const [syncingId, setSyncingId] = useState(null)
+  const [testingId, setTestingId] = useState(null)
+  const [probeResultById, setProbeResultById] = useState({})
 
   const modalInitialValues = useMemo(() => {
     if (editingServer) {
@@ -529,6 +575,48 @@ const McpManagerTab = ({
     }
   }
 
+  const handleSync = async (server, targetAgent) => {
+    setSyncingId(server.id)
+    try {
+      const result = await syncMcp({
+        variables: { id: server.id, targetAgent },
+      })
+      const payload = result?.data?.syncLocalMcpServer
+      onNotice?.({
+        type: 'success',
+        message: payload?.message || `已同步 MCP「${server.name}」`,
+      })
+      await onRefresh?.()
+    } catch (err) {
+      onNotice?.({ type: 'error', message: err.message || '跨 Agent 同步失败' })
+    } finally {
+      setSyncingId(null)
+    }
+  }
+
+  const handleTest = async (server) => {
+    setTestingId(server.id)
+    try {
+      const result = await testMcp({ variables: { id: server.id } })
+      const probe = result?.data?.testLocalMcpServer
+      if (probe) {
+        setProbeResultById((prev) => ({ ...prev, [server.id]: probe }))
+      }
+    } catch (err) {
+      setProbeResultById((prev) => ({
+        ...prev,
+        [server.id]: {
+          ok: false,
+          latencyMs: 0,
+          summary: '测试调用失败',
+          detail: err.message || '未能完成连接探测',
+        },
+      }))
+    } finally {
+      setTestingId(null)
+    }
+  }
+
   const handleAgentSwitchInModal = (nextAgent) => {
     const currentTransport = form.getFieldValue('transport')
     if (
@@ -700,6 +788,48 @@ const McpManagerTab = ({
                 showIcon
                 style={{ marginBottom: 16 }}
                 title="该 MCP 由插件内置提供（只读），请在对应插件中管理。"
+              />
+            )}
+
+            <Flex gap={8} wrap align="center" style={{ marginBottom: 16 }}>
+              <Button
+                icon={<PlugZap size={14} />}
+                loading={testingId === selectedServer.id}
+                onClick={() => void handleTest(selectedServer)}
+              >
+                测试连接
+              </Button>
+              <Dropdown
+                trigger={['click']}
+                disabled={syncingId === selectedServer.id}
+                menu={{
+                  items: Object.entries(AGENT_META)
+                    .filter(([key]) => key !== selectedServer.agent)
+                    .map(([key, meta]) => ({
+                      key,
+                      label: `同步到 ${meta.label}`,
+                    })),
+                  onClick: ({ key }) => void handleSync(selectedServer, key),
+                }}
+              >
+                <Button
+                  icon={<ArrowRightLeft size={14} />}
+                  loading={syncingId === selectedServer.id}
+                >
+                  同步到其他 Agent
+                </Button>
+              </Dropdown>
+            </Flex>
+
+            {probeResultById[selectedServer.id] && (
+              <Alert
+                type={
+                  probeResultById[selectedServer.id].ok ? 'success' : 'error'
+                }
+                showIcon
+                style={{ marginBottom: 16 }}
+                title={`${probeResultById[selectedServer.id].summary} · ${probeResultById[selectedServer.id].latencyMs} ms`}
+                description={probeResultById[selectedServer.id].detail}
               />
             )}
 

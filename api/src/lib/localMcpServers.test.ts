@@ -6,6 +6,8 @@ import {
   collectInstalledMcpServers,
   deleteLocalMcpServer,
   saveLocalMcpServer,
+  syncLocalMcpServer,
+  testLocalMcpServer,
   toggleLocalMcpServer,
   type McpScanConfig,
 } from './localMcpServers'
@@ -345,6 +347,104 @@ describe('localMcpServers', () => {
         )
       ).toThrow(/command/)
     } finally {
+      cleanup()
+    }
+  })
+
+  it('syncs MCP across Codex -> DSH -> AGY preserving raw secrets and probes stdio commands', async () => {
+    const { config, cleanup } = createTempConfig()
+    const originalFetch = global.fetch
+    try {
+      saveLocalMcpServer(
+        {
+          agent: 'codex',
+          name: 'context7',
+          enabled: true,
+          transport: 'http',
+          url: 'https://mcp.context7.com/mcp',
+          headers: [{ key: 'CONTEXT7_API_KEY', value: 'ctx7-raw-secret-123' }],
+        },
+        config
+      )
+
+      // Sync Codex HTTP -> DSH streamable-http
+      const syncedDsh = syncLocalMcpServer(
+        { id: 'codex:context7', targetAgent: 'dsh' },
+        config
+      )
+      expect(syncedDsh.server.agent).toBe('dsh')
+      expect(syncedDsh.server.transport).toBe('streamable-http')
+      expect(fs.readFileSync(config.dshPatchPath, 'utf8')).toContain(
+        'ctx7-raw-secret-123'
+      )
+
+      // Sync DSH -> AGY
+      const syncedAgy = syncLocalMcpServer(
+        { id: syncedDsh.server.id, targetAgent: 'agy' },
+        config
+      )
+      expect(syncedAgy.server.agent).toBe('agy')
+      const agyJson = JSON.parse(
+        fs.readFileSync(config.agyMcpConfigPath, 'utf8')
+      )
+      expect(agyJson.mcpServers.context7.headers.CONTEXT7_API_KEY).toBe(
+        'ctx7-raw-secret-123'
+      )
+
+      // Probe HTTP endpoint (mocked fetch)
+      global.fetch = jest.fn().mockResolvedValue({
+        status: 200,
+        statusText: 'OK',
+      }) as unknown as typeof fetch
+      const httpProbe = await testLocalMcpServer(
+        { id: 'codex:context7' },
+        config
+      )
+      expect(httpProbe.ok).toBe(true)
+      expect(httpProbe.summary).toContain('200')
+
+      // Probe 401 auth error without leaking raw key
+      global.fetch = jest.fn().mockResolvedValue({
+        status: 401,
+        statusText: 'Unauthorized',
+      }) as unknown as typeof fetch
+      const authProbe = await testLocalMcpServer(
+        { id: 'codex:context7' },
+        config
+      )
+      expect(authProbe.ok).toBe(false)
+      expect(authProbe.summary).toContain('鉴权失败')
+      expect(authProbe.detail).not.toContain('ctx7-raw-secret-123')
+
+      // Probe stdio executable (`node` exists in PATH, nonexistent fails)
+      saveLocalMcpServer(
+        {
+          agent: 'codex',
+          name: 'node-ok',
+          transport: 'stdio',
+          command: 'node',
+        },
+        config
+      )
+      const okStdio = await testLocalMcpServer({ id: 'codex:node-ok' }, config)
+      expect(okStdio.ok).toBe(true)
+
+      saveLocalMcpServer(
+        {
+          agent: 'codex',
+          name: 'missing-cmd',
+          transport: 'stdio',
+          command: 'definitely-nonexistent-mcp-bin-xyz',
+        },
+        config
+      )
+      const badStdio = await testLocalMcpServer(
+        { id: 'codex:missing-cmd' },
+        config
+      )
+      expect(badStdio.ok).toBe(false)
+    } finally {
+      global.fetch = originalFetch
       cleanup()
     }
   })

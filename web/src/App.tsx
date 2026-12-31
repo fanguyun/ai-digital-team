@@ -23,6 +23,7 @@ import './styles/runtime-facet.css'
 import './styles/automation-history.css'
 import './styles/action-failure-diagnosis.css'
 import './styles/sidebar-agent-dock.css'
+import './styles/settings-health.css'
 
 dayjs.locale('zh-cn')
 

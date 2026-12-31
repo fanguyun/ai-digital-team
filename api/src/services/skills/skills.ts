@@ -8,6 +8,8 @@ import {
   collectInstalledMcpServers,
   deleteLocalMcpServer as deleteMcpServer,
   saveLocalMcpServer as saveMcpServer,
+  syncLocalMcpServer as syncMcpServer,
+  testLocalMcpServer as testMcpServer,
   toggleLocalMcpServer as toggleMcpServer,
   type SaveLocalMcpServerInput,
 } from 'src/lib/localMcpServers'
@@ -37,6 +39,19 @@ export const toggleLocalMcpServer = ({
 
 export const deleteLocalMcpServer = ({ id }: { id: string }) =>
   deleteMcpServer({ id })
+
+export const syncLocalMcpServer = ({
+  id,
+  targetAgent,
+  targetName,
+}: {
+  id: string
+  targetAgent: string
+  targetName?: string | null
+}) => syncMcpServer({ id, targetAgent, targetName })
+
+export const testLocalMcpServer = ({ id }: { id: string }) =>
+  testMcpServer({ id })
 
 export const updateInstalledSkill = async ({ id }: { id: string }) => {
   const current = listSkills().find((skill) => skill.id === id)

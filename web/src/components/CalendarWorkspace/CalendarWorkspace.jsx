@@ -152,6 +152,7 @@ export const CALENDAR_WORKSPACE_QUERY = gql`
       projectId
       projectName
       readOnly
+      fallbackTool
       skills
       prompt
       status

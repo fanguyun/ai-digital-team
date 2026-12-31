@@ -25,6 +25,7 @@ export const schema = gql`
     projectId: ID
     projectName: String
     readOnly: Boolean!
+    fallbackTool: String
     skills: [String!]!
     prompt: String!
     status: String!
@@ -74,6 +75,7 @@ export const schema = gql`
     projectId: ID
     readOnly: Boolean
     enabled: Boolean
+    fallbackTool: String
     frequency: String!
     hour: Int
     minute: Int

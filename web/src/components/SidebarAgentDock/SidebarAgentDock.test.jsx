@@ -96,4 +96,28 @@ describe('SidebarAgentDock', () => {
     fireEvent.click(codexTile)
     expect(onOpenRun).toHaveBeenCalledWith('run-codex-1')
   })
+
+  it('shows diagnosed failure alert state when an idle agent recently failed with quota/auth error', () => {
+    const onOpenRun = jest.fn()
+    renderDock({
+      runs: [
+        {
+          id: 'run-quota-fail',
+          platform: 'deepseek-harness',
+          status: 'FAILED',
+          title: '深圳天气提醒',
+          summary:
+            'PackyCodeALL: 该令牌额度已用尽 RemainQuota = -59857 (HTTP 401, packy_api_error)',
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      onOpenRun,
+    })
+
+    expect(screen.getByText('1 异常')).toBeInTheDocument()
+    const dshTile = screen.getByRole('button', { name: 'DSH 额度已用尽' })
+    expect(dshTile).toHaveClass('is-alert')
+    fireEvent.click(dshTile)
+    expect(onOpenRun).toHaveBeenCalledWith('run-quota-fail')
+  })
 })

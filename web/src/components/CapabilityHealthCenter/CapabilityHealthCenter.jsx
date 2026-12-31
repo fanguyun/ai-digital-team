@@ -40,6 +40,7 @@ import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 import AppearanceSettings from 'src/components/AppearanceSettings/AppearanceSettings'
 import AppUpdateSettings from 'src/components/AppUpdateSettings/AppUpdateSettings'
 import KnowledgeSettings from 'src/components/KnowledgeSettings/KnowledgeSettings'
+import LocalDataMaintenance from 'src/components/LocalDataMaintenance/LocalDataMaintenance'
 import OpsPresetsSettings from 'src/components/OpsPresetsSettings/OpsPresetsSettings'
 import WorkflowTemplateEditor from 'src/components/WorkflowTemplateEditor/WorkflowTemplateEditor'
 import WorkspaceProjects from 'src/components/WorkspaceProjects/WorkspaceProjects'
@@ -47,6 +48,7 @@ import WorkspaceProjects from 'src/components/WorkspaceProjects/WorkspaceProject
 const SETTINGS_TAB_KEYS = new Set([
   'health',
   'security',
+  'maintenance',
   'appearance',
   'actions',
   'workflows',
@@ -61,6 +63,7 @@ const NAV_GROUPS = [
     title: '系统与健康',
     items: [
       { key: 'health', label: '能力健康', icon: Activity },
+      { key: 'maintenance', label: '数据维护', icon: Database },
       { key: 'security', label: '账号与安全', icon: Lock },
       { key: 'updates', label: '版本与更新', icon: Download },
     ],
@@ -695,6 +698,8 @@ const CapabilityHealthCenter = ({
         return <AppUpdateSettings />
       case 'security':
         return <AccountSecuritySettings />
+      case 'maintenance':
+        return <LocalDataMaintenance />
       case 'health':
       default:
         return healthContent

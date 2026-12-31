@@ -162,6 +162,28 @@ const mockDeleteMcp = jest.fn(() =>
     },
   })
 )
+const mockSyncMcp = jest.fn(() =>
+  Promise.resolve({
+    data: {
+      syncLocalMcpServer: {
+        message: '已同步到 DSH',
+        server: { id: 'dsh:mcp-context7', name: 'context7', agent: 'dsh' },
+      },
+    },
+  })
+)
+const mockTestMcp = jest.fn(() =>
+  Promise.resolve({
+    data: {
+      testLocalMcpServer: {
+        ok: true,
+        latencyMs: 42,
+        summary: '连接成功（HTTP 200）',
+        detail: '端点已响应 MCP initialize 探测请求',
+      },
+    },
+  })
+)
 
 jest.mock('@cedarjs/web', () => ({
   ...jest.requireActual('@cedarjs/web'),
@@ -180,6 +202,8 @@ jest.mock('@cedarjs/web', () => ({
     if (queryStr.includes('SaveLocalMcpServer')) return [mockSaveMcp]
     if (queryStr.includes('ToggleLocalMcpServer')) return [mockToggleMcp]
     if (queryStr.includes('DeleteLocalMcpServer')) return [mockDeleteMcp]
+    if (queryStr.includes('SyncLocalMcpServer')) return [mockSyncMcp]
+    if (queryStr.includes('TestLocalMcpServer')) return [mockTestMcp]
     return [mockUpdateSkill]
   },
 }))
@@ -348,8 +372,27 @@ describe('SkillMarket', () => {
       })
     })
 
+    // Test connection probe
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+    await waitFor(() => {
+      expect(mockTestMcp).toHaveBeenCalledWith({
+        variables: { id: 'codex:context7' },
+      })
+    })
+    expect(screen.getByText(/连接成功（HTTP 200）/)).toBeInTheDocument()
+
+    // Sync to DSH
+    fireEvent.click(screen.getByRole('button', { name: '同步到其他 Agent' }))
+    const syncOption = await screen.findByText('同步到 DSH')
+    fireEvent.click(syncOption)
+    await waitFor(() => {
+      expect(mockSyncMcp).toHaveBeenCalledWith({
+        variables: { id: 'codex:context7', targetAgent: 'dsh' },
+      })
+    })
+
     // Delete with confirmation
-    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }))
     const confirmBtn = await screen.findByRole('button', { name: '确认删除' })
     fireEvent.click(confirmBtn)
     await waitFor(() => {

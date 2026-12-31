@@ -74,7 +74,10 @@ import {
 } from 'src/lib/taskOutput'
 import { saveTaskPlan } from 'src/lib/taskPlans'
 import { missingDeliverables, precheckTask } from 'src/lib/taskPrecheck'
-import { startTaskTicker } from 'src/lib/taskTicker'
+import {
+  runRegisteredScheduledScenarioSweeper,
+  startTaskTicker,
+} from 'src/lib/taskTicker'
 import {
   changedFiles,
   computeRunDiffStat,
@@ -2788,9 +2791,7 @@ if (
       logger.warn({ error }, 'role evaluation sweep failed')
     )
     await syncEvaluationTasks()
-    const { sweepScheduledScenarios } =
-      await import('src/services/scenarios/scenarios')
-    await sweepScheduledScenarios().catch((error) =>
+    await runRegisteredScheduledScenarioSweeper().catch((error) =>
       logger.warn({ error }, 'scheduled scenario sweep failed')
     )
   })
