@@ -4,9 +4,12 @@ import { Alert, Button, Card, Segmented, Tag } from 'antd'
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkPlus,
+  Check,
   CheckCircle2,
   CircleAlert,
   Clock3,
+  Copy,
   FileCode2,
   Menu,
   RefreshCw,
@@ -16,14 +19,20 @@ import {
 
 import { useQuery } from '@cedarjs/web'
 
+import AgentRoleIcon, {
+  roleBadgeStyle,
+} from 'src/components/AgentRoleIcon/AgentRoleIcon'
 import AgentToolIcon, {
   formatToolLabel,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
+import SaveKnowledgeModal from 'src/components/SaveKnowledgeModal/SaveKnowledgeModal'
 import { TaskDetail } from 'src/components/TaskDetail/TaskDetail'
 import { formatTokenValue } from 'src/components/TaskDetail/taskDetailData'
+import { copyText } from 'src/lib/clipboard'
 
 import agentManifest from '../../../../agents/manifest.json'
 
+import { buildWeeklyReportMarkdown } from './reportMarkdown'
 import { formatReportRange, reportRangeForOffset } from './weekRange'
 
 const WEEKLY_REPORT_QUERY = gql`
@@ -183,6 +192,9 @@ const TASK_DETAIL_QUERY = gql`
 const agentNames = Object.fromEntries(
   agentManifest.agents.map((agent) => [agent.slug, agent.name])
 )
+const agentColors = Object.fromEntries(
+  agentManifest.agents.map((agent) => [agent.slug, agent.color])
+)
 
 const statusLabel = {
   QUEUED: '排队中',
@@ -272,12 +284,35 @@ const WeeklyReport = ({ onOpenSidebar }) => {
     fetchPolicy: 'cache-and-network',
   })
   const [trendMetric, setTrendMetric] = useState('tokens')
+  const [copiedReport, setCopiedReport] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
   const report = data?.teamWeeklyReport
   const meta = dimensionMeta[dimension]
   const periodLabel =
     reportOffset === 0
       ? meta.current
       : `${Math.abs(reportOffset)} ${meta.unit}前`
+  const rangeLabel = formatReportRange(range, dimension)
+  const reportMarkdown = useMemo(
+    () =>
+      buildWeeklyReportMarkdown({
+        report,
+        periodLabel,
+        rangeLabel,
+        scopeLabel: meta.scope,
+        summaryLabel: meta.summary,
+        agentNames,
+        formatToolLabel,
+      }),
+    [report, periodLabel, rangeLabel, meta.scope, meta.summary]
+  )
+  const handleCopyMarkdown = async () => {
+    if (!reportMarkdown) return
+    const ok = await copyText(reportMarkdown)
+    if (!ok) return
+    setCopiedReport(true)
+    window.setTimeout(() => setCopiedReport(false), 2000)
+  }
   const maximumWork = Math.max(
     1,
     ...(report?.contributions || []).map((item) => item.workCount)
@@ -344,13 +379,31 @@ const WeeklyReport = ({ onOpenSidebar }) => {
           <h1>团队与价值总结</h1>
           <p>基于个人数字团队的真实单次任务与 Token 记录自动生成。</p>
         </div>
-        <Button
-          icon={<RefreshCw size={15} />}
-          loading={loading}
-          onClick={() => refetch()}
-        >
-          刷新总结
-        </Button>
+        <div className="weekly-header-actions">
+          {report && (
+            <>
+              <Button
+                icon={copiedReport ? <Check size={14} /> : <Copy size={14} />}
+                onClick={() => void handleCopyMarkdown()}
+              >
+                {copiedReport ? '已复制' : '复制 Markdown'}
+              </Button>
+              <Button
+                icon={<BookmarkPlus size={14} />}
+                onClick={() => setSaveOpen(true)}
+              >
+                沉淀到知识库
+              </Button>
+            </>
+          )}
+          <Button
+            icon={<RefreshCw size={15} />}
+            loading={loading}
+            onClick={() => refetch()}
+          >
+            刷新总结
+          </Button>
+        </div>
       </div>
 
       <div className="weekly-range-controls">
@@ -720,7 +773,19 @@ const WeeklyReport = ({ onOpenSidebar }) => {
                   {report.contributions.map((item) => (
                     <div key={item.agent}>
                       <div>
-                        <strong>{agentNames[item.agent] || item.agent}</strong>
+                        <strong className="weekly-contrib-agent">
+                          <span
+                            className="task-card-role-badge"
+                            style={roleBadgeStyle(agentColors[item.agent])}
+                          >
+                            <AgentRoleIcon
+                              slug={item.agent}
+                              size={12}
+                              strokeWidth={1.9}
+                            />
+                          </span>
+                          <span>{agentNames[item.agent] || item.agent}</span>
+                        </strong>
                         <span>
                           {item.workCount} 个任务 ·{' '}
                           {formatTokenValue(
@@ -779,6 +844,14 @@ const WeeklyReport = ({ onOpenSidebar }) => {
           </div>
         </>
       )}
+      <SaveKnowledgeModal
+        open={saveOpen}
+        initialTitle={`${periodLabel}团队与价值总结（${rangeLabel}）`}
+        initialContent={reportMarkdown}
+        sourceType="weekly_report"
+        sourceRef={`${dimension}:${range.from}`}
+        onClose={() => setSaveOpen(false)}
+      />
     </section>
   )
 }

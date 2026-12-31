@@ -61,6 +61,47 @@ describe('CommandPalette', () => {
     expect(onNavigate).toHaveBeenCalledWith('agent-office')
   })
 
+  it('navigates directly to MCP management and profile settings', () => {
+    const onNavigate = jest.fn()
+    const { rerender } = render(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={onNavigate}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: /搜索命令/ })
+    fireEvent.change(input, { target: { value: 'MCP' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('market', { marketTab: 'mcp' })
+
+    rerender(
+      <CommandPalette
+        open
+        agents={mockAgents}
+        workspaceView="overview"
+        theme="light"
+        onClose={jest.fn()}
+        onNavigate={onNavigate}
+        onSelectAgent={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onCreateTask={jest.fn()}
+      />
+    )
+    fireEvent.change(input, { target: { value: '头像' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('health', {
+      settingsTab: 'security',
+    })
+  })
+
   it('filters views and agents and executes selection with keyboard', () => {
     const onSelectAgent = jest.fn()
     const onClose = jest.fn()

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 
-const { createRunNotifier } = require('./notifications.cjs')
+const { createRunNotifier, formatDockBadge } = require('./notifications.cjs')
 
 test('establishes baseline on first poll without notifying historical runs', () => {
   const notifier = createRunNotifier()
@@ -92,4 +92,31 @@ test('collapses bursts above maxPerBatch into a summary notification', () => {
   assert.equal(alerts[2].kind, 'summary')
   assert.deepEqual(alerts[2].target, { view: 'actions' })
   assert.match(alerts[2].body, /另有 2 条/)
+})
+
+test('formats macOS dock badge counts and includes truncated failure summary', () => {
+  assert.equal(formatDockBadge(0), '')
+  assert.equal(formatDockBadge(-2), '')
+  assert.equal(formatDockBadge(NaN), '')
+  assert.equal(formatDockBadge(3), '3')
+  assert.equal(formatDockBadge(99), '99')
+  assert.equal(formatDockBadge(142), '99+')
+
+  const notifier = createRunNotifier()
+  notifier.diff([{ id: 'r-fail', title: '晨间巡检', status: 'RUNNING' }])
+  const alerts = notifier.diff([
+    {
+      id: 'r-fail',
+      title: '晨间巡检',
+      status: 'FAILED',
+      summary:
+        'HTTP 401   \n  令牌额度已耗尽，请切换备用引擎继续执行任务并检查配置项。'.repeat(
+          2
+        ),
+    },
+  ])
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].kind, 'failed')
+  assert.match(alerts[0].body, /^晨间巡检 · HTTP 401/)
+  assert.ok(alerts[0].body.endsWith('…'))
 })

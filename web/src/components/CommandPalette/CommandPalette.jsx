@@ -3,10 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLazyQuery } from '@apollo/client'
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   BarChart3,
   BookOpen,
   Box,
+  Database,
   FileText,
   Globe,
   Inbox,
@@ -15,12 +17,14 @@ import {
   MessageSquare,
   Moon,
   Palette,
+  PlugZap,
   Plus,
   Search,
   Settings,
   Sparkles,
   Store,
   Sun,
+  User,
   X,
 } from 'lucide-react'
 
@@ -81,6 +85,7 @@ const WORKSPACE_SEARCH_QUERY = gql`
 `
 
 const VIEW_ICONS = {
+  today: Sun,
   overview: LayoutGrid,
   'agent-office': Box,
   tasks: ListChecks,
@@ -109,6 +114,7 @@ const CommandPalette = ({
   onOpenSearchThread,
   onOpenSearchArtifact,
   onOpenSearchKnowledge,
+  recentFailedRun = null,
 }) => {
   const [keyword, setKeyword] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -206,6 +212,52 @@ const CommandPalette = ({
           else onNavigate?.('health')
         },
       },
+      {
+        id: 'action:mcp',
+        group: '快捷操作',
+        title: 'MCP 服务管理',
+        subtitle: '查看、新增、探测与跨 Agent 同步本地 MCP 服务',
+        keywords: 'mcp server 配置 同步 探测 插件',
+        icon: PlugZap,
+        run: () => onNavigate?.('market', { marketTab: 'mcp' }),
+      },
+      {
+        id: 'action:profile',
+        group: '快捷操作',
+        title: '个人头像与昵称设置',
+        subtitle: '切换卡通头像预设、修改界面昵称与登录密码',
+        keywords: '头像 昵称 个人资料 账号 密码 profile avatar',
+        icon: User,
+        run: () => onNavigate?.('health', { settingsTab: 'security' }),
+      },
+      {
+        id: 'action:maintenance',
+        group: '快捷操作',
+        title: '本地数据维护与清理',
+        subtitle: '查看数据库体积、自动备份与历史日志清理',
+        keywords: '数据 维护 清理 备份 sqlite maintenance backup',
+        icon: Database,
+        run: () => onNavigate?.('health', { settingsTab: 'maintenance' }),
+      },
+      recentFailedRun
+        ? {
+            id: 'action:recent-failed',
+            group: '快捷操作',
+            title: `排查最近失败：${recentFailedRun.title}`,
+            subtitle: `${recentFailedRun.platform || '本地引擎'} · 点击查看失败详情与诊断`,
+            keywords: '失败 异常 报错 重试 failed error',
+            icon: AlertTriangle,
+            run: () => onOpenSearchRun?.(recentFailedRun.id),
+          }
+        : {
+            id: 'action:failures',
+            group: '快捷操作',
+            title: '待处理与失败诊断',
+            subtitle: '打开待处理中心查看需要关注或重试的事项',
+            keywords: '失败 异常 报错 重试 failed error',
+            icon: AlertTriangle,
+            run: () => onNavigate?.('actions'),
+          },
     ]
 
     const viewItems = Object.entries(WORKSPACE_VIEW_META).map(
@@ -497,6 +549,7 @@ const CommandPalette = ({
     onOpenSearchKnowledge,
     onOpenSearchRun,
     onOpenSearchThread,
+    recentFailedRun,
     onRunQuickCommand,
     onSelectAgent,
     onToggleTheme,

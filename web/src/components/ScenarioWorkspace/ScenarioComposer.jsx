@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Flex, Input, Modal, Popover, Select, Tag, Tooltip } from 'antd'
 import {
+  AlertTriangle,
   ArrowUp,
   AtSign,
   Bot,
@@ -69,6 +70,7 @@ const ScenarioComposer = ({
   placeholder = '',
   selectedTool = 'codex',
   onToolChange,
+  engineHealthMap = null,
   selectedMode = 'auto',
   onModeChange,
   selectedProjectId,
@@ -123,6 +125,7 @@ const ScenarioComposer = ({
   const [engineOpen, setEngineOpen] = useState(false)
   const [projectOpen, setProjectOpen] = useState(false)
   const [projectSearch, setProjectSearch] = useState('')
+  const [dismissedEngineAlertKey, setDismissedEngineAlertKey] = useState('')
   const [snippets, setSnippets] = useState(() => loadPromptSnippets())
   const [snippetModalOpen, setSnippetModalOpen] = useState(false)
   const [snippetDraft, setSnippetDraft] = useState({
@@ -804,6 +807,23 @@ const ScenarioComposer = ({
     ? `有问题尽管问，@ 或 /（Tab 填入：${placeholder}）`
     : '有问题尽管问，@ 或 /'
 
+  const activeEngineHealth = engineHealthMap?.get?.(selectedTool) || null
+  const activeEngineAlertKey =
+    activeEngineHealth?.state === 'alert'
+      ? `${selectedTool}:${activeEngineHealth.alertLabel || ''}`
+      : ''
+  const showEngineAlert =
+    Boolean(activeEngineAlertKey) &&
+    dismissedEngineAlertKey !== activeEngineAlertKey
+  const healthyFallbackEngines =
+    showEngineAlert && allowEngineChange
+      ? ENGINE_OPTIONS.filter(
+          (opt) =>
+            opt.value !== selectedTool &&
+            engineHealthMap?.get?.(opt.value)?.state !== 'alert'
+        )
+      : []
+
   return (
     <div className="scenario-composer-wrap">
       <div className="scenario-composer-shell">
@@ -993,6 +1013,41 @@ const ScenarioComposer = ({
                   </button>
                 </Tag>
               )}
+            </div>
+          )}
+
+          {showEngineAlert && (
+            <div
+              className="scenario-engine-alert"
+              role="status"
+              title={activeEngineHealth?.alertHint || undefined}
+            >
+              <AlertTriangle size={13} aria-hidden="true" />
+              <span className="scenario-engine-alert-copy">
+                {ENGINE_SHORT_LABEL[selectedTool] || selectedTool} 近期异常：
+                {activeEngineHealth?.alertLabel}
+              </span>
+              <span className="scenario-engine-alert-actions">
+                {healthyFallbackEngines.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="scenario-engine-switch-btn"
+                    onClick={() => onToolChange?.(opt.value)}
+                  >
+                    切到 {ENGINE_SHORT_LABEL[opt.value] || opt.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="scenario-engine-dismiss-btn"
+                  onClick={() =>
+                    setDismissedEngineAlertKey(activeEngineAlertKey)
+                  }
+                >
+                  忽略
+                </button>
+              </span>
             </div>
           )}
 

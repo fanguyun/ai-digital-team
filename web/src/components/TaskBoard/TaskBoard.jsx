@@ -37,6 +37,9 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import AgentRoleIcon, {
+  roleBadgeStyle,
+} from 'src/components/AgentRoleIcon/AgentRoleIcon'
 import AgentToolIcon, {
   buildResumeCommand,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
@@ -56,6 +59,10 @@ import WorkflowCreator from 'src/components/Workflow/WorkflowCreator'
 import WorkflowPanel from 'src/components/Workflow/WorkflowPanel'
 
 import agentManifest from '../../../../agents/manifest.json'
+
+const agentColors = Object.fromEntries(
+  agentManifest.agents.map((agent) => [agent.slug, agent.color])
+)
 
 const TASKS_QUERY = gql`
   query Tasks(
@@ -1648,6 +1655,7 @@ const TaskBoard = ({
                       />
                       <strong>{task.title}</strong>
                       <Tag
+                        className="task-priority-pill"
                         color={
                           task.priority === 'P0'
                             ? 'red'
@@ -1659,12 +1667,25 @@ const TaskBoard = ({
                         {task.priority}
                       </Tag>
                     </div>
-                    <div className="task-card-meta">
-                      <span>{agentName(task.agentSlug)}</span>
-                      <span>·</span>
-                      <span>{STATUS_LABELS[task.status] || task.status}</span>
+                    <div className="task-card-meta meta-inline-strip">
+                      <span className="meta-inline-item task-card-role-chip">
+                        <span
+                          className="task-card-role-badge"
+                          style={roleBadgeStyle(agentColors[task.agentSlug])}
+                        >
+                          <AgentRoleIcon
+                            slug={task.agentSlug}
+                            size={12}
+                            strokeWidth={1.9}
+                          />
+                        </span>
+                        <span>{agentName(task.agentSlug)}</span>
+                      </span>
+                      <span className="meta-inline-item">
+                        {STATUS_LABELS[task.status] || task.status}
+                      </span>
                       {task.runs[0]?.startedAt && (
-                        <span>
+                        <span className="meta-inline-item">
                           {formatDuration(
                             task.runs[0].startedAt,
                             task.runs[0].completedAt

@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Popover,
   Select,
   Tag,
   Tooltip,
@@ -30,8 +31,11 @@ import {
   FileText,
   FolderGit2,
   PanelRight,
+  Pin,
   Quote,
+  RefreshCw,
   Rocket,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -39,6 +43,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react'
 
 import { useMutation, useQuery } from '@cedarjs/web'
@@ -56,6 +61,11 @@ import InlineRunTrace from 'src/components/ThreadConversation/InlineRunTrace'
 import ThreadConversationView from 'src/components/ThreadConversation/ThreadConversationView'
 
 import {
+  clearComposerDraft,
+  loadComposerDraft,
+  saveComposerDraft,
+} from './composerDrafts'
+import {
   COMPOSER_SKILLS_QUERY,
   composePromptWithContext,
 } from './promptContext'
@@ -67,6 +77,13 @@ import {
   shouldClampMarkdown,
 } from './scenarioMessageFormat'
 import ScenarioThreadSidebar from './ScenarioThreadSidebar'
+import {
+  clearPinnedMessages,
+  filterThreadMessageIds,
+  findPrecedingUserPrompt,
+  loadPinnedMessages,
+  togglePinnedMessage,
+} from './threadMessageTools'
 import {
   loadThreadPrefs,
   removeThreadPref,
@@ -566,6 +583,7 @@ const formatClockTime = (value) => {
 
 const ScenarioWorkspace = ({
   agents = [],
+  engineHealthMap = null,
   onOpenSidebar,
   onOpenOpsPresets,
   openRunbookId = null,
@@ -582,7 +600,24 @@ const ScenarioWorkspace = ({
     setActiveThreadKey(openThreadKey)
     onOpenThreadHandled?.()
   }, [openThreadKey, onOpenThreadHandled])
-  const [draftInput, setDraftInput] = useState('')
+  const [draftInput, setDraftInput] = useState(() =>
+    loadComposerDraft('scenario:main-chat')
+  )
+  const draftThreadKeyRef = useRef('scenario:main-chat')
+  const [msgSearchOpen, setMsgSearchOpen] = useState(false)
+  const [msgSearchQuery, setMsgSearchQuery] = useState('')
+  const msgSearchInputRef = useRef(null)
+  useEffect(() => {
+    if (msgSearchOpen) {
+      msgSearchInputRef.current?.focus()
+    }
+  }, [msgSearchOpen])
+  const [pinnedMessages, setPinnedMessages] = useState(() =>
+    loadPinnedMessages('scenario:main-chat')
+  )
+  const [pinnedOpen, setPinnedOpen] = useState(false)
+  const [flashMessageId, setFlashMessageId] = useState('')
+  const [retryPopoverMsgId, setRetryPopoverMsgId] = useState(null)
   const [selectedTool, setSelectedTool] = useState('codex')
   const [selectedMode, setSelectedMode] = useState('auto')
   const [selectedProjectId, setSelectedProjectId] = useState(undefined)
@@ -921,6 +956,15 @@ const ScenarioWorkspace = ({
     setErrorBanner('')
     setParamDrawerOpen(false)
     setConfirmPayload(null)
+    if (draftThreadKeyRef.current !== activeThreadKey) {
+      draftThreadKeyRef.current = activeThreadKey
+      setDraftInput(loadComposerDraft(activeThreadKey))
+    }
+    setPinnedMessages(loadPinnedMessages(activeThreadKey))
+    setPinnedOpen(false)
+    setMsgSearchOpen(false)
+    setMsgSearchQuery('')
+    setRetryPopoverMsgId(null)
   }, [
     activeThreadKey,
     activeScenarioId,
@@ -930,6 +974,13 @@ const ScenarioWorkspace = ({
     activeScenarioDefaultProjectId,
     activeLocalRun?.projectId,
   ])
+
+  useEffect(() => {
+    if (!activeThreadKey || draftThreadKeyRef.current !== activeThreadKey) {
+      return
+    }
+    saveComposerDraft(activeThreadKey, draftInput)
+  }, [activeThreadKey, draftInput])
 
   const {
     data: threadData,
@@ -1245,18 +1296,22 @@ const ScenarioWorkspace = ({
     confirmed = false,
     clearDraft = false,
     hasFiles = false,
+    toolOverride = null,
   }) => {
     const readOnly = isReadOnlyLocked ? true : selectedMode === 'readonly'
     const mode = selectedMode === 'plan' ? 'plan' : 'auto'
     setErrorBanner('')
-    if (clearDraft) setDraftInput('')
+    if (clearDraft) {
+      setDraftInput('')
+      clearComposerDraft(activeThreadKey)
+    }
     try {
       await sendMessageMutation({
         variables: {
           input: {
             threadKey: activeThreadKey,
             content: text,
-            tool: selectedTool,
+            tool: toolOverride || selectedTool,
             agentSlug: overrideAgentSlug || null,
             projectId: selectedProjectId || null,
             readOnly,
@@ -1303,6 +1358,7 @@ const ScenarioWorkspace = ({
     if (overrideContent === undefined && hasActiveTask && !actionLabel) {
       setQueuedMessage(text)
       setDraftInput('')
+      clearComposerDraft(activeThreadKey)
       if (hasFiles) setAttachedFiles([])
       if (hasSkills) setSelectedSkills([])
       return
@@ -1395,10 +1451,50 @@ const ScenarioWorkspace = ({
     try {
       await clearThreadMutation({ variables: { threadKey: activeThreadKey } })
       setContinueTask(null)
+      clearPinnedMessages(activeThreadKey)
+      setPinnedMessages([])
+      setPinnedOpen(false)
       await Promise.all([refetchThread(), refetchWorkspace()])
     } catch (error) {
       setErrorBanner(error instanceof Error ? error.message : '清空对话失败')
     }
+  }
+
+  const pinnedIdSet = useMemo(
+    () => new Set(pinnedMessages.map((item) => item.id)),
+    [pinnedMessages]
+  )
+  const jumpToMessage = (messageId) => {
+    setMsgSearchOpen(false)
+    setMsgSearchQuery('')
+    window.setTimeout(() => {
+      const el = messagesContainerRef.current?.querySelector(
+        `[data-message-id="${messageId}"]`
+      )
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setFlashMessageId(messageId)
+      window.setTimeout(() => {
+        setFlashMessageId((curr) => (curr === messageId ? '' : curr))
+      }, 1600)
+    }, 30)
+  }
+  const handleTogglePin = (msg, previewText) => {
+    const next = togglePinnedMessage(activeThreadKey, {
+      id: msg.id,
+      preview: previewText || msg.content || msg.task?.title || '关键回复',
+      createdAt: msg.createdAt,
+    })
+    setPinnedMessages(next)
+  }
+  const handleRetryWithEngine = (targetTool, sourcePrompt) => {
+    setRetryPopoverMsgId(null)
+    setSelectedTool(targetTool)
+    void dispatchMessage({
+      text: sourcePrompt,
+      toolOverride: targetTool,
+      actionLabel: `换引擎重试 · ${formatToolLabel(targetTool)}`,
+    })
   }
 
   const toggleOutputExpanded = (taskId) => {
@@ -1437,6 +1533,7 @@ const ScenarioWorkspace = ({
     (p) => p.id === (selectedProjectId || activeLocalRun?.projectId)
   )
   const messages = thread?.messages || []
+  const matchedMessageIds = filterThreadMessageIds(messages, msgSearchQuery)
   const tasks = thread?.tasks || []
 
   return (
@@ -1536,6 +1633,31 @@ const ScenarioWorkspace = ({
                 场景配置
               </Button>
             )}
+            {!isLocalRunThread && pinnedMessages.length > 0 && (
+              <Button
+                size="small"
+                type={pinnedOpen ? 'primary' : 'default'}
+                icon={<Pin size={13} />}
+                onClick={() => setPinnedOpen((prev) => !prev)}
+              >
+                已收藏 {pinnedMessages.length}
+              </Button>
+            )}
+            {!isLocalRunThread && messages.length > 0 && (
+              <Button
+                size="small"
+                type={msgSearchOpen ? 'primary' : 'default'}
+                icon={<Search size={13} />}
+                onClick={() => {
+                  setMsgSearchOpen((prev) => {
+                    if (prev) setMsgSearchQuery('')
+                    return !prev
+                  })
+                }}
+              >
+                搜对话
+              </Button>
+            )}
             {messages.length > 0 && (
               <Popconfirm
                 title="清空当前对话记录？"
@@ -1560,6 +1682,71 @@ const ScenarioWorkspace = ({
             </Tooltip>
           </Flex>
         </header>
+
+        {!isLocalRunThread && msgSearchOpen && (
+          <div className="scenario-msg-searchbar">
+            <Search size={13} aria-hidden="true" />
+            <input
+              ref={msgSearchInputRef}
+              type="text"
+              aria-label="搜索当前对话消息"
+              placeholder="输入关键词筛选对话消息，Esc 收起…"
+              value={msgSearchQuery}
+              onChange={(e) => setMsgSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setMsgSearchQuery('')
+                  setMsgSearchOpen(false)
+                }
+              }}
+            />
+            {matchedMessageIds && (
+              <span className="scenario-msg-search-count">
+                命中 {matchedMessageIds.size} / {messages.length} 条
+              </span>
+            )}
+            <button
+              type="button"
+              className="scenario-msg-search-close"
+              aria-label="关闭对话搜索"
+              onClick={() => {
+                setMsgSearchQuery('')
+                setMsgSearchOpen(false)
+              }}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {!isLocalRunThread && pinnedOpen && pinnedMessages.length > 0 && (
+          <div className="scenario-pinned-bar" aria-label="已收藏回复">
+            {pinnedMessages.map((item) => (
+              <div key={item.id} className="scenario-pinned-chip">
+                <button
+                  type="button"
+                  className="scenario-pinned-jump"
+                  onClick={() => jumpToMessage(item.id)}
+                >
+                  <Pin size={11} aria-hidden="true" />
+                  <span>{item.preview || '关键回复'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="scenario-pinned-remove"
+                  aria-label="取消收藏"
+                  onClick={() =>
+                    setPinnedMessages(
+                      togglePinnedMessage(activeThreadKey, { id: item.id })
+                    )
+                  }
+                >
+                  <X size={11} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {errorBanner && (
           <Alert
@@ -1736,12 +1923,19 @@ const ScenarioWorkspace = ({
                     )}
                   </div>
                 ) : (
-                  messages.map((msg) => {
+                  messages.map((msg, msgIndex) => {
+                    if (matchedMessageIds && !matchedMessageIds.has(msg.id)) {
+                      return null
+                    }
                     const isUser = msg.role === 'user'
                     const syncLabel = formatSyncSourceLabel(msg.source)
                     if (isUser) {
                       return (
-                        <div key={msg.id} className="scenario-message is-user">
+                        <div
+                          key={msg.id}
+                          data-message-id={msg.id}
+                          className={`scenario-message is-user${flashMessageId === msg.id ? ' is-flash-highlight' : ''}`}
+                        >
                           <div className="scenario-user-wrap">
                             {syncLabel && (
                               <span className="scenario-sync-badge">
@@ -1800,10 +1994,30 @@ const ScenarioWorkspace = ({
                       task?.agentSlug ||
                       ''
                     const copied = copiedMsgId === msg.id
+                    const isPinned = pinnedIdSet.has(msg.id)
+                    const retryPrompt = findPrecedingUserPrompt(
+                      messages,
+                      msgIndex
+                    )
+                    const retryEngines = [
+                      'codex',
+                      'deepseek-harness',
+                      'antigravity',
+                    ].filter((eng) => eng !== activeTool)
 
                     return (
-                      <article key={msg.id} className="scenario-turn">
+                      <article
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        className={`scenario-turn${flashMessageId === msg.id ? ' is-flash-highlight' : ''}`}
+                      >
                         <div className="scenario-turn-header">
+                          {isPinned && (
+                            <span className="scenario-turn-pin-badge">
+                              <Pin size={10} aria-hidden="true" />
+                              已收藏
+                            </span>
+                          )}
                           {statusMeta && (
                             <span className="scenario-turn-status">
                               <span
@@ -2013,6 +2227,70 @@ const ScenarioWorkspace = ({
                                 </button>
                               </>
                             )}
+                            <button
+                              type="button"
+                              className={`scenario-turn-action-btn${isPinned ? ' is-pinned' : ''}`}
+                              onClick={() =>
+                                handleTogglePin(
+                                  msg,
+                                  parsed.copyText || msg.content
+                                )
+                              }
+                            >
+                              <Pin size={13} aria-hidden="true" />
+                              <span>{isPinned ? '已收藏' : '收藏'}</span>
+                            </button>
+                            {retryPrompt && !sending && !hasActiveTask && (
+                              <Popover
+                                trigger="click"
+                                placement="top"
+                                open={retryPopoverMsgId === msg.id}
+                                onOpenChange={(next) =>
+                                  setRetryPopoverMsgId(next ? msg.id : null)
+                                }
+                                content={
+                                  <div className="scenario-retry-menu">
+                                    {retryEngines.map((eng) => {
+                                      const isAlert =
+                                        engineHealthMap?.get?.(eng)?.state ===
+                                        'alert'
+                                      return (
+                                        <button
+                                          key={eng}
+                                          type="button"
+                                          className="scenario-retry-item"
+                                          onClick={() =>
+                                            handleRetryWithEngine(
+                                              eng,
+                                              retryPrompt
+                                            )
+                                          }
+                                        >
+                                          <AgentToolIcon tool={eng} size={13} />
+                                          <span>
+                                            用 {formatToolLabel(eng)} 重试
+                                          </span>
+                                          {isAlert && (
+                                            <span
+                                              className="scenario-retry-alert-dot"
+                                              title="该引擎近期有异常记录"
+                                            />
+                                          )}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  className="scenario-turn-action-btn"
+                                >
+                                  <RefreshCw size={13} aria-hidden="true" />
+                                  <span>换引擎重试</span>
+                                </button>
+                              </Popover>
+                            )}
                             {task && !task.workflowTemplateKey && (
                               <button
                                 type="button"
@@ -2100,6 +2378,7 @@ const ScenarioWorkspace = ({
               placeholder={thread?.placeholder || ''}
               selectedTool={selectedTool}
               onToolChange={setSelectedTool}
+              engineHealthMap={engineHealthMap}
               selectedMode={isReadOnlyLocked ? 'readonly' : selectedMode}
               onModeChange={(next) => {
                 if (!isReadOnlyLocked) setSelectedMode(next)

@@ -22,6 +22,7 @@ import {
   Settings,
   Sparkles,
   Store,
+  Sun,
   X,
 } from 'lucide-react'
 
@@ -63,11 +64,14 @@ import QuickLauncher from 'src/components/QuickLauncher/QuickLauncher'
 import RemoteApps from 'src/components/RemoteApps/RemoteApps'
 import RoleEvaluationHistory from 'src/components/RoleEvaluationHistory/RoleEvaluationHistory'
 import ScenarioWorkspace from 'src/components/ScenarioWorkspace/ScenarioWorkspace'
-import SidebarAgentDock from 'src/components/SidebarAgentDock/SidebarAgentDock'
+import SidebarAgentDock, {
+  summarizeRunsByPlatform,
+} from 'src/components/SidebarAgentDock/SidebarAgentDock'
 import SkillMarket from 'src/components/SkillMarket/SkillMarket'
 import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
 import TaskRuntimeCell from 'src/components/TaskRuntimeDashboard/TaskRuntimeDashboard'
+import TodayBriefing from 'src/components/TodayBriefing/TodayBriefing'
 import TrayPopover from 'src/components/TrayPopover/TrayPopover'
 import UserAvatar from 'src/components/UserAvatar/UserAvatar'
 import WeeklyReport from 'src/components/WeeklyReport/WeeklyReport'
@@ -77,6 +81,7 @@ import WorkspaceTopbar, {
 import { RAFIKI_CREDIT, sceneForAgent } from 'src/illustrations/rafikiScenes'
 import { useThemedSceneSrc } from 'src/illustrations/useThemedSceneSrc'
 import { copyText } from 'src/lib/clipboard'
+import { loadDefaultStartView } from 'src/lib/defaultStartView'
 import { useFocusTrap } from 'src/lib/focusTrap'
 import { useUserProfile } from 'src/lib/userProfile'
 import { useTheme } from 'src/theme'
@@ -375,11 +380,15 @@ const WORKSPACE_VIEWS = new Set(Object.keys(WORKSPACE_VIEW_META))
 const initialWorkspaceView = () => {
   if (typeof window === 'undefined') return 'overview'
   const view = new URLSearchParams(window.location.search).get('view')
-  return WORKSPACE_VIEWS.has(view) ? view : 'overview'
+  if (WORKSPACE_VIEWS.has(view)) return view
+  return loadDefaultStartView()
 }
 
 const SETTINGS_TABS = new Set([
   'health',
+  'security',
+  'maintenance',
+  'updates',
   'appearance',
   'actions',
   'workflows',
@@ -723,6 +732,16 @@ function WorkspaceApp() {
     )
   }, [dockRuns])
 
+  const engineHealthMap = useMemo(
+    () => summarizeRunsByPlatform(dockRuns),
+    [dockRuns]
+  )
+
+  const recentFailedRun = useMemo(
+    () => dockRuns.find((run) => run.status === 'FAILED') || null,
+    [dockRuns]
+  )
+
   const [dismissedActionKeys, setDismissedActionKeys] = useState(() =>
     loadDismissedActionKeys()
   )
@@ -747,6 +766,11 @@ function WorkspaceApp() {
       ),
     [actionCenterData, actionCenterError, dismissedActionKeys]
   )
+
+  const actionCenterTotal = actionCenterModel.counts.total
+  useEffect(() => {
+    window.flockDesktop?.setBadgeCount?.(actionCenterTotal)
+  }, [actionCenterTotal])
 
   const handleDismissActionItems = (targets) => {
     const keysToAdd = (targets || []).map(actionDismissKey).filter(Boolean)
@@ -1245,6 +1269,16 @@ function WorkspaceApp() {
           <div className="nav-caption">工作区</div>
           <button
             type="button"
+            className={`nav-item ${workspaceView === 'today' ? 'active' : ''}`}
+            aria-current={workspaceView === 'today' ? 'page' : undefined}
+            title="今日简报"
+            onClick={() => navigateView('today')}
+          >
+            <Sun size={16} aria-hidden="true" />
+            <span className="nav-label">今日简报</span>
+          </button>
+          <button
+            type="button"
             className={`nav-item ${workspaceView === 'overview' ? 'active' : ''}`}
             aria-current={workspaceView === 'overview' ? 'page' : undefined}
             title="团队总览"
@@ -1683,6 +1717,29 @@ function WorkspaceApp() {
               )}
             </section>
           </>
+        ) : workspaceView === 'today' ? (
+          <TodayBriefing
+            displayName={displayName}
+            actionCenterModel={actionCenterModel}
+            automations={actionCenterData?.automations || []}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onNavigate={navigateView}
+            onOpenRun={(runId) => {
+              setRunOpenId(runId)
+              navigateView('runs')
+            }}
+            onOpenThread={(threadKey) => {
+              setScenarioThreadOpenKey(threadKey)
+              navigateView('runbooks')
+            }}
+            onOpenTask={(taskId, section) => {
+              setTaskOpenRequest({ taskId, section: section || 'runs' })
+              navigateView('tasks')
+            }}
+            onRefreshGlobal={() => {
+              void refetchActionCenter()
+            }}
+          />
         ) : workspaceView === 'agent-office' ? (
           <AgentOffice
             agents={agents}
@@ -1812,6 +1869,7 @@ function WorkspaceApp() {
         ) : workspaceView === 'runbooks' ? (
           <ScenarioWorkspace
             agents={agents}
+            engineHealthMap={engineHealthMap}
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenOpsPresets={() =>
               navigateView('health', { settingsTab: 'ops-presets' })
@@ -2232,7 +2290,8 @@ function WorkspaceApp() {
           setCommandPaletteOpen(false)
           restoreFocus()
         }}
-        onNavigate={(view) => navigateView(view)}
+        onNavigate={(view, options) => navigateView(view, options)}
+        recentFailedRun={recentFailedRun}
         onOpenAppearance={() =>
           navigateView('health', { settingsTab: 'appearance' })
         }

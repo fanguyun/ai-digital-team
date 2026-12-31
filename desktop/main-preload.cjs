@@ -16,4 +16,5 @@ contextBridge.exposeInMainWorld('flockDesktop', {
   pickDirectory: (options) =>
     ipcRenderer.invoke('desktop:pick-directory', options || {}),
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
+  setBadgeCount: (count) => ipcRenderer.send('desktop:set-badge', count),
 })

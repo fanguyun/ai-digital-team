@@ -17,6 +17,10 @@ import {
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 
 export const WORKSPACE_VIEW_META = {
+  today: {
+    label: '今日简报',
+    description: '一屏聚合今日日程待办、定时巡检产出与待处理事项',
+  },
   overview: {
     label: '团队总览',
     description: '查看数字办公室、员工实时状态与效率指标',

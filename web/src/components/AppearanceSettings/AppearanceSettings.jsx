@@ -1,6 +1,15 @@
+import { useState } from 'react'
+
 import { Button, Segmented } from 'antd'
 import { Check, RotateCcw } from 'lucide-react'
 
+import {
+  DEFAULT_START_VIEW,
+  START_VIEW_OPTIONS,
+  loadDefaultStartView,
+  resetDefaultStartView,
+  saveDefaultStartView,
+} from 'src/lib/defaultStartView'
 import { useTheme } from 'src/theme'
 import { DEFAULT_ACCENT, getAccentTokens } from 'src/themePresets'
 
@@ -21,7 +30,27 @@ const AppearanceSettings = () => {
     resetAppearance,
   } = useTheme()
 
-  const isDefault = themePreference === 'light' && accent === DEFAULT_ACCENT
+  const [defaultStartView, setDefaultStartView] = useState(() =>
+    loadDefaultStartView()
+  )
+
+  const isDefault =
+    themePreference === 'light' &&
+    accent === DEFAULT_ACCENT &&
+    defaultStartView === DEFAULT_START_VIEW
+
+  const handleStartViewChange = (nextView) => {
+    setDefaultStartView(saveDefaultStartView(nextView))
+  }
+
+  const handleResetAll = () => {
+    resetAppearance()
+    setDefaultStartView(resetDefaultStartView())
+  }
+
+  const activeStartViewOption = START_VIEW_OPTIONS.find(
+    (item) => item.value === defaultStartView
+  )
 
   const handleAccentKeyDown = (event, index) => {
     const stepKeys = {
@@ -55,7 +84,7 @@ const AppearanceSettings = () => {
         <Button
           icon={<RotateCcw size={14} aria-hidden="true" />}
           disabled={isDefault}
-          onClick={resetAppearance}
+          onClick={handleResetAll}
         >
           恢复默认
         </Button>
@@ -76,6 +105,29 @@ const AppearanceSettings = () => {
         <p className="appearance-settings-hint">
           当前生效：{theme === 'dark' ? '深色' : '浅色'}
           {themePreference === 'system' ? '（随系统设置自动切换）' : ''}
+        </p>
+      </div>
+
+      <div className="appearance-settings-group">
+        <span
+          className="appearance-settings-label"
+          id="appearance-start-view-label"
+        >
+          默认启动页
+        </span>
+        <div>
+          <Segmented
+            aria-labelledby="appearance-start-view-label"
+            value={defaultStartView}
+            options={START_VIEW_OPTIONS.map(({ value, label }) => ({
+              value,
+              label,
+            }))}
+            onChange={handleStartViewChange}
+          />
+        </div>
+        <p className="appearance-settings-hint">
+          打开应用时默认进入：{activeStartViewOption?.description || ''}
         </p>
       </div>
 

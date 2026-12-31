@@ -25,7 +25,7 @@ const {
   checkTools,
   environmentReport,
 } = require('./diagnostics.cjs')
-const { createRunNotifier } = require('./notifications.cjs')
+const { createRunNotifier, formatDockBadge } = require('./notifications.cjs')
 const { productName, version: pkgVersion } = require('./package.json')
 const {
   localWorkspace,
@@ -98,10 +98,26 @@ if (!gotLock) {
   let shortcutStatus = { ok: true, registered: false, error: '' }
   let ipcRegistered = false
   let desktopAuthed = false
+  let rendererBadgeSynced = false
   let lastLauncherShownAt = 0
   let lastTrayShownAt = 0
   let runtime
   const runNotifier = createRunNotifier()
+
+  const setDockBadge = (count) => {
+    if (
+      process.platform !== 'darwin' ||
+      !app.dock ||
+      typeof app.dock.setBadge !== 'function'
+    ) {
+      return
+    }
+    try {
+      app.dock.setBadge(formatDockBadge(count))
+    } catch (error) {
+      log('设置 Dock 角标失败 ' + error.message)
+    }
+  }
 
   const dispatchDesktopNotifications = (items) => {
     if (!Array.isArray(items) || !items.length) return
@@ -680,6 +696,10 @@ if (!gotLock) {
       app.quit()
     }
     ipcMain.handle('desktop:check-update', () => getUpdateStatus())
+    ipcMain.on('desktop:set-badge', (_event, count) => {
+      rendererBadgeSynced = true
+      setDockBadge(count)
+    })
     ipcMain.handle('desktop:open-external', async (_event, targetUrl) => {
       const raw = String(targetUrl || '').trim()
       if (!/^https?:\/\//i.test(raw)) {
@@ -863,6 +883,14 @@ if (!gotLock) {
       lastTasks = tasks
       if (Array.isArray(recentRuns)) {
         dispatchDesktopNotifications(runNotifier.diff(recentRuns))
+        if (!rendererBadgeSynced) {
+          const badgeCount = recentRuns.filter(
+            (run) =>
+              run &&
+              (run.status === 'WAITING_CONFIRMATION' || run.status === 'FAILED')
+          ).length
+          setDockBadge(badgeCount)
+        }
       }
       updateTray()
       return tasks
