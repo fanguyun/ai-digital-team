@@ -24,7 +24,7 @@ export type DeepSeekSessionSnapshot = {
   primaryAgent: string
   startedAt: Date
   updatedAt: Date
-  status: 'RUNNING' | 'COMPLETED'
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED'
   stage: 'EXECUTION' | 'DELIVERY'
   modelId?: string
   inputTokens?: number

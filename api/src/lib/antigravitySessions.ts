@@ -1,8 +1,10 @@
-import { createReadStream, statSync } from 'node:fs'
+import { createReadStream, existsSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
+
+import Database from 'better-sqlite3'
 
 import {
   digitalTeamAgents,
@@ -477,6 +479,46 @@ const findRecentTranscripts = async (root: string) => {
     .slice(0, MAX_SESSIONS)
 }
 
+const AGY_ACTIVE_STATUSES = new Set([
+  'CASCADE_RUN_STATUS_RUNNING',
+  'CASCADE_RUN_STATUS_BUSY',
+  'CASCADE_RUN_STATUS_CANCELING',
+])
+
+/** 读取 Antigravity 本地会话库里的运行状态；数据库不可用时返回 null，退回 transcript 推断 */
+const loadAntigravitySummaryStatuses = (): Map<string, boolean> | null => {
+  if (process.env.NODE_ENV === 'test' && !process.env.ANTIGRAVITY_SUMMARIES_DB) {
+    return null
+  }
+  const dbPath =
+    process.env.ANTIGRAVITY_SUMMARIES_DB ||
+    join(homedir(), '.gemini', 'antigravity', 'conversation_summaries.db')
+  if (!existsSync(dbPath)) return null
+  let db: Database.Database | null = null
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true })
+    const rows = db
+      .prepare(
+        'SELECT conversation_id, status FROM conversation_summaries WHERE non_top_level = 0'
+      )
+      .all() as Array<{ conversation_id: string; status: string | null }>
+    return new Map(
+      rows.map((row) => [
+        row.conversation_id,
+        AGY_ACTIVE_STATUSES.has(String(row.status || '')),
+      ])
+    )
+  } catch {
+    return null
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
 export const loadAntigravitySessions = async (
   root?: string,
   now = Date.now()
@@ -519,6 +561,28 @@ export const loadAntigravitySessions = async (
     snapshots.push(
       ...summarizeAntigravityLines(lines, entry.sessionId, now, teamAgents)
     )
+  }
+  // 本地 Antigravity 的运行状态以它自己的会话库为准：
+  // 已回到 IDLE 但 transcript 最后一轮停在工具调用/用户输入时，不能再当作运行中。
+  const summaryStatuses = loadAntigravitySummaryStatuses()
+  if (summaryStatuses) {
+    for (const snapshot of snapshots) {
+      const baseId = snapshot.sessionId.split(':')[0]
+      const active = summaryStatuses.get(baseId)
+      if (active === undefined) continue
+      if (active) {
+        snapshot.status = 'RUNNING'
+        snapshot.stage = 'EXECUTION'
+        continue
+      }
+      if (snapshot.status !== 'RUNNING') continue
+      const idleMs = now - snapshot.updatedAt.getTime()
+      // 刚启动的 10 秒内给会话库状态更新留出余量；超过后仍未完成且已 IDLE，视为本地执行失败
+      if (idleMs >= 10_000) {
+        snapshot.status = 'FAILED'
+        snapshot.stage = 'DELIVERY'
+      }
+    }
   }
   return snapshots
 }

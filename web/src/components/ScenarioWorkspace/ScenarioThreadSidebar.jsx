@@ -91,6 +91,7 @@ const ScenarioThreadSidebar = ({
   standaloneThreads = [],
   draftThreads = [],
   threadPrefs = {},
+  unreadThreadKeys = null,
   loading = false,
   renderScenarioIcon,
 }) => {
@@ -139,6 +140,10 @@ const ScenarioThreadSidebar = ({
   const q = String(searchQuery || '')
     .trim()
     .toLowerCase()
+  const unreadSet =
+    unreadThreadKeys instanceof Set
+      ? unreadThreadKeys
+      : new Set(unreadThreadKeys || [])
 
   // Merge drafts + persisted standalone threads (deduplicated by threadKey)
   const standaloneMap = new Map()
@@ -314,6 +319,7 @@ const ScenarioThreadSidebar = ({
 
   const renderThreadRow = (item) => {
     const active = activeThreadKey === item.threadKey
+    const unread = !active && unreadSet.has(item.threadKey)
     const isLocalRun = item.source === 'local-run'
     const isEditing = editingKey === item.threadKey
     const displayTime = formatRelativeTime(
@@ -384,7 +390,15 @@ const ScenarioThreadSidebar = ({
               className="scenario-thread-pin-mark"
             />
           )}
-          {item.activeTaskCount > 0 ? (
+          {unread ? (
+            <span
+              className="scenario-thread-unread"
+              title="有新回复"
+              aria-label="有新回复"
+            >
+              新回复
+            </span>
+          ) : item.activeTaskCount > 0 ? (
             <span
               className="scenario-active-dot"
               title={`${item.activeTaskCount} 个进行中事项`}
@@ -764,6 +778,7 @@ const ScenarioThreadSidebar = ({
             {filteredScenarios.map((scenario) => {
               const threadKey = `scenario:${scenario.key}`
               const active = activeThreadKey === threadKey
+              const unread = !active && unreadSet.has(threadKey)
               return (
                 <div
                   key={scenario.id}
@@ -789,9 +804,19 @@ const ScenarioThreadSidebar = ({
                       <strong className="scenario-list-title">
                         {scenario.name}
                       </strong>
-                      <span className="scenario-list-time">
-                        {formatRelativeTime(scenario.lastActivityAt)}
-                      </span>
+                      {unread ? (
+                        <span
+                          className="scenario-thread-unread"
+                          title="有新回复"
+                          aria-label="有新回复"
+                        >
+                          新回复
+                        </span>
+                      ) : (
+                        <span className="scenario-list-time">
+                          {formatRelativeTime(scenario.lastActivityAt)}
+                        </span>
+                      )}
                     </div>
                     <span className="scenario-list-preview">
                       {scenario.lastMessagePreview ||

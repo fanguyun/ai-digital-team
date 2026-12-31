@@ -242,7 +242,9 @@ const toScenarioDto = (
   stats?: {
     lastMessagePreview: string | null
     lastActivityAt: Date | null
+    lastReplyAt: Date | null
     activeTaskCount: number
+    runningTaskCount: number
   }
 ) => ({
   id: row.id,
@@ -265,7 +267,9 @@ const toScenarioDto = (
   sortOrder: row.sortOrder,
   lastMessagePreview: stats?.lastMessagePreview ?? null,
   lastActivityAt: stats?.lastActivityAt ?? null,
+  lastReplyAt: stats?.lastReplyAt ?? null,
   activeTaskCount: stats?.activeTaskCount ?? 0,
+  runningTaskCount: stats?.runningTaskCount ?? 0,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 })
@@ -277,7 +281,9 @@ const loadThreadStats = async (threadKeys: string[]) => {
       lastMessagePreview: string | null
       firstUserTitle: string | null
       lastActivityAt: Date | null
+      lastReplyAt: Date | null
       activeTaskCount: number
+      runningTaskCount: number
       messageCount: number
       taskIds: Set<string>
       latestPlatform: string | null
@@ -314,7 +320,9 @@ const loadThreadStats = async (threadKeys: string[]) => {
               : compact
             : null,
         lastActivityAt: msg.createdAt,
+        lastReplyAt: null,
         activeTaskCount: 0,
+        runningTaskCount: 0,
         messageCount: 1,
         taskIds: msg.taskId ? new Set([msg.taskId]) : new Set(),
         latestPlatform: null,
@@ -348,7 +356,7 @@ const loadThreadStats = async (threadKeys: string[]) => {
         runs: {
           orderBy: { startedAt: 'desc' },
           take: 1,
-          select: { platform: true },
+          select: { platform: true, status: true, completedAt: true },
         },
       },
     })
@@ -357,23 +365,47 @@ const loadThreadStats = async (threadKeys: string[]) => {
         .filter((task) => ACTIVE_TASK_STATUSES.has(task.status))
         .map((task) => task.id)
     )
+    const runningIds = new Set(
+      tasks
+        .filter((task) =>
+          ['DISPATCHED', 'RUNNING', 'QUEUED'].includes(task.status)
+        )
+        .map((task) => task.id)
+    )
     const platformByTaskId = new Map<string, string | null>()
+    const replyAtByTaskId = new Map<string, Date | null>()
     for (const task of tasks) {
       platformByTaskId.set(task.id, task.runs?.[0]?.platform ?? null)
+      const latestRun = task.runs?.[0]
+      replyAtByTaskId.set(
+        task.id,
+        latestRun?.status === 'COMPLETED' && latestRun.completedAt
+          ? latestRun.completedAt
+          : null
+      )
     }
     for (const [key, taskIds] of taskIdsByThread.entries()) {
       let count = 0
+      let runningCount = 0
       let latestPlatform: string | null = null
+      let lastReplyAt: Date | null = null
       for (const id of taskIds) {
         if (activeIds.has(id)) count += 1
+        if (runningIds.has(id)) runningCount += 1
         if (!latestPlatform) {
           latestPlatform = platformByTaskId.get(id) ?? null
+        }
+        const replyAt = replyAtByTaskId.get(id)
+        if (replyAt && (!lastReplyAt || replyAt > lastReplyAt)) {
+          lastReplyAt = replyAt
         }
       }
       const entry = stats.get(key)
       if (entry) {
         entry.activeTaskCount = count
+        entry.runningTaskCount = runningCount
         entry.latestPlatform = latestPlatform
+        entry.lastReplyAt = lastReplyAt
       }
     }
   }
@@ -686,7 +718,9 @@ export const scenarioWorkspace = async () => {
     status: string | null
     lastMessagePreview: string | null
     lastActivityAt: Date | null
+    lastReplyAt?: Date | null
     activeTaskCount: number
+    runningTaskCount?: number
     messageCount: number
     nativeOrder?: number | null
   }
@@ -708,6 +742,18 @@ export const scenarioWorkspace = async () => {
       parsed = parseThreadKey(key)
     } catch {
       continue
+    }
+
+    if (parsed.kind === 'project' && parsed.projectId.startsWith('local:')) {
+      const slug = parsed.projectId.slice('local:'.length).toLowerCase()
+      const matchedProject = projects.find(
+        (project) =>
+          project.key.toLowerCase() === slug ||
+          path.basename(project.repoPath || '').toLowerCase() === slug
+      )
+      if (matchedProject) {
+        parsed = { ...parsed, projectId: matchedProject.id }
+      }
     }
 
     if (
@@ -732,7 +778,9 @@ export const scenarioWorkspace = async () => {
         status: null,
         lastMessagePreview: stat.lastMessagePreview,
         lastActivityAt: stat.lastActivityAt,
+        lastReplyAt: stat.lastReplyAt ?? null,
         activeTaskCount: stat.activeTaskCount,
+        runningTaskCount: stat.runningTaskCount,
         messageCount: stat.messageCount,
       })
       projectThreadsByProject.set(parsed.projectId, list)
@@ -748,7 +796,9 @@ export const scenarioWorkspace = async () => {
         status: null,
         lastMessagePreview: stat.lastMessagePreview,
         lastActivityAt: stat.lastActivityAt,
+        lastReplyAt: stat.lastReplyAt ?? null,
         activeTaskCount: stat.activeTaskCount,
+        runningTaskCount: stat.runningTaskCount,
         messageCount: stat.messageCount,
       })
     }
@@ -766,9 +816,11 @@ export const scenarioWorkspace = async () => {
     const keyNeedle = String(run.projectKey || '')
       .trim()
       .toLowerCase()
+      .replace(/^local:/, '')
     const nameNeedle = String(run.projectName || '')
       .trim()
       .toLowerCase()
+      .replace(/^local:/, '')
 
     if (keyNeedle) {
       const byKey = projects.find(
@@ -808,8 +860,9 @@ export const scenarioWorkspace = async () => {
   }): { projectId: string; projectKey: string; projectName: string } | null => {
     const rawKey = String(run.projectKey || '').trim()
     const rawName = String(run.projectName || '').trim()
-    let key = rawKey || rawName
-    let name = rawName || rawKey
+    const legacyLocalId = /^local:/i.test(rawKey) ? rawKey.toLowerCase() : null
+    let key = (rawKey || rawName).replace(/^local:/i, '')
+    let name = (rawName || rawKey).replace(/^local:/i, '')
 
     if (!key && !name) {
       const summaryMatch = String(run.summary || '')
@@ -836,7 +889,7 @@ export const scenarioWorkspace = async () => {
         .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, '-')
         .replace(/^-+|-+$/g, '') || 'workspace'
     return {
-      projectId: `local:${slug}`,
+      projectId: legacyLocalId || `local:${slug}`,
       projectKey: key,
       projectName: name,
     }
@@ -1007,6 +1060,13 @@ export const scenarioWorkspace = async () => {
     return bucket
   }
 
+  const underThreadCap = (
+    list: Array<{ platform?: string | null }>,
+    platform: string | null | undefined
+  ) =>
+    list.filter((item) => (item.platform ?? null) === (platform ?? null))
+      .length < MAX_LOCAL_THREADS_PER_GROUP
+
   const bareSessionKey = (platform: string, rawSessionId: string) => {
     const base =
       platform === 'deepseek-harness'
@@ -1112,11 +1172,14 @@ export const scenarioWorkspace = async () => {
     )
     const runId = useExistingRun ? dbRun!.id : syntheticRunId
     const taskId = useExistingRun ? (dbRun!.taskId ?? null) : null
-    const isRunning =
-      nt.status === 'RUNNING' || Boolean(matchedLocal?.group.hasActive)
+    // 本地 Agent 的会话快照是权威状态：它已结束时，数据库里残留的 RUNNING 不能继续算运行中
+    const nativeRunning = nt.status === 'RUNNING'
+    const isRunning = nativeRunning
     const status = useExistingRun
-      ? matchedLocal!.group.hasActive
-        ? dbRun!.status
+      ? nativeRunning
+        ? matchedLocal!.group.hasActive
+          ? dbRun!.status
+          : nt.status
         : dbIsTerminalFailure
           ? dbRun!.status
           : nt.status
@@ -1148,6 +1211,7 @@ export const scenarioWorkspace = async () => {
         ? new Date(Math.max(dbRunMs, ntMs))
         : nt.updatedAt,
       activeTaskCount: isRunning ? 1 : 0,
+      runningTaskCount: isRunning ? 1 : 0,
       messageCount: turnCount,
       nativeOrder: nt.nativeOrder,
     }
@@ -1157,7 +1221,7 @@ export const scenarioWorkspace = async () => {
       set.add(nt.platform)
       registeredProjectPlatforms.set(regId, set)
       const list = localByProject.get(regId) || []
-      if (list.length < MAX_LOCAL_THREADS_PER_GROUP) {
+      if (underThreadCap(list, nt.platform)) {
         list.push(dto)
         localByProject.set(regId, list)
       }
@@ -1171,10 +1235,10 @@ export const scenarioWorkspace = async () => {
         rootPath: nt.projectPath,
         platform: nt.platform,
       })
-      if (bucket.threads.length < MAX_LOCAL_THREADS_PER_GROUP) {
+      if (underThreadCap(bucket.threads, nt.platform)) {
         bucket.threads.push(dto)
       }
-    } else if (localStandalone.length < MAX_LOCAL_THREADS_PER_GROUP) {
+    } else if (underThreadCap(localStandalone, nt.platform)) {
       localStandalone.push(dto)
     }
   }
@@ -1213,6 +1277,7 @@ export const scenarioWorkspace = async () => {
         : null,
       lastActivityAt: run.updatedAt || run.startedAt,
       activeTaskCount: group.hasActive ? 1 : 0,
+      runningTaskCount: group.hasActive ? 1 : 0,
       messageCount: group.turnCount,
     }
     if (matchedProjectId) {
@@ -1221,7 +1286,7 @@ export const scenarioWorkspace = async () => {
       set.add(run.platform)
       registeredProjectPlatforms.set(matchedProjectId, set)
       const list = localByProject.get(matchedProjectId) || []
-      if (list.length < MAX_LOCAL_THREADS_PER_GROUP) {
+      if (underThreadCap(list, run.platform)) {
         list.push(dto)
         localByProject.set(matchedProjectId, list)
       }
@@ -1232,10 +1297,10 @@ export const scenarioWorkspace = async () => {
         projectName: discoveredProject.projectName,
         platform: run.platform,
       })
-      if (bucket.threads.length < MAX_LOCAL_THREADS_PER_GROUP) {
+      if (underThreadCap(bucket.threads, run.platform)) {
         bucket.threads.push(dto)
       }
-    } else if (localStandalone.length < MAX_LOCAL_THREADS_PER_GROUP) {
+    } else if (underThreadCap(localStandalone, run.platform)) {
       localStandalone.push(dto)
     }
   }
@@ -1738,6 +1803,8 @@ export const sendScenarioMessage = async ({
     actionLabel?: string | null
     parameterValues?: unknown
     confirmed?: boolean | null
+    /** 仅显式选择“需要人工确认”时开启：完成后进入待验收 / 待处理 */
+    requiresConfirmation?: boolean | null
   }
 }) => {
   const target = await resolveThreadTarget(input.threadKey)
@@ -2003,6 +2070,7 @@ export const sendScenarioMessage = async ({
       assistantContent = `无法启动工作流（${effectiveWorkflowKey}）：${reason}。请检查模板配置或切换为普通对话场景。`
     }
   } else {
+    const requiresConfirmation = input?.requiresConfirmation === true
     let taskProjectId = projectId
     let useSharedUnregistered = false
     if (unregisteredLocal) {
@@ -2032,6 +2100,9 @@ export const sendScenarioMessage = async ({
         readOnly,
         useKnowledge: true,
         mode,
+        requiresConfirmation,
+        // 普通对话直接在工作区执行，不建隐藏 worktree；人工确认任务保留隔离
+        isolationMode: requiresConfirmation ? 'worktree' : 'shared',
         projectId: taskProjectId || undefined,
         ...(useSharedUnregistered ? { isolationMode: 'shared' } : {}),
       },
@@ -2162,6 +2233,7 @@ export const sweepScheduledScenarios = async ({
                   projectId: scenario.defaultProjectId || undefined,
                   readOnly: isAutomation ? Boolean(scenario.readOnly) : true,
                   actionLabel: '定时巡检（备用引擎重试）',
+                  requiresConfirmation: true,
                   confirmed: true,
                 },
               })
@@ -2207,6 +2279,7 @@ export const sweepScheduledScenarios = async ({
                 readOnly: true,
               }),
           actionLabel: '定时巡检',
+          requiresConfirmation: true,
           confirmed: true,
         },
       })
@@ -2258,6 +2331,7 @@ export const sweepScheduledScenarios = async ({
           projectId: todo.projectId || undefined,
           readOnly: true,
           actionLabel: '待办自动触发',
+          requiresConfirmation: true,
           confirmed: true,
         },
       })

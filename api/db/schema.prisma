@@ -206,6 +206,8 @@ model Task {
   readOnly    Boolean        @default(false)
   /// 是否在派发时检索外部知识库；关闭则本条任务不带知识片段
   useKnowledge Boolean       @default(true)
+  /// 完成后是否需要人工确认（待验收并进入待处理）；默认开启，普通对话显式关闭后直接完成
+  requiresConfirmation Boolean @default(true)
   mode        String         @default("auto") @db.VarChar(12)
   projectId   String?        @db.Uuid
   isolationMode String       @default("worktree") @db.VarChar(16)

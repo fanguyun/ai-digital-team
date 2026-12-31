@@ -233,6 +233,26 @@ describe('dsh session discovery and thread', () => {
     expect(messages[1].content).toContain('评估完成')
   })
 
+  it('does not attribute an older active session whose mtime is newer than dispatch', async () => {
+    const dir = path.join(
+      process.env.DSH_SESSION_ROOT!,
+      dshWorkspaceDir(projectRoot),
+      `session-${sessionId}`
+    )
+    mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'session.v4.jsonl.zstd')
+    writeFileSync(file, zstdCompressSync(Buffer.from('', 'utf8')))
+    // 模拟同一工作区里持续写入的旧会话：mtime 比派发时间新，但创建时间更早
+    const future = new Date(Date.now() + 10_000)
+    utimesSync(file, future, future)
+
+    const found = await discoverDshSession({
+      projectRoot,
+      since: new Date(Date.now() + 6_000),
+    })
+    expect(found).toBeNull()
+  })
+
   it('strips >8000-char system-reminder blocks before clipping and drops reasoning blocks', async () => {
     const dir = path.join(
       process.env.DSH_SESSION_ROOT!,

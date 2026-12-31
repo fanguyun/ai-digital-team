@@ -78,6 +78,8 @@ export const schema = gql`
     readOnly: Boolean!
     "派发时是否检索外部知识库"
     useKnowledge: Boolean!
+    "完成后是否需要人工确认；普通对话关闭后直接完成，不进入待处理"
+    requiresConfirmation: Boolean!
     mode: String!
     projectId: ID
     projectName: String
@@ -113,6 +115,7 @@ export const schema = gql`
     dueAt: DateTime
     readOnly: Boolean
     useKnowledge: Boolean
+    requiresConfirmation: Boolean
     mode: String
     projectId: ID
     baseBranch: String

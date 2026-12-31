@@ -139,7 +139,7 @@ const projectThreads = [
   },
 ]
 
-const setupMocks = (mutations = {}) => {
+const setupMocks = (mutations = {}, workspaceOverride = null) => {
   const defaultMutation = () => jest.fn().mockResolvedValue({ data: {} })
   const mutationMap = {
     SaveScenario: mutations.SaveScenario || defaultMutation(),
@@ -153,7 +153,7 @@ const setupMocks = (mutations = {}) => {
     if (op === 'ScenarioWorkspaceData') {
       return {
         data: {
-          scenarioWorkspace: { scenarios, projectThreads },
+          scenarioWorkspace: workspaceOverride || { scenarios, projectThreads },
           workspaceProjects: [
             {
               id: 'p1',
@@ -218,6 +218,36 @@ describe('ScenarioWorkspace', () => {
     expect(screen.getByText('Flock')).toBeInTheDocument()
     expect(screen.getByText('你好，想先推进什么？')).toBeInTheDocument()
     expect(screen.getByText('还没有事项')).toBeInTheDocument()
+  })
+
+  it('switches the composer engine to DSH when selecting a DSH thread', () => {
+    setupMocks(
+      {},
+      {
+        scenarios,
+        projectThreads,
+        standaloneThreads: [
+          {
+            threadKey: 'thread:dsh-1',
+            title: 'DSH 会话',
+            projectId: null,
+            source: 'scenario',
+            platform: 'deepseek-harness',
+            lastMessagePreview: '来自 DSH 的回复',
+            lastActivityAt: new Date().toISOString(),
+            activeTaskCount: 0,
+            messageCount: 2,
+          },
+        ],
+      }
+    )
+    render(<ScenarioWorkspace agents={agents} />)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'DSH' }))
+    fireEvent.click(screen.getByTitle('DSH 会话'))
+
+    expect(screen.getByRole('button', { name: '选择执行引擎与模式' })).toHaveTextContent('DSH · 自动')
+    expect(screen.getByText('本机 · DSH')).toBeInTheDocument()
   })
 
   it('opens drawer to create a new custom scenario', async () => {

@@ -67,7 +67,9 @@ export const schema = gql`
     sortOrder: Int!
     lastMessagePreview: String
     lastActivityAt: DateTime
+    lastReplyAt: DateTime
     activeTaskCount: Int!
+    runningTaskCount: Int!
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -83,7 +85,9 @@ export const schema = gql`
     status: String
     lastMessagePreview: String
     lastActivityAt: DateTime
+    lastReplyAt: DateTime
     activeTaskCount: Int!
+    runningTaskCount: Int!
     messageCount: Int!
     nativeOrder: Int
   }
@@ -236,6 +240,7 @@ export const schema = gql`
     actionLabel: String
     parameterValues: JSON
     confirmed: Boolean
+    requiresConfirmation: Boolean
   }
 
   type ScenarioScheduledDigest {

@@ -18,6 +18,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  UserCheck,
   Workflow,
   X,
 } from 'lucide-react'
@@ -73,6 +74,8 @@ const ScenarioComposer = ({
   engineHealthMap = null,
   selectedMode = 'auto',
   onModeChange,
+  requiresConfirmation = false,
+  onRequiresConfirmationChange,
   selectedProjectId,
   onProjectChange,
   isProjectThread = false,
@@ -1104,6 +1107,29 @@ const ScenarioComposer = ({
             </Flex>
 
             <Flex gap={8} align="center">
+              {onRequiresConfirmationChange && (
+                <Tooltip
+                  title={
+                    requiresConfirmation
+                      ? '已开启：任务完成后进入待验收，并出现在待处理事项中'
+                      : '默认关闭：完成后直接结束，不进入待处理事项；开启后需人工确认'
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`scenario-confirm-toggle${requiresConfirmation ? ' is-on' : ''}`}
+                    aria-pressed={requiresConfirmation}
+                    aria-label="完成后需要人工确认"
+                    onClick={() =>
+                      onRequiresConfirmationChange(!requiresConfirmation)
+                    }
+                  >
+                    <UserCheck size={13} aria-hidden="true" />
+                    <span>需人工确认</span>
+                  </button>
+                </Tooltip>
+              )}
+
               <Popover
                 open={engineOpen}
                 onOpenChange={setEngineOpen}

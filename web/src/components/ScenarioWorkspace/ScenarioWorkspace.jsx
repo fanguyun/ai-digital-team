@@ -91,6 +91,14 @@ import {
   saveThreadPrefs,
   togglePinThread,
 } from './threadPrefs'
+import {
+  collectReplyThreads,
+  computeUnreadThreadKeys,
+  loadSeenReplies,
+  markThreadReplySeen,
+  reconcileSeenReplies,
+  saveSeenReplies,
+} from './threadUnread'
 
 const SCENARIO_SIDEBAR_WIDTH_KEY = 'flock.scenarioSidebar.width'
 const SCENARIO_SIDEBAR_DEFAULT_WIDTH = 288
@@ -192,7 +200,9 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
         sortOrder
         lastMessagePreview
         lastActivityAt
+        lastReplyAt
         activeTaskCount
+        runningTaskCount
         createdAt
         updatedAt
       }
@@ -220,7 +230,9 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
           status
           lastMessagePreview
           lastActivityAt
+          lastReplyAt
           activeTaskCount
+          runningTaskCount
           messageCount
           nativeOrder
         }
@@ -236,7 +248,9 @@ export const SCENARIO_WORKSPACE_QUERY = gql`
         status
         lastMessagePreview
         lastActivityAt
+        lastReplyAt
         activeTaskCount
+        runningTaskCount
         messageCount
         nativeOrder
       }
@@ -620,6 +634,8 @@ const ScenarioWorkspace = ({
   const [retryPopoverMsgId, setRetryPopoverMsgId] = useState(null)
   const [selectedTool, setSelectedTool] = useState('codex')
   const [selectedMode, setSelectedMode] = useState('auto')
+  const [requiresConfirmation, setRequiresConfirmation] = useState(false)
+  const [seenReplies, setSeenReplies] = useState(() => loadSeenReplies())
   const [selectedProjectId, setSelectedProjectId] = useState(undefined)
   const [continueTask, setContinueTask] = useState(null)
   const [attachedFiles, setAttachedFiles] = useState([])
@@ -809,6 +825,58 @@ const ScenarioWorkspace = ({
     [workspaceData]
   )
 
+  // 新回复未读：以线程最近一次完成回复的时间对比本地已读游标
+  const replyThreads = useMemo(
+    () =>
+      collectReplyThreads({
+        scenarios,
+        standaloneThreads,
+        projectThreads,
+      }),
+    [scenarios, standaloneThreads, projectThreads]
+  )
+  const hasAnyActiveThread = useMemo(
+    () =>
+      scenarios.some((item) => (item?.runningTaskCount || 0) > 0) ||
+      standaloneThreads.some((item) => (item?.runningTaskCount || 0) > 0) ||
+      projectThreads.some((project) =>
+        (project?.threads || []).some(
+          (item) => (item?.runningTaskCount || 0) > 0
+        )
+      ),
+    [scenarios, standaloneThreads, projectThreads]
+  )
+  const unreadThreadKeys = useMemo(
+    () => computeUnreadThreadKeys(replyThreads, seenReplies, activeThreadKey),
+    [replyThreads, seenReplies, activeThreadKey]
+  )
+
+  useEffect(() => {
+    setSeenReplies((prev) => {
+      const { seen: next, changed } = reconcileSeenReplies(prev, replyThreads)
+      if (!changed) return prev
+      saveSeenReplies(next)
+      return next
+    })
+  }, [replyThreads])
+
+  useEffect(() => {
+    const active = replyThreads.find(
+      (item) => item.threadKey === activeThreadKey
+    )
+    if (!active?.lastReplyAt) return
+    setSeenReplies((prev) => {
+      const { seen: next, changed } = markThreadReplySeen(
+        prev,
+        activeThreadKey,
+        active.lastReplyAt
+      )
+      if (!changed) return prev
+      saveSeenReplies(next)
+      return next
+    })
+  }, [activeThreadKey, replyThreads])
+
   // Drop draft threads once persisted messages exist in workspace response
   useEffect(() => {
     if (draftThreads.length === 0) return
@@ -896,6 +964,24 @@ const ScenarioWorkspace = ({
     return null
   }, [activeThreadKey, projectThreads, standaloneThreads, localRunFallback])
 
+  // 当前线程所属引擎：切换线程时同步输入区与工作区的 Agent 显示
+  const activeThreadPlatform = useMemo(() => {
+    if (activeThreadKey.startsWith('run:')) {
+      return activeLocalRun?.platform || null
+    }
+    const standaloneHit = standaloneThreads.find(
+      (item) => item.threadKey === activeThreadKey
+    )
+    if (standaloneHit?.platform) return standaloneHit.platform
+    for (const project of projectThreads) {
+      const hit = (project.threads || []).find(
+        (item) => item.threadKey === activeThreadKey
+      )
+      if (hit?.platform) return hit.platform
+    }
+    return null
+  }, [activeThreadKey, activeLocalRun, projectThreads, standaloneThreads])
+
   useEffect(() => {
     if (!localRunFallback) return
     if (activeThreadKey !== localRunFallback.threadKey) {
@@ -942,17 +1028,21 @@ const ScenarioWorkspace = ({
     } else if (activeThreadKey.startsWith('project:')) {
       setSelectedProjectId(parseProjectIdFromThreadKey(activeThreadKey))
       setSelectedMode('readonly')
+      if (activeThreadPlatform) setSelectedTool(activeThreadPlatform)
     } else if (activeThreadKey.startsWith('thread:')) {
       setSelectedProjectId(undefined)
       setSelectedMode('auto')
+      if (activeThreadPlatform) setSelectedTool(activeThreadPlatform)
     } else if (activeThreadKey.startsWith('run:')) {
       setSelectedProjectId(activeLocalRun?.projectId || undefined)
+      if (activeLocalRun?.platform) setSelectedTool(activeLocalRun.platform)
     }
     setContinueTask(null)
     setAttachedFiles([])
     setSelectedSkills([])
     setOverrideAgentSlug(null)
     setOverrideWorkflowKey(null)
+    setRequiresConfirmation(false)
     setErrorBanner('')
     setParamDrawerOpen(false)
     setConfirmPayload(null)
@@ -973,6 +1063,8 @@ const ScenarioWorkspace = ({
     activeScenarioGuardrail,
     activeScenarioDefaultProjectId,
     activeLocalRun?.projectId,
+    activeLocalRun?.platform,
+    activeThreadPlatform,
   ])
 
   useEffect(() => {
@@ -1011,6 +1103,15 @@ const ScenarioWorkspace = ({
     }, 3000)
     return () => clearInterval(timer)
   }, [hasActiveTask, activeThreadKey, refetchThread, refetchWorkspace])
+
+  // 任意线程有任务在跑时轮询工作区，完成后 lastReplyAt 更新即可触发未读闪标
+  useEffect(() => {
+    if (!hasAnyActiveThread) return undefined
+    const timer = setInterval(() => {
+      void refetchWorkspace()
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [hasAnyActiveThread, refetchWorkspace])
 
   useEffect(() => {
     if (!hasActiveLocalRun) return undefined
@@ -1316,6 +1417,7 @@ const ScenarioWorkspace = ({
             projectId: selectedProjectId || null,
             readOnly,
             mode,
+            requiresConfirmation: Boolean(requiresConfirmation),
             continueTaskId: continueTask?.id || null,
             workflowTemplateKey: overrideWorkflowKey || null,
             actionLabel,
@@ -1329,6 +1431,7 @@ const ScenarioWorkspace = ({
       if (clearDraft) setSelectedSkills([])
       setOverrideAgentSlug(null)
       setOverrideWorkflowKey(null)
+      setRequiresConfirmation(false)
       setParamDrawerOpen(false)
       await Promise.all([refetchThread(), refetchWorkspace()])
     } catch (error) {
@@ -1571,6 +1674,7 @@ const ScenarioWorkspace = ({
         draftThreads={draftThreads}
         threadPrefs={threadPrefs}
         loading={workspaceLoading}
+        unreadThreadKeys={unreadThreadKeys}
         renderScenarioIcon={renderScenarioIcon}
       />
 
@@ -2383,6 +2487,8 @@ const ScenarioWorkspace = ({
               onModeChange={(next) => {
                 if (!isReadOnlyLocked) setSelectedMode(next)
               }}
+              requiresConfirmation={requiresConfirmation}
+              onRequiresConfirmationChange={setRequiresConfirmation}
               selectedProjectId={selectedProjectId}
               onProjectChange={setSelectedProjectId}
               isProjectThread={activeThreadKey.startsWith('project:')}

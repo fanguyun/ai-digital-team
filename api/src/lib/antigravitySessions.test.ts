@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import Database from 'better-sqlite3'
+
 import {
   extractAntigravityUserText,
   findAntigravityTranscriptFile,
@@ -397,5 +399,61 @@ describe('antigravitySessions', () => {
     expect(snapshots[0].updatedAt.toISOString()).toBe(
       '2026-12-29T02:06:00.000Z'
     )
+  })
+
+  it('treats an unfinished AGY turn as failed once the local summaries DB is idle', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'agy-idle-'))
+    const dbPath = path.join(root, 'conversation_summaries.db')
+    const originalRoot = process.env.ANTIGRAVITY_BRAIN_ROOT
+    const originalDb = process.env.ANTIGRAVITY_SUMMARIES_DB
+    try {
+      const logDir = path.join(root, 'conv-idle', '.system_generated', 'logs')
+      mkdirSync(logDir, { recursive: true })
+      writeFileSync(
+        path.join(logDir, 'transcript.jsonl'),
+        [
+          line({
+            type: 'USER_INPUT',
+            created_at: '2026-12-31T10:16:24Z',
+            content: '<USER_REQUEST>\n分析流量日志\n</USER_REQUEST>',
+          }),
+          line({
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: '2026-12-31T10:16:25Z',
+            content: '本次使用：未使用子 Agent',
+            tool_calls: [{ name: 'run_command', args: {} }],
+          }),
+          line({
+            type: 'USER_INPUT',
+            created_at: '2026-12-31T10:17:40Z',
+            content: '<USER_REQUEST>\n分析流量日志\n</USER_REQUEST>',
+          }),
+        ].join('\n')
+      )
+      const db = new Database(dbPath)
+      db.exec(
+        'CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT, non_top_level INTEGER)'
+      )
+      db.prepare(
+        'INSERT INTO conversation_summaries (conversation_id, status, non_top_level) VALUES (?, ?, 0)'
+      ).run('conv-idle', 'CASCADE_RUN_STATUS_IDLE')
+      db.close()
+
+      process.env.ANTIGRAVITY_BRAIN_ROOT = root
+      process.env.ANTIGRAVITY_SUMMARIES_DB = dbPath
+      const loaded = await loadAntigravitySessions(
+        root,
+        Date.parse('2026-12-31T10:25:00Z')
+      )
+      expect(loaded).toHaveLength(1)
+      expect(loaded[0].status).toBe('FAILED')
+    } finally {
+      if (originalRoot === undefined) delete process.env.ANTIGRAVITY_BRAIN_ROOT
+      else process.env.ANTIGRAVITY_BRAIN_ROOT = originalRoot
+      if (originalDb === undefined) delete process.env.ANTIGRAVITY_SUMMARIES_DB
+      else process.env.ANTIGRAVITY_SUMMARIES_DB = originalDb
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

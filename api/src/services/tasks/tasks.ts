@@ -74,6 +74,7 @@ import {
 } from 'src/lib/taskOutput'
 import { saveTaskPlan } from 'src/lib/taskPlans'
 import { missingDeliverables, precheckTask } from 'src/lib/taskPrecheck'
+import { resolveFinishedTaskStatus } from 'src/lib/taskState'
 import {
   runRegisteredScheduledScenarioSweeper,
   startTaskTicker,
@@ -180,6 +181,7 @@ const reconcileTask = async (
     updatedAt: Date
     planPath?: string | null
     worktreePath?: string | null
+    requiresConfirmation?: boolean | null
     project?: { repoPath: string } | null
     runs: Array<{
       id: string
@@ -314,17 +316,14 @@ const reconcileTask = async (
           },
           executionRoot
         )
-  const nextStatus = failed
-    ? STATUS.FAILED
-    : run.status === 'CANCELLED'
-      ? STATUS.CANCELLED
-      : blocked
-        ? STATUS.ENVIRONMENT_BLOCKED
-        : waiting
-          ? STATUS.WAITING_CONFIRMATION
-          : isPlanRun
-            ? STATUS.AWAITING_APPROVAL
-            : STATUS.AWAITING_REVIEW
+  const nextStatus = resolveFinishedTaskStatus({
+    failed,
+    cancelled: run.status === 'CANCELLED',
+    blocked,
+    waiting,
+    isPlanRun,
+    requiresConfirmation: task.requiresConfirmation,
+  })
   const runStatus =
     nextStatus === STATUS.CANCELLED
       ? 'CANCELLED'
@@ -366,6 +365,7 @@ const reconcileTask = async (
       where: { id: task.id, status: task.status, updatedAt: task.updatedAt },
       data: {
         status: nextStatus,
+        ...(nextStatus === STATUS.DONE ? { completedAt: finishedAt } : {}),
         ...(isPlanRun && !waiting && !blocked
           ? { planPath: planPath || null }
           : {}),
@@ -624,6 +624,7 @@ export type CreateTaskInput = {
   projectId?: string | null
   baseBranch?: string | null
   isolationMode?: string | null
+  requiresConfirmation?: boolean | null
 }
 
 export const createTask = async ({ input }: { input: CreateTaskInput }) => {
@@ -670,6 +671,7 @@ export const createTask = async ({ input }: { input: CreateTaskInput }) => {
       readOnly,
       // 默认使用知识库；显式关掉时本条任务不检索
       useKnowledge: input?.useKnowledge === false ? false : true,
+      requiresConfirmation: input?.requiresConfirmation === false ? false : true,
       mode: input?.mode === 'plan' ? 'plan' : 'auto',
       projectId: resolvedProjectId,
       baseBranch: resolvedBaseBranch,
@@ -722,6 +724,9 @@ export const updateTask = async ({
     data.agentSlug = input.agentSlug
   }
   if (input?.priority !== undefined) data.priority = input.priority
+  if (input?.requiresConfirmation !== undefined) {
+    data.requiresConfirmation = Boolean(input.requiresConfirmation)
+  }
   if (input?.readOnly !== undefined) {
     data.readOnly = Boolean(input.readOnly)
     if (data.readOnly) data.isolationMode = ISOLATION_MODE.SHARED

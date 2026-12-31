@@ -25,6 +25,34 @@ export class TaskRuntimeValidationError extends Error {
   }
 }
 
+/**
+ * 任务运行结束后的任务状态。
+ * 普通对话显式关闭人工确认后直接完成，不再进入待验收 / 待处理。
+ */
+export const resolveFinishedTaskStatus = ({
+  failed,
+  cancelled,
+  blocked,
+  waiting,
+  isPlanRun,
+  requiresConfirmation,
+}: {
+  failed: boolean
+  cancelled: boolean
+  blocked: boolean
+  waiting: boolean
+  isPlanRun: boolean
+  requiresConfirmation?: boolean | null
+}) => {
+  if (failed) return 'FAILED'
+  if (cancelled) return 'CANCELLED'
+  if (blocked) return 'ENVIRONMENT_BLOCKED'
+  if (waiting) return 'WAITING_CONFIRMATION'
+  if (isPlanRun) return 'AWAITING_APPROVAL'
+  if (requiresConfirmation === false) return 'DONE'
+  return 'AWAITING_REVIEW'
+}
+
 type CurrentTaskState = {
   status: TaskRunStatusValue
   currentStage: TaskRunStageValue

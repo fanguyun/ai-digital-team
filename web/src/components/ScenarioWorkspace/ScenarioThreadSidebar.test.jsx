@@ -496,4 +496,37 @@ describe('ScenarioThreadSidebar', () => {
       '第二条（时间更晚）',
     ])
   })
+
+  it('shows a flashing unread badge only for threads with new replies', () => {
+    render(
+      <ScenarioThreadSidebar
+        activeThreadKey="thread:t-1"
+        onSelectThread={jest.fn()}
+        onCreateThread={jest.fn()}
+        scenarios={[
+          {
+            id: 's1',
+            key: 'main-chat',
+            name: '主聊天',
+            icon: 'sparkles',
+            lastActivityAt: new Date().toISOString(),
+            lastMessagePreview: '你好',
+            activeTaskCount: 0,
+          },
+        ]}
+        standaloneThreads={buildThreads('独立', 2, null)}
+        projectThreads={[]}
+        draftThreads={[]}
+        searchQuery=""
+        onSearchChange={jest.fn()}
+        unreadThreadKeys={new Set(['thread:t-2', 'scenario:main-chat'])}
+      />
+    )
+
+    const badges = screen.getAllByLabelText('有新回复')
+    expect(badges).toHaveLength(2)
+    expect(screen.getAllByText('新回复')).toHaveLength(2)
+    // 当前打开的线程不显示未读标记
+    expect(badges.some((badge) => badge.closest('.is-active'))).toBe(false)
+  })
 })

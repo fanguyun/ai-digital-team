@@ -170,7 +170,14 @@ export const discoverCodexSession = async ({
 export const listDshSessionDirsIn = async (
   projectRoot: string,
   rootOverride?: string
-): Promise<Array<{ sessionId: string; filePath: string; mtimeMs: number }>> => {
+): Promise<
+  Array<{
+    sessionId: string
+    filePath: string
+    mtimeMs: number
+    birthtimeMs: number
+  }>
+> => {
   const root =
     rootOverride || path.join(dshSessionRoot(), dshWorkspaceDir(projectRoot))
   let entries: string[] = []
@@ -180,8 +187,12 @@ export const listDshSessionDirsIn = async (
     return []
   }
 
-  const dirs: Array<{ sessionId: string; filePath: string; mtimeMs: number }> =
-    []
+  const dirs: Array<{
+    sessionId: string
+    filePath: string
+    mtimeMs: number
+    birthtimeMs: number
+  }> = []
   for (const entry of entries) {
     if (!entry.startsWith('session-')) continue
     const rawId = entry.slice('session-'.length)
@@ -191,7 +202,12 @@ export const listDshSessionDirsIn = async (
     const filePath = path.join(root, entry, 'session.v4.jsonl.zstd')
     try {
       const info = await stat(filePath)
-      dirs.push({ sessionId, filePath, mtimeMs: info.mtimeMs })
+      dirs.push({
+        sessionId,
+        filePath,
+        mtimeMs: info.mtimeMs,
+        birthtimeMs: info.birthtimeMs,
+      })
     } catch {
       // 没有会话文件的目录跳过
     }
@@ -242,7 +258,12 @@ export const discoverDshSession = async ({
 }): Promise<DiscoveredSession | null> => {
   const threshold = since.getTime() - DISCOVERY_SLACK_MS
   const dirs = await listDshSessionDirsIn(projectRoot)
-  const hit = dirs.find((dir) => dir.mtimeMs >= threshold)
+  // 只认派发之后新建的会话：同一工作区里可能还有正在持续写入的旧会话，
+  // 按 mtime 会把它们误关联到当前任务。
+  const hit = dirs.find(
+    (dir) =>
+      (dir.birthtimeMs > 0 ? dir.birthtimeMs : dir.mtimeMs) >= threshold
+  )
   return hit ? { sessionId: hit.sessionId, filePath: hit.filePath } : null
 }
 

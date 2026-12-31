@@ -187,6 +187,7 @@ model Task {
   status         String           @default("DRAFT")
   readOnly       Boolean          @default(false)
   useKnowledge   Boolean          @default(true)
+  requiresConfirmation Boolean   @default(true)
   mode           String           @default("auto")
   projectId      String?
   isolationMode  String           @default("worktree")

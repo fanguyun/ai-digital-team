@@ -395,6 +395,7 @@ export type CreateTaskInput = {
   priority?: InputMaybe<Scalars['String']['input']>;
   projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
+  requiresConfirmation?: InputMaybe<Scalars['Boolean']['input']>;
   title: Scalars['String']['input'];
   useKnowledge?: InputMaybe<Scalars['Boolean']['input']>;
 };
@@ -1948,10 +1949,12 @@ export type Scenario = {
   kind: Scalars['String']['output'];
   lastActivityAt?: Maybe<Scalars['DateTime']['output']>;
   lastMessagePreview?: Maybe<Scalars['String']['output']>;
+  lastReplyAt?: Maybe<Scalars['DateTime']['output']>;
   name: Scalars['String']['output'];
   placeholder: Scalars['String']['output'];
   quickActions: Array<ScenarioQuickAction>;
   readOnly: Scalars['Boolean']['output'];
+  runningTaskCount: Scalars['Int']['output'];
   sortOrder: Scalars['Int']['output'];
   systemPrompt: Scalars['String']['output'];
   templateConfig: ScenarioTemplateConfig;
@@ -2148,11 +2151,13 @@ export type ScenarioThreadItem = {
   activeTaskCount: Scalars['Int']['output'];
   lastActivityAt?: Maybe<Scalars['DateTime']['output']>;
   lastMessagePreview?: Maybe<Scalars['String']['output']>;
+  lastReplyAt?: Maybe<Scalars['DateTime']['output']>;
   messageCount: Scalars['Int']['output'];
   nativeOrder?: Maybe<Scalars['Int']['output']>;
   platform?: Maybe<Scalars['String']['output']>;
   projectId?: Maybe<Scalars['ID']['output']>;
   runId?: Maybe<Scalars['ID']['output']>;
+  runningTaskCount: Scalars['Int']['output'];
   source: Scalars['String']['output'];
   status?: Maybe<Scalars['String']['output']>;
   taskId?: Maybe<Scalars['ID']['output']>;
@@ -2177,6 +2182,7 @@ export type SendScenarioMessageInput = {
   parameterValues?: InputMaybe<Scalars['JSON']['input']>;
   projectId?: InputMaybe<Scalars['ID']['input']>;
   readOnly?: InputMaybe<Scalars['Boolean']['input']>;
+  requiresConfirmation?: InputMaybe<Scalars['Boolean']['input']>;
   threadKey: Scalars['String']['input'];
   tool?: InputMaybe<Scalars['String']['input']>;
   workflowTemplateKey?: InputMaybe<Scalars['String']['input']>;
@@ -2233,6 +2239,8 @@ export type Task = {
   projectId?: Maybe<Scalars['ID']['output']>;
   projectName?: Maybe<Scalars['String']['output']>;
   readOnly: Scalars['Boolean']['output'];
+  /** 完成后是否需要人工确认；普通对话关闭后直接完成，不进入待处理 */
+  requiresConfirmation: Scalars['Boolean']['output'];
   reviewNote?: Maybe<Scalars['String']['output']>;
   reviewedAt?: Maybe<Scalars['DateTime']['output']>;
   runs: Array<TaskRun>;
@@ -5036,10 +5044,12 @@ export type ScenarioResolvers<ContextType = CedarGraphQLContext, ParentType exte
   kind: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   lastActivityAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastMessagePreview: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastReplyAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   name: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   placeholder: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   quickActions: OptArgsResolverFn<Array<ResolversTypes['ScenarioQuickAction']>, ParentType, ContextType>;
   readOnly: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  runningTaskCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   sortOrder: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   systemPrompt: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   templateConfig: OptArgsResolverFn<ResolversTypes['ScenarioTemplateConfig'], ParentType, ContextType>;
@@ -5062,10 +5072,12 @@ export type ScenarioRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   kind?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   lastActivityAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastMessagePreview?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastReplyAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   name?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   placeholder?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   quickActions?: RequiredResolverFn<Array<ResolversTypes['ScenarioQuickAction']>, ParentType, ContextType>;
   readOnly?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  runningTaskCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   sortOrder?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   systemPrompt?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   templateConfig?: RequiredResolverFn<ResolversTypes['ScenarioTemplateConfig'], ParentType, ContextType>;
@@ -5337,11 +5349,13 @@ export type ScenarioThreadItemResolvers<ContextType = CedarGraphQLContext, Paren
   activeTaskCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   lastActivityAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastMessagePreview: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastReplyAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   messageCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   nativeOrder: OptArgsResolverFn<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
   platform: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   projectId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   runId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  runningTaskCount: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   source: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   status: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   taskId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
@@ -5353,11 +5367,13 @@ export type ScenarioThreadItemRelationResolvers<ContextType = CedarGraphQLContex
   activeTaskCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   lastActivityAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   lastMessagePreview?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  lastReplyAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   messageCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   nativeOrder?: RequiredResolverFn<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
   platform?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   projectId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   runId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  runningTaskCount?: RequiredResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   source?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   status?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   taskId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
@@ -5436,6 +5452,7 @@ export type TaskResolvers<ContextType = CedarGraphQLContext, ParentType extends 
   projectId: OptArgsResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   projectName: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   readOnly: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  requiresConfirmation: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   reviewNote: OptArgsResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   reviewedAt: OptArgsResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   runs: OptArgsResolverFn<Array<ResolversTypes['TaskRun']>, ParentType, ContextType>;
@@ -5473,6 +5490,7 @@ export type TaskRelationResolvers<ContextType = CedarGraphQLContext, ParentType 
   projectId?: RequiredResolverFn<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   projectName?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   readOnly?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  requiresConfirmation?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
   reviewNote?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   reviewedAt?: RequiredResolverFn<Maybe<ResolversTypes['DateTime']>, ParentType, ContextType>;
   runs?: RequiredResolverFn<Array<ResolversTypes['TaskRun']>, ParentType, ContextType>;

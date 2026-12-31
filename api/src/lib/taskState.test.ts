@@ -1,6 +1,7 @@
 import {
   normalizeCreateTaskRunInput,
   normalizeTaskEventInput,
+  resolveFinishedTaskStatus,
 } from './taskState'
 
 describe('task runtime state machine', () => {
@@ -188,5 +189,61 @@ describe('task runtime state machine', () => {
         idempotencyKey: 'x'.repeat(201),
       })
     ).toThrow('idempotencyKey must be at most 200 characters')
+  })
+})
+
+
+describe('resolveFinishedTaskStatus', () => {
+  const base = {
+    failed: false,
+    cancelled: false,
+    blocked: false,
+    waiting: false,
+    isPlanRun: false,
+    requiresConfirmation: true,
+  }
+
+  it('默认对话关闭人工确认后直接完成，不进入待验收', () => {
+    expect(
+      resolveFinishedTaskStatus({ ...base, requiresConfirmation: false })
+    ).toBe('DONE')
+  })
+
+  it('显式选择人工确认后进入待验收', () => {
+    expect(resolveFinishedTaskStatus(base)).toBe('AWAITING_REVIEW')
+    expect(
+      resolveFinishedTaskStatus({ ...base, requiresConfirmation: undefined })
+    ).toBe('AWAITING_REVIEW')
+  })
+
+  it('计划模式仍等待批准，失败/阻塞/待确认仍作为异常保留', () => {
+    expect(
+      resolveFinishedTaskStatus({
+        ...base,
+        isPlanRun: true,
+        requiresConfirmation: false,
+      })
+    ).toBe('AWAITING_APPROVAL')
+    expect(
+      resolveFinishedTaskStatus({
+        ...base,
+        failed: true,
+        requiresConfirmation: false,
+      })
+    ).toBe('FAILED')
+    expect(
+      resolveFinishedTaskStatus({
+        ...base,
+        blocked: true,
+        requiresConfirmation: false,
+      })
+    ).toBe('ENVIRONMENT_BLOCKED')
+    expect(
+      resolveFinishedTaskStatus({
+        ...base,
+        waiting: true,
+        requiresConfirmation: false,
+      })
+    ).toBe('WAITING_CONFIRMATION')
   })
 })

@@ -940,6 +940,7 @@ const ThreadConversationView = ({
         </div>
       )}
 
+      <div className="thread-conv-scroll">
       <div className="thread-conv-list">
         <div ref={topRef} className="thread-conv-top-sentinel" />
         {loading && !timeline.length && !pendingPrompt && (
@@ -1360,6 +1361,7 @@ const ThreadConversationView = ({
           )}
         </div>
       )}
+      </div>
 
       {onSendFollowUp && (
         <ScenarioComposer
