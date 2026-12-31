@@ -12,6 +12,10 @@ import {
   Search,
 } from 'lucide-react'
 
+import AgentRoleIcon, {
+  roleBadgeStyle,
+} from 'src/components/AgentRoleIcon/AgentRoleIcon'
+
 import { initialZoom, loadScene, officeWorker, scenes } from './officeScene'
 import type {
   Agent,
@@ -432,10 +436,14 @@ export default function AgentOffice({
               >
                 <span
                   className="agent-icon ao-avatar"
-                  style={{ background: `${agent.color}14`, color: agent.color }}
+                  style={roleBadgeStyle(agent.color)}
                   aria-hidden="true"
                 >
-                  {agent.icon}
+                  <AgentRoleIcon
+                    slug={agent.slug}
+                    size={16}
+                    strokeWidth={1.8}
+                  />
                 </span>
                 <span className="ao-info">
                   <strong>{agent.name}</strong>

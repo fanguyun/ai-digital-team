@@ -4,6 +4,11 @@ import { copyText } from 'src/lib/clipboard'
 
 import CommandPalette from './CommandPalette'
 
+jest.mock('@apollo/client', () => ({
+  ...jest.requireActual('@apollo/client'),
+  useLazyQuery: jest.fn(() => [jest.fn(), { data: null, loading: false }]),
+}))
+
 jest.mock('src/lib/clipboard', () => ({
   copyText: jest.fn().mockResolvedValue(true),
 }))

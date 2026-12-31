@@ -47,6 +47,9 @@ import AgentOffice from 'src/components/AgentOffice/AgentOffice'
 import AgentOfficeView, {
   formatTaskStage,
 } from 'src/components/AgentOfficeView/AgentOfficeView'
+import AgentRoleIcon, {
+  roleBadgeStyle,
+} from 'src/components/AgentRoleIcon/AgentRoleIcon'
 import CalendarWorkspace from 'src/components/CalendarWorkspace/CalendarWorkspace'
 import CapabilityHealthCenter from 'src/components/CapabilityHealthCenter/CapabilityHealthCenter'
 import CommandPalette from 'src/components/CommandPalette/CommandPalette'
@@ -66,6 +69,7 @@ import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
 import TaskRuntimeCell from 'src/components/TaskRuntimeDashboard/TaskRuntimeDashboard'
 import TrayPopover from 'src/components/TrayPopover/TrayPopover'
+import UserAvatar from 'src/components/UserAvatar/UserAvatar'
 import WeeklyReport from 'src/components/WeeklyReport/WeeklyReport'
 import WorkspaceTopbar, {
   WORKSPACE_VIEW_META,
@@ -74,6 +78,7 @@ import { RAFIKI_CREDIT, sceneForAgent } from 'src/illustrations/rafikiScenes'
 import { useThemedSceneSrc } from 'src/illustrations/useThemedSceneSrc'
 import { copyText } from 'src/lib/clipboard'
 import { useFocusTrap } from 'src/lib/focusTrap'
+import { useUserProfile } from 'src/lib/userProfile'
 import { useTheme } from 'src/theme'
 
 import agentManifest from '../../../../agents/manifest.json'
@@ -422,6 +427,9 @@ const surfaceMode = () => {
 function WorkspaceApp() {
   const { theme, toggleTheme } = useTheme()
   const { user, logout } = useAuth()
+  const { profile: userProfile, displayName } = useUserProfile(
+    user?.username || 'Fan'
+  )
   const apolloClient = useApolloClient()
   const [workspaceView, setWorkspaceView] = useState(initialWorkspaceView)
   const [settingsTab, setSettingsTab] = useState(initialSettingsTab)
@@ -1359,14 +1367,27 @@ function WorkspaceApp() {
           onOpenRuns={() => navigateView('runs')}
         />
         <div className="sidebar-footer">
-          <div className="profile" title={user?.username || 'Fan'}>
-            <div className="avatar" aria-hidden="true">
-              {(user?.username || 'F').slice(0, 1).toUpperCase()}
-            </div>
-            <div className="profile-copy">
-              <strong>{user?.username || 'Fan'}</strong>
-              <small>团队所有者</small>
-            </div>
+          <div className="profile">
+            <button
+              type="button"
+              className="profile-trigger"
+              title={`${displayName} · 点击修改头像与昵称`}
+              aria-label={`${displayName}，点击前往修改头像与昵称`}
+              onClick={() =>
+                navigateView('health', { settingsTab: 'security' })
+              }
+            >
+              <UserAvatar
+                avatarId={userProfile.avatarId}
+                name={displayName}
+                size={30}
+                className="avatar"
+              />
+              <span className="profile-copy">
+                <strong>{displayName}</strong>
+                <small>团队所有者</small>
+              </span>
+            </button>
             <button type="button" className="logout-button" onClick={logout}>
               退出
             </button>
@@ -1580,12 +1601,13 @@ function WorkspaceApp() {
                           <div
                             className="agent-icon"
                             aria-hidden="true"
-                            style={{
-                              background: `${agent.color}14`,
-                              color: agent.color,
-                            }}
+                            style={roleBadgeStyle(agent.color)}
                           >
-                            {agent.icon}
+                            <AgentRoleIcon
+                              slug={agent.slug}
+                              size={18}
+                              strokeWidth={1.75}
+                            />
                           </div>
                           <span className="agent-open" aria-hidden="true">
                             <ChevronRight size={15} />
@@ -1915,9 +1937,9 @@ function WorkspaceApp() {
           <div
             className="detail-icon"
             aria-hidden="true"
-            style={{ background: `${selected.color}14`, color: selected.color }}
+            style={roleBadgeStyle(selected.color)}
           >
-            {selected.icon}
+            <AgentRoleIcon slug={selected.slug} size={20} strokeWidth={1.75} />
           </div>
           <span
             className={`detail-online ${selectedRuntimeState.tone}`}

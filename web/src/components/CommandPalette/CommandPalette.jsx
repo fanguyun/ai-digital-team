@@ -24,6 +24,10 @@ import {
   X,
 } from 'lucide-react'
 
+import {
+  getAgentRoleIcon,
+  roleBadgeStyle,
+} from 'src/components/AgentRoleIcon/AgentRoleIcon'
 import { WORKSPACE_VIEW_META } from 'src/components/WorkspaceTopbar/WorkspaceTopbar'
 import {
   ACTION_REGISTRY_EVENT,
@@ -224,6 +228,7 @@ const CommandPalette = ({
       subtitle: `${agent.group} · ${agent.role}`,
       badge: `$${agent.slug}`,
       keywords: `${agent.name} ${agent.en} ${agent.slug} ${agent.group} ${agent.role} ${(agent.skills || []).join(' ')}`,
+      icon: getAgentRoleIcon(agent.slug),
       emoji: agent.icon,
       color: agent.color,
       run: () => onSelectAgent?.(agent),
@@ -651,18 +656,17 @@ const CommandPalette = ({
                       onClick={() => execute(item)}
                     >
                       <span
-                        className="command-option-icon"
+                        className={`command-option-icon${item.color ? ' has-role-color' : ''}`}
                         style={
-                          item.color
-                            ? {
-                                background: `${item.color}18`,
-                                color: item.color,
-                              }
-                            : undefined
+                          item.color ? roleBadgeStyle(item.color) : undefined
                         }
                         aria-hidden="true"
                       >
-                        {Icon ? <Icon size={15} /> : item.emoji}
+                        {Icon ? (
+                          <Icon size={15} strokeWidth={1.8} />
+                        ) : (
+                          item.emoji
+                        )}
                       </span>
                       <span className="command-option-copy">
                         <strong>{item.title}</strong>
