@@ -31,6 +31,64 @@ export const schema = gql`
     updatedAt: DateTime!
   }
 
+  type InstalledMcpKeyValue {
+    key: String!
+    value: String!
+    secret: Boolean!
+    maskedPreview: String!
+  }
+
+  type InstalledMcpServer {
+    id: ID!
+    name: String!
+    entryId: String!
+    agent: String!
+    source: String!
+    editable: Boolean!
+    enabled: Boolean!
+    transport: String!
+    command: String!
+    args: [String!]!
+    cwd: String!
+    url: String!
+    timeoutMs: Int
+    env: [InstalledMcpKeyValue!]!
+    headers: [InstalledMcpKeyValue!]!
+    configPath: String!
+    updatedAt: DateTime!
+  }
+
+  input McpKeyValueInput {
+    key: String!
+    value: String
+    keepExistingSecret: Boolean
+  }
+
+  input SaveLocalMcpServerInput {
+    id: ID
+    agent: String!
+    name: String!
+    enabled: Boolean
+    transport: String!
+    command: String
+    args: [String!]
+    cwd: String
+    url: String
+    timeoutMs: Int
+    env: [McpKeyValueInput!]
+    headers: [McpKeyValueInput!]
+  }
+
+  type SaveLocalMcpServerResult {
+    server: InstalledMcpServer!
+    message: String!
+  }
+
+  type DeleteLocalMcpServerResult {
+    id: ID!
+    message: String!
+  }
+
   type UpdateInstalledSkillResult {
     skill: InstalledSkill!
     message: String!
@@ -39,9 +97,16 @@ export const schema = gql`
   type Query {
     installedSkills: [InstalledSkill!]! @requireAuth
     installedPlugins: [InstalledPlugin!]! @requireAuth
+    installedMcpServers: [InstalledMcpServer!]! @requireAuth
   }
 
   type Mutation {
     updateInstalledSkill(id: ID!): UpdateInstalledSkillResult! @requireAuth
+    saveLocalMcpServer(
+      input: SaveLocalMcpServerInput!
+    ): SaveLocalMcpServerResult! @requireAuth
+    toggleLocalMcpServer(id: ID!, enabled: Boolean!): SaveLocalMcpServerResult!
+      @requireAuth
+    deleteLocalMcpServer(id: ID!): DeleteLocalMcpServerResult! @requireAuth
   }
 `

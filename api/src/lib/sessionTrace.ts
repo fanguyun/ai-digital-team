@@ -9,8 +9,11 @@ import {
   findCodexSessionFile,
   findDshSessionFile,
   readThreadMessages,
+  stripSystemReminders,
 } from './roleEvaluationSessions'
 import { readZstdText } from './zstdLines'
+
+export { stripSystemReminders }
 
 export type SessionTraceSource = 'dsh' | 'codex' | 'antigravity' | 'none'
 
@@ -64,16 +67,22 @@ const sliceTail = <T>(items: T[], limit: number) =>
 const SENSITIVE_PATTERN =
   /(\.env\b|secret|token|password|passwd|credential|api[-_]?key)/i
 
-const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
-
 /** 运行时注入的元信息会以 user/message 形式落进会话，展示时跳过 */
 const HARNESS_META_MESSAGE = /^Time sampled while preparing turn/
 
-/** Codex CLI 会把 AGENTS.md 注入成首条用户消息，不是真实需求 */
+/** Codex CLI / DSH 会把指令与环境块注入成用户消息，不是真实需求 */
 const CODEX_INJECTED = /^#\s*AGENTS\.md instructions|<INSTRUCTIONS>/
+const INJECTED_USER_PREFIX =
+  /^(?:<environment_context>|<permissions\b|<collaboration_mode>|The following is the Codex agent history|Time sampled while preparing turn|<system-reminder>)/i
 
-export const isInjectedUserMessage = (role: string, content: string) =>
-  role === 'user' && CODEX_INJECTED.test(content)
+export const isInjectedUserMessage = (role: string, content: string) => {
+  if (role !== 'user') return false
+  const trimmed = content.trim()
+  if (!trimmed) return false
+  const cleaned = stripSystemReminders(trimmed)
+  if (!cleaned) return true
+  return CODEX_INJECTED.test(cleaned) || INJECTED_USER_PREFIX.test(cleaned)
+}
 
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max)}…` : text
@@ -122,9 +131,6 @@ export const parseSessionReference = (
   }
   return { sessionId: '' }
 }
-
-export const stripSystemReminders = (text: string) =>
-  text.replace(SYSTEM_REMINDER, '').trim()
 
 const textBlocks = (content: unknown, types: string[]) => {
   if (typeof content === 'string') return content.trim()

@@ -73,6 +73,54 @@ const mockSkills = [
   },
 ]
 
+const mockMcpServers = [
+  {
+    id: 'codex:context7',
+    name: 'context7',
+    entryId: 'context7',
+    agent: 'codex',
+    source: 'Codex 配置',
+    editable: true,
+    enabled: true,
+    transport: 'http',
+    command: '',
+    args: [],
+    cwd: '',
+    url: 'https://mcp.context7.com/mcp',
+    timeoutMs: 60000,
+    env: [],
+    headers: [
+      {
+        key: 'CONTEXT7_API_KEY',
+        value: '',
+        secret: true,
+        maskedPreview: 'ct•••999',
+      },
+    ],
+    configPath: '/mock/.codex/config.toml',
+    updatedAt: '2026-12-30T00:00:00.000Z',
+  },
+  {
+    id: 'agy:plugin:context7:context7',
+    name: 'context7-plugin',
+    entryId: 'context7-plugin',
+    agent: 'agy',
+    source: '插件内置（context7）',
+    editable: false,
+    enabled: true,
+    transport: 'streamable-http',
+    command: '',
+    args: [],
+    cwd: '',
+    url: 'https://mcp.context7.com/mcp',
+    timeoutMs: null,
+    env: [],
+    headers: [],
+    configPath: '/mock/.gemini/config/plugins/context7/mcp_config.json',
+    updatedAt: '2026-12-30T00:00:00.000Z',
+  },
+]
+
 const mockRefetch = jest.fn(() => Promise.resolve())
 const mockUpdateSkill = jest.fn(() =>
   Promise.resolve({
@@ -84,6 +132,36 @@ const mockUpdateSkill = jest.fn(() =>
     },
   })
 )
+const mockSaveMcp = jest.fn(() =>
+  Promise.resolve({
+    data: {
+      saveLocalMcpServer: {
+        message: '已保存 MCP',
+        server: mockMcpServers[0],
+      },
+    },
+  })
+)
+const mockToggleMcp = jest.fn(() =>
+  Promise.resolve({
+    data: {
+      toggleLocalMcpServer: {
+        message: '已停用 MCP',
+        server: { id: 'codex:context7', enabled: false },
+      },
+    },
+  })
+)
+const mockDeleteMcp = jest.fn(() =>
+  Promise.resolve({
+    data: {
+      deleteLocalMcpServer: {
+        id: 'codex:context7',
+        message: '已删除 MCP',
+      },
+    },
+  })
+)
 
 jest.mock('@cedarjs/web', () => ({
   ...jest.requireActual('@cedarjs/web'),
@@ -91,12 +169,19 @@ jest.mock('@cedarjs/web', () => ({
     data: {
       installedPlugins: mockPlugins,
       installedSkills: mockSkills,
+      installedMcpServers: mockMcpServers,
     },
     loading: false,
     error: null,
     refetch: mockRefetch,
   }),
-  useMutation: () => [mockUpdateSkill],
+  useMutation: (doc) => {
+    const queryStr = String(doc?.loc?.source?.body || '')
+    if (queryStr.includes('SaveLocalMcpServer')) return [mockSaveMcp]
+    if (queryStr.includes('ToggleLocalMcpServer')) return [mockToggleMcp]
+    if (queryStr.includes('DeleteLocalMcpServer')) return [mockDeleteMcp]
+    return [mockUpdateSkill]
+  },
 }))
 
 jest.mock('src/components/MarkdownDocument/MarkdownDocument', () => ({
@@ -119,11 +204,39 @@ const renderMarket = (props = {}) =>
 
 describe('SkillMarket', () => {
   beforeAll(() => {
+    if (!window.matchMedia) {
+      window.matchMedia = jest.fn().mockImplementation((query) => ({
+        matches: false,
+        media: query,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      }))
+    }
     if (!global.ResizeObserver) {
       global.ResizeObserver = class ResizeObserver {
         observe() {}
         unobserve() {}
         disconnect() {}
+      }
+    }
+    if (!global.MessageChannel) {
+      global.MessageChannel = class {
+        constructor() {
+          this.port1 = {
+            onmessage: null,
+            close() {},
+            postMessage: (data) =>
+              setTimeout(() => this.port2.onmessage?.({ data }), 0),
+          }
+          this.port2 = {
+            onmessage: null,
+            close() {},
+            postMessage: (data) =>
+              setTimeout(() => this.port1.onmessage?.({ data }), 0),
+          }
+        }
       }
     }
   })
@@ -132,14 +245,15 @@ describe('SkillMarket', () => {
     jest.clearAllMocks()
   })
 
-  it('renders 插件与 Skill header, dual tabs, agent filter, and plugin drawer', () => {
+  it('renders 插件、Skill 与 MCP header, triple tabs, agent filter, and plugin drawer', () => {
     renderMarket()
 
     expect(
-      screen.getByRole('heading', { name: '插件与 Skill' })
+      screen.getByRole('heading', { name: '插件、Skill 与 MCP' })
     ).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '插件 (3)' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Skill (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'MCP (2)' })).toBeInTheDocument()
 
     expect(screen.getByText('Figma')).toBeInTheDocument()
     expect(screen.getByText('dsh-better-sidebar')).toBeInTheDocument()
@@ -182,4 +296,66 @@ describe('SkillMarket', () => {
     expect(markdown).toHaveAttribute('data-toggle', 'true')
     expect(markdown).toHaveTextContent('# 无条件养育')
   })
+
+  it('switches to MCP tab, shows masked secrets, edits keeping secret, toggles, and deletes', async () => {
+    const { waitFor } = require('@testing-library/react')
+    renderMarket({ activeTab: 'mcp' })
+
+    expect(screen.getByText('context7')).toBeInTheDocument()
+    expect(screen.getByText('context7-plugin')).toBeInTheDocument()
+
+    // Open read-only plugin MCP drawer: no edit/delete buttons
+    fireEvent.click(screen.getByText('context7-plugin'))
+    expect(
+      screen.getByText('该 MCP 由插件内置提供（只读），请在对应插件中管理。')
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '编辑' })
+    ).not.toBeInTheDocument()
+
+    // Switch to editable user MCP drawer
+    fireEvent.click(screen.getByText('context7'))
+    expect(screen.getByText('ct•••999')).toBeInTheDocument()
+
+    // Toggle off
+    fireEvent.click(screen.getByRole('switch', { name: '启停 MCP context7' }))
+    await waitFor(() => {
+      expect(mockToggleMcp).toHaveBeenCalledWith({
+        variables: { id: 'codex:context7', enabled: false },
+      })
+    })
+
+    // Edit & save keeping masked secret
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    await screen.findByDisplayValue('context7')
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    await waitFor(() => {
+      expect(mockSaveMcp).toHaveBeenCalledWith({
+        variables: {
+          input: expect.objectContaining({
+            id: 'codex:context7',
+            agent: 'codex',
+            name: 'context7',
+            headers: [
+              {
+                key: 'CONTEXT7_API_KEY',
+                value: '',
+                keepExistingSecret: true,
+              },
+            ],
+          }),
+        },
+      })
+    })
+
+    // Delete with confirmation
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    const confirmBtn = await screen.findByRole('button', { name: '确认删除' })
+    fireEvent.click(confirmBtn)
+    await waitFor(() => {
+      expect(mockDeleteMcp).toHaveBeenCalledWith({
+        variables: { id: 'codex:context7' },
+      })
+    })
+  }, 15000)
 })

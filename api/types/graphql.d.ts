@@ -452,6 +452,12 @@ export type DelegateCalendarItemInput = {
   tool: Scalars['String']['input'];
 };
 
+export type DeleteLocalMcpServerResult = {
+  __typename?: 'DeleteLocalMcpServerResult';
+  id: Scalars['ID']['output'];
+  message: Scalars['String']['output'];
+};
+
 export type DeliveryDirectoryStat = {
   __typename?: 'DeliveryDirectoryStat';
   added: Scalars['Int']['output'];
@@ -502,6 +508,35 @@ export type GitRepoProbe = {
   error?: Maybe<Scalars['String']['output']>;
   resolvedPath: Scalars['String']['output'];
   valid: Scalars['Boolean']['output'];
+};
+
+export type InstalledMcpKeyValue = {
+  __typename?: 'InstalledMcpKeyValue';
+  key: Scalars['String']['output'];
+  maskedPreview: Scalars['String']['output'];
+  secret: Scalars['Boolean']['output'];
+  value: Scalars['String']['output'];
+};
+
+export type InstalledMcpServer = {
+  __typename?: 'InstalledMcpServer';
+  agent: Scalars['String']['output'];
+  args: Array<Scalars['String']['output']>;
+  command: Scalars['String']['output'];
+  configPath: Scalars['String']['output'];
+  cwd: Scalars['String']['output'];
+  editable: Scalars['Boolean']['output'];
+  enabled: Scalars['Boolean']['output'];
+  entryId: Scalars['String']['output'];
+  env: Array<InstalledMcpKeyValue>;
+  headers: Array<InstalledMcpKeyValue>;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  timeoutMs?: Maybe<Scalars['Int']['output']>;
+  transport: Scalars['String']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+  url: Scalars['String']['output'];
 };
 
 export type InstalledPlugin = {
@@ -622,6 +657,12 @@ export type LocalKnowledgeNote = {
   title: Scalars['String']['output'];
 };
 
+export type McpKeyValueInput = {
+  keepExistingSecret?: InputMaybe<Scalars['Boolean']['input']>;
+  key: Scalars['String']['input'];
+  value?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type Mutation = {
   __typename?: 'Mutation';
   addTaskArtifact: Task;
@@ -654,6 +695,7 @@ export type Mutation = {
   deleteCalendarEvent: Scalars['Boolean']['output'];
   deleteCalendarTodo: Scalars['Boolean']['output'];
   deleteLocalKnowledgeNote: Scalars['Boolean']['output'];
+  deleteLocalMcpServer: DeleteLocalMcpServerResult;
   deleteOpsPreset: Scalars['Boolean']['output'];
   deleteRemoteApp: RemoteApp;
   deleteScenario: Scalars['Boolean']['output'];
@@ -689,6 +731,7 @@ export type Mutation = {
   runWorkbenchCommand: WorkbenchCommandResult;
   saveAutomation: AutomationItem;
   saveLocalKnowledgeNote: LocalKnowledgeNote;
+  saveLocalMcpServer: SaveLocalMcpServerResult;
   saveOpsPreset: OpsPreset;
   saveRagKnowledgeSource: RagKnowledgeSource;
   saveScenario: Scenario;
@@ -700,6 +743,7 @@ export type Mutation = {
   /** ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置 */
   testRagKnowledgeSource: RagKnowledgeTest;
   toggleAutomation: AutomationItem;
+  toggleLocalMcpServer: SaveLocalMcpServerResult;
   unarchiveTask: Task;
   updateCalendarEvent: LocalCalendarEvent;
   updateCalendarTodo: CalendarTodoItem;
@@ -870,6 +914,11 @@ export type MutationdeleteCalendarTodoArgs = {
 
 export type MutationdeleteLocalKnowledgeNoteArgs = {
   path: Scalars['String']['input'];
+};
+
+
+export type MutationdeleteLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -1046,6 +1095,11 @@ export type MutationsaveLocalKnowledgeNoteArgs = {
 };
 
 
+export type MutationsaveLocalMcpServerArgs = {
+  input: SaveLocalMcpServerInput;
+};
+
+
 export type MutationsaveOpsPresetArgs = {
   input: SaveOpsPresetInput;
 };
@@ -1098,6 +1152,12 @@ export type MutationtestRagKnowledgeSourceArgs = {
 
 
 export type MutationtoggleAutomationArgs = {
+  enabled: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationtoggleLocalMcpServerArgs = {
   enabled: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
 };
@@ -1219,6 +1279,7 @@ export type Query = {
   /** Fetches the Cedar root schema. */
   cedar?: Maybe<Cedar>;
   checkCalendarConflicts: Array<LocalCalendarEvent>;
+  installedMcpServers: Array<InstalledMcpServer>;
   installedPlugins: Array<InstalledPlugin>;
   installedSkills: Array<InstalledSkill>;
   knowledgePublicationTargets: KnowledgePublicationTargets;
@@ -1776,6 +1837,27 @@ export type SaveLocalKnowledgeNoteInput = {
   sourceType?: InputMaybe<Scalars['String']['input']>;
   tags?: InputMaybe<Array<Scalars['String']['input']>>;
   title: Scalars['String']['input'];
+};
+
+export type SaveLocalMcpServerInput = {
+  agent: Scalars['String']['input'];
+  args?: InputMaybe<Array<Scalars['String']['input']>>;
+  command?: InputMaybe<Scalars['String']['input']>;
+  cwd?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  env?: InputMaybe<Array<McpKeyValueInput>>;
+  headers?: InputMaybe<Array<McpKeyValueInput>>;
+  id?: InputMaybe<Scalars['ID']['input']>;
+  name: Scalars['String']['input'];
+  timeoutMs?: InputMaybe<Scalars['Int']['input']>;
+  transport: Scalars['String']['input'];
+  url?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SaveLocalMcpServerResult = {
+  __typename?: 'SaveLocalMcpServerResult';
+  message: Scalars['String']['output'];
+  server: InstalledMcpServer;
 };
 
 export type SaveOpsPresetInput = {
@@ -2921,6 +3003,7 @@ export type ResolversTypes = {
   Date: ResolverTypeWrapper<Scalars['Date']['output']>;
   DateTime: ResolverTypeWrapper<Scalars['DateTime']['output']>;
   DelegateCalendarItemInput: DelegateCalendarItemInput;
+  DeleteLocalMcpServerResult: ResolverTypeWrapper<DeleteLocalMcpServerResult>;
   DeliveryDirectoryStat: ResolverTypeWrapper<DeliveryDirectoryStat>;
   DeliveryProjectStat: ResolverTypeWrapper<DeliveryProjectStat>;
   DeliveryStat: ResolverTypeWrapper<DeliveryStat>;
@@ -2930,6 +3013,8 @@ export type ResolversTypes = {
   FreeTimeSlot: ResolverTypeWrapper<FreeTimeSlot>;
   GitRepoProbe: ResolverTypeWrapper<GitRepoProbe>;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
+  InstalledMcpKeyValue: ResolverTypeWrapper<InstalledMcpKeyValue>;
+  InstalledMcpServer: ResolverTypeWrapper<InstalledMcpServer>;
   InstalledPlugin: ResolverTypeWrapper<InstalledPlugin>;
   InstalledSkill: ResolverTypeWrapper<InstalledSkill>;
   Int: ResolverTypeWrapper<Scalars['Int']['output']>;
@@ -2942,6 +3027,7 @@ export type ResolversTypes = {
   LocalCalendar: ResolverTypeWrapper<LocalCalendar>;
   LocalCalendarEvent: ResolverTypeWrapper<LocalCalendarEvent>;
   LocalKnowledgeNote: ResolverTypeWrapper<LocalKnowledgeNote>;
+  McpKeyValueInput: McpKeyValueInput;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   OpsPreset: ResolverTypeWrapper<MergePrismaWithSdlTypes<PrismaOpsPreset, MakeRelationsOptional<OpsPreset, AllMappedModels>, AllMappedModels>>;
   OpsPresetApp: ResolverTypeWrapper<OpsPresetApp>;
@@ -2972,6 +3058,8 @@ export type ResolversTypes = {
   RuntimeTimeRange: RuntimeTimeRange;
   SaveAutomationInput: SaveAutomationInput;
   SaveLocalKnowledgeNoteInput: SaveLocalKnowledgeNoteInput;
+  SaveLocalMcpServerInput: SaveLocalMcpServerInput;
+  SaveLocalMcpServerResult: ResolverTypeWrapper<SaveLocalMcpServerResult>;
   SaveOpsPresetInput: SaveOpsPresetInput;
   SaveScenarioInput: SaveScenarioInput;
   SaveWorkflowTemplateInput: SaveWorkflowTemplateInput;
@@ -3107,6 +3195,7 @@ export type ResolversParentTypes = {
   Date: Scalars['Date']['output'];
   DateTime: Scalars['DateTime']['output'];
   DelegateCalendarItemInput: DelegateCalendarItemInput;
+  DeleteLocalMcpServerResult: DeleteLocalMcpServerResult;
   DeliveryDirectoryStat: DeliveryDirectoryStat;
   DeliveryProjectStat: DeliveryProjectStat;
   DeliveryStat: DeliveryStat;
@@ -3116,6 +3205,8 @@ export type ResolversParentTypes = {
   FreeTimeSlot: FreeTimeSlot;
   GitRepoProbe: GitRepoProbe;
   ID: Scalars['ID']['output'];
+  InstalledMcpKeyValue: InstalledMcpKeyValue;
+  InstalledMcpServer: InstalledMcpServer;
   InstalledPlugin: InstalledPlugin;
   InstalledSkill: InstalledSkill;
   Int: Scalars['Int']['output'];
@@ -3128,6 +3219,7 @@ export type ResolversParentTypes = {
   LocalCalendar: LocalCalendar;
   LocalCalendarEvent: LocalCalendarEvent;
   LocalKnowledgeNote: LocalKnowledgeNote;
+  McpKeyValueInput: McpKeyValueInput;
   Mutation: Record<PropertyKey, never>;
   OpsPreset: MergePrismaWithSdlTypes<PrismaOpsPreset, MakeRelationsOptional<OpsPreset, AllMappedModels>, AllMappedModels>;
   OpsPresetApp: OpsPresetApp;
@@ -3157,6 +3249,8 @@ export type ResolversParentTypes = {
   RuntimeTimeRange: RuntimeTimeRange;
   SaveAutomationInput: SaveAutomationInput;
   SaveLocalKnowledgeNoteInput: SaveLocalKnowledgeNoteInput;
+  SaveLocalMcpServerInput: SaveLocalMcpServerInput;
+  SaveLocalMcpServerResult: SaveLocalMcpServerResult;
   SaveOpsPresetInput: SaveOpsPresetInput;
   SaveScenarioInput: SaveScenarioInput;
   SaveWorkflowTemplateInput: SaveWorkflowTemplateInput;
@@ -3792,6 +3886,16 @@ export interface DateTimeScalarConfig extends GraphQLScalarTypeConfig<ResolversT
   name: 'DateTime';
 }
 
+export type DeleteLocalMcpServerResultResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['DeleteLocalMcpServerResult'] = ResolversParentTypes['DeleteLocalMcpServerResult']> = {
+  id: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  message: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type DeleteLocalMcpServerResultRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['DeleteLocalMcpServerResult'] = ResolversParentTypes['DeleteLocalMcpServerResult']> = {
+  id?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  message?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
 export type DeliveryDirectoryStatResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['DeliveryDirectoryStat'] = ResolversParentTypes['DeliveryDirectoryStat']> = {
   added: OptArgsResolverFn<ResolversTypes['Int'], ParentType, ContextType>;
   directory: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
@@ -3878,6 +3982,60 @@ export type GitRepoProbeRelationResolvers<ContextType = CedarGraphQLContext, Par
   error?: RequiredResolverFn<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   resolvedPath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
   valid?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
+export type InstalledMcpKeyValueResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledMcpKeyValue'] = ResolversParentTypes['InstalledMcpKeyValue']> = {
+  key: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  maskedPreview: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  secret: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  value: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type InstalledMcpKeyValueRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledMcpKeyValue'] = ResolversParentTypes['InstalledMcpKeyValue']> = {
+  key?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  maskedPreview?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  secret?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  value?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type InstalledMcpServerResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledMcpServer'] = ResolversParentTypes['InstalledMcpServer']> = {
+  agent: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  args: OptArgsResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  command: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  configPath: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  cwd: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  editable: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  enabled: OptArgsResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  entryId: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  env: OptArgsResolverFn<Array<ResolversTypes['InstalledMcpKeyValue']>, ParentType, ContextType>;
+  headers: OptArgsResolverFn<Array<ResolversTypes['InstalledMcpKeyValue']>, ParentType, ContextType>;
+  id: OptArgsResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  name: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  source: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  timeoutMs: OptArgsResolverFn<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
+  transport: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  updatedAt: OptArgsResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+  url: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type InstalledMcpServerRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledMcpServer'] = ResolversParentTypes['InstalledMcpServer']> = {
+  agent?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  args?: RequiredResolverFn<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  command?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  configPath?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  cwd?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  editable?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  enabled?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType>;
+  entryId?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  env?: RequiredResolverFn<Array<ResolversTypes['InstalledMcpKeyValue']>, ParentType, ContextType>;
+  headers?: RequiredResolverFn<Array<ResolversTypes['InstalledMcpKeyValue']>, ParentType, ContextType>;
+  id?: RequiredResolverFn<ResolversTypes['ID'], ParentType, ContextType>;
+  name?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  source?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  timeoutMs?: RequiredResolverFn<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
+  transport?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  updatedAt?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+  url?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
 };
 
 export type InstalledPluginResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['InstalledPlugin'] = ResolversParentTypes['InstalledPlugin']> = {
@@ -4137,6 +4295,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   deleteCalendarEvent?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteCalendarEventArgs, 'id'>>;
   deleteCalendarTodo?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteCalendarTodoArgs, 'id'>>;
   deleteLocalKnowledgeNote?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteLocalKnowledgeNoteArgs, 'path'>>;
+  deleteLocalMcpServer?: Resolver<ResolversTypes['DeleteLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationdeleteLocalMcpServerArgs, 'id'>>;
   deleteOpsPreset?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteOpsPresetArgs, 'key'>>;
   deleteRemoteApp?: Resolver<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationdeleteRemoteAppArgs, 'id'>>;
   deleteScenario?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteScenarioArgs, 'id'>>;
@@ -4169,6 +4328,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   runWorkbenchCommand?: Resolver<ResolversTypes['WorkbenchCommandResult'], ParentType, ContextType, RequireFields<MutationrunWorkbenchCommandArgs, 'command'>>;
   saveAutomation?: Resolver<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationsaveAutomationArgs, 'input'>>;
   saveLocalKnowledgeNote?: Resolver<ResolversTypes['LocalKnowledgeNote'], ParentType, ContextType, RequireFields<MutationsaveLocalKnowledgeNoteArgs, 'input'>>;
+  saveLocalMcpServer?: Resolver<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationsaveLocalMcpServerArgs, 'input'>>;
   saveOpsPreset?: Resolver<ResolversTypes['OpsPreset'], ParentType, ContextType, RequireFields<MutationsaveOpsPresetArgs, 'input'>>;
   saveRagKnowledgeSource?: Resolver<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType, RequireFields<MutationsaveRagKnowledgeSourceArgs, 'input'>>;
   saveScenario?: Resolver<ResolversTypes['Scenario'], ParentType, ContextType, RequireFields<MutationsaveScenarioArgs, 'input'>>;
@@ -4179,6 +4339,7 @@ export type MutationResolvers<ContextType = CedarGraphQLContext, ParentType exte
   startWorkflow?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationstartWorkflowArgs, 'taskId' | 'version'>>;
   testRagKnowledgeSource?: Resolver<ResolversTypes['RagKnowledgeTest'], ParentType, ContextType, Partial<MutationtestRagKnowledgeSourceArgs>>;
   toggleAutomation?: Resolver<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationtoggleAutomationArgs, 'enabled' | 'id'>>;
+  toggleLocalMcpServer?: Resolver<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtoggleLocalMcpServerArgs, 'enabled' | 'id'>>;
   unarchiveTask?: Resolver<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationunarchiveTaskArgs, 'id'>>;
   updateCalendarEvent?: Resolver<ResolversTypes['LocalCalendarEvent'], ParentType, ContextType, RequireFields<MutationupdateCalendarEventArgs, 'input'>>;
   updateCalendarTodo?: Resolver<ResolversTypes['CalendarTodoItem'], ParentType, ContextType, RequireFields<MutationupdateCalendarTodoArgs, 'input'>>;
@@ -4222,6 +4383,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   deleteCalendarEvent?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteCalendarEventArgs, 'id'>>;
   deleteCalendarTodo?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteCalendarTodoArgs, 'id'>>;
   deleteLocalKnowledgeNote?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteLocalKnowledgeNoteArgs, 'path'>>;
+  deleteLocalMcpServer?: RequiredResolverFn<ResolversTypes['DeleteLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationdeleteLocalMcpServerArgs, 'id'>>;
   deleteOpsPreset?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteOpsPresetArgs, 'key'>>;
   deleteRemoteApp?: RequiredResolverFn<ResolversTypes['RemoteApp'], ParentType, ContextType, RequireFields<MutationdeleteRemoteAppArgs, 'id'>>;
   deleteScenario?: RequiredResolverFn<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationdeleteScenarioArgs, 'id'>>;
@@ -4254,6 +4416,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   runWorkbenchCommand?: RequiredResolverFn<ResolversTypes['WorkbenchCommandResult'], ParentType, ContextType, RequireFields<MutationrunWorkbenchCommandArgs, 'command'>>;
   saveAutomation?: RequiredResolverFn<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationsaveAutomationArgs, 'input'>>;
   saveLocalKnowledgeNote?: RequiredResolverFn<ResolversTypes['LocalKnowledgeNote'], ParentType, ContextType, RequireFields<MutationsaveLocalKnowledgeNoteArgs, 'input'>>;
+  saveLocalMcpServer?: RequiredResolverFn<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationsaveLocalMcpServerArgs, 'input'>>;
   saveOpsPreset?: RequiredResolverFn<ResolversTypes['OpsPreset'], ParentType, ContextType, RequireFields<MutationsaveOpsPresetArgs, 'input'>>;
   saveRagKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeSource'], ParentType, ContextType, RequireFields<MutationsaveRagKnowledgeSourceArgs, 'input'>>;
   saveScenario?: RequiredResolverFn<ResolversTypes['Scenario'], ParentType, ContextType, RequireFields<MutationsaveScenarioArgs, 'input'>>;
@@ -4264,6 +4427,7 @@ export type MutationRelationResolvers<ContextType = CedarGraphQLContext, ParentT
   startWorkflow?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationstartWorkflowArgs, 'taskId' | 'version'>>;
   testRagKnowledgeSource?: RequiredResolverFn<ResolversTypes['RagKnowledgeTest'], ParentType, ContextType, Partial<MutationtestRagKnowledgeSourceArgs>>;
   toggleAutomation?: RequiredResolverFn<ResolversTypes['AutomationItem'], ParentType, ContextType, RequireFields<MutationtoggleAutomationArgs, 'enabled' | 'id'>>;
+  toggleLocalMcpServer?: RequiredResolverFn<ResolversTypes['SaveLocalMcpServerResult'], ParentType, ContextType, RequireFields<MutationtoggleLocalMcpServerArgs, 'enabled' | 'id'>>;
   unarchiveTask?: RequiredResolverFn<ResolversTypes['Task'], ParentType, ContextType, RequireFields<MutationunarchiveTaskArgs, 'id'>>;
   updateCalendarEvent?: RequiredResolverFn<ResolversTypes['LocalCalendarEvent'], ParentType, ContextType, RequireFields<MutationupdateCalendarEventArgs, 'input'>>;
   updateCalendarTodo?: RequiredResolverFn<ResolversTypes['CalendarTodoItem'], ParentType, ContextType, RequireFields<MutationupdateCalendarTodoArgs, 'input'>>;
@@ -4328,6 +4492,7 @@ export type QueryResolvers<ContextType = CedarGraphQLContext, ParentType extends
   capabilityHealth?: OptArgsResolverFn<ResolversTypes['CapabilityHealth'], ParentType, ContextType>;
   cedar?: OptArgsResolverFn<Maybe<ResolversTypes['Cedar']>, ParentType, ContextType>;
   checkCalendarConflicts?: Resolver<Array<ResolversTypes['LocalCalendarEvent']>, ParentType, ContextType, RequireFields<QuerycheckCalendarConflictsArgs, 'endAt' | 'startAt'>>;
+  installedMcpServers?: OptArgsResolverFn<Array<ResolversTypes['InstalledMcpServer']>, ParentType, ContextType>;
   installedPlugins?: OptArgsResolverFn<Array<ResolversTypes['InstalledPlugin']>, ParentType, ContextType>;
   installedSkills?: OptArgsResolverFn<Array<ResolversTypes['InstalledSkill']>, ParentType, ContextType>;
   knowledgePublicationTargets?: Resolver<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
@@ -4389,6 +4554,7 @@ export type QueryRelationResolvers<ContextType = CedarGraphQLContext, ParentType
   capabilityHealth?: RequiredResolverFn<ResolversTypes['CapabilityHealth'], ParentType, ContextType>;
   cedar?: RequiredResolverFn<Maybe<ResolversTypes['Cedar']>, ParentType, ContextType>;
   checkCalendarConflicts?: RequiredResolverFn<Array<ResolversTypes['LocalCalendarEvent']>, ParentType, ContextType, RequireFields<QuerycheckCalendarConflictsArgs, 'endAt' | 'startAt'>>;
+  installedMcpServers?: RequiredResolverFn<Array<ResolversTypes['InstalledMcpServer']>, ParentType, ContextType>;
   installedPlugins?: RequiredResolverFn<Array<ResolversTypes['InstalledPlugin']>, ParentType, ContextType>;
   installedSkills?: RequiredResolverFn<Array<ResolversTypes['InstalledSkill']>, ParentType, ContextType>;
   knowledgePublicationTargets?: RequiredResolverFn<ResolversTypes['KnowledgePublicationTargets'], ParentType, ContextType, Partial<QueryknowledgePublicationTargetsArgs>>;
@@ -4738,6 +4904,16 @@ export type RuntimeHealthRelationResolvers<ContextType = CedarGraphQLContext, Pa
   database?: RequiredResolverFn<ResolversTypes['RuntimeComponentHealth'], ParentType, ContextType>;
   realtime?: RequiredResolverFn<ResolversTypes['RuntimeComponentHealth'], ParentType, ContextType>;
   serverTime?: RequiredResolverFn<ResolversTypes['DateTime'], ParentType, ContextType>;
+};
+
+export type SaveLocalMcpServerResultResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['SaveLocalMcpServerResult'] = ResolversParentTypes['SaveLocalMcpServerResult']> = {
+  message: OptArgsResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  server: OptArgsResolverFn<ResolversTypes['InstalledMcpServer'], ParentType, ContextType>;
+};
+
+export type SaveLocalMcpServerResultRelationResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['SaveLocalMcpServerResult'] = ResolversParentTypes['SaveLocalMcpServerResult']> = {
+  message?: RequiredResolverFn<ResolversTypes['String'], ParentType, ContextType>;
+  server?: RequiredResolverFn<ResolversTypes['InstalledMcpServer'], ParentType, ContextType>;
 };
 
 export type ScenarioResolvers<ContextType = CedarGraphQLContext, ParentType extends ResolversParentTypes['Scenario'] = ResolversParentTypes['Scenario']> = {
@@ -6313,12 +6489,15 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   Cedar: CedarResolvers<ContextType>;
   Date: GraphQLScalarType;
   DateTime: GraphQLScalarType;
+  DeleteLocalMcpServerResult: DeleteLocalMcpServerResultResolvers<ContextType>;
   DeliveryDirectoryStat: DeliveryDirectoryStatResolvers<ContextType>;
   DeliveryProjectStat: DeliveryProjectStatResolvers<ContextType>;
   DeliveryStat: DeliveryStatResolvers<ContextType>;
   File: GraphQLScalarType;
   FreeTimeSlot: FreeTimeSlotResolvers<ContextType>;
   GitRepoProbe: GitRepoProbeResolvers<ContextType>;
+  InstalledMcpKeyValue: InstalledMcpKeyValueResolvers<ContextType>;
+  InstalledMcpServer: InstalledMcpServerResolvers<ContextType>;
   InstalledPlugin: InstalledPluginResolvers<ContextType>;
   InstalledSkill: InstalledSkillResolvers<ContextType>;
   JSON: GraphQLScalarType;
@@ -6350,6 +6529,7 @@ export type Resolvers<ContextType = CedarGraphQLContext> = {
   RunbookRun: RunbookRunResolvers<ContextType>;
   RuntimeComponentHealth: RuntimeComponentHealthResolvers<ContextType>;
   RuntimeHealth: RuntimeHealthResolvers<ContextType>;
+  SaveLocalMcpServerResult: SaveLocalMcpServerResultResolvers<ContextType>;
   Scenario: ScenarioResolvers<ContextType>;
   ScenarioChainStep: ScenarioChainStepResolvers<ContextType>;
   ScenarioMessage: ScenarioMessageResolvers<ContextType>;

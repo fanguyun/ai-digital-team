@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Dropdown,
   Flex,
   Form,
   Input,
@@ -32,6 +33,10 @@ import {
 
 import { useMutation, useQuery } from '@cedarjs/web'
 
+import {
+  diagnoseFailure,
+  fallbackToolsFor,
+} from 'src/components/ActionCenter/failureDiagnosis'
 import AgentToolIcon, {
   formatToolLabel,
 } from 'src/components/AgentToolIcon/AgentToolIcon'
@@ -370,21 +375,24 @@ export default function AutomationWorkspacePanel({
     }
   }
 
-  const handleRunNow = async (item) => {
+  const handleRunNow = async (item, overrideTool = null) => {
     setNotice(null)
     setLastRunResult(null)
     setRunningId(item.id)
+    const runTool = overrideTool || item.tool
     try {
       const res = await runAutomationNow({
-        variables: { id: item.id, tool: item.tool },
+        variables: { id: item.id, tool: runTool },
       })
       const payload = res?.data?.runAutomationNow
       setLastRunResult(payload || null)
       setNotice({
         type: 'success',
-        text: item.editable
-          ? `已立即触发「${item.name}」`
-          : `已在 Flock 中只读试跑「${item.name}」`,
+        text: overrideTool
+          ? `已改用 ${formatToolLabel(overrideTool, true)} 试跑「${item.name}」`
+          : item.editable
+            ? `已立即触发「${item.name}」`
+            : `已在 Flock 中只读试跑「${item.name}」`,
       })
       await onRefresh?.()
     } catch (error) {
@@ -529,6 +537,11 @@ export default function AutomationWorkspacePanel({
                   color: 'default',
                 }
               : null
+            const failureDiagnosis =
+              item.alertKind === 'FAILED'
+                ? diagnoseFailure(item.alertMessage || '')
+                : null
+            const fallbackEngines = fallbackToolsFor(item.tool)
             const isExpanded = expandedPrompts.has(item.id)
             const promptText = String(item.prompt || '').trim()
             const hasLongPrompt =
@@ -557,6 +570,13 @@ export default function AutomationWorkspacePanel({
                         <Tag>{item.readOnly ? '只读' : '可写'}</Tag>
                         {runMeta && (
                           <Tag color={runMeta.color}>{runMeta.label}</Tag>
+                        )}
+                        {failureDiagnosis && (
+                          <Tooltip title={failureDiagnosis.hint}>
+                            <Tag color={failureDiagnosis.tone}>
+                              {failureDiagnosis.label}
+                            </Tag>
+                          </Tooltip>
                         )}
                       </div>
 
@@ -614,6 +634,24 @@ export default function AutomationWorkspacePanel({
                     >
                       {item.editable ? '立即运行' : '试跑'}
                     </Button>
+                    {item.alertKind === 'FAILED' &&
+                      fallbackEngines.length > 0 && (
+                        <Dropdown
+                          trigger={['click']}
+                          disabled={runningId === item.id}
+                          menu={{
+                            items: fallbackEngines.map((opt) => ({
+                              key: opt.value,
+                              label: `改用 ${opt.label} 试跑`,
+                            })),
+                            onClick: ({ key }) => void handleRunNow(item, key),
+                          }}
+                        >
+                          <Button size="small" disabled={runningId === item.id}>
+                            换引擎试跑
+                          </Button>
+                        </Dropdown>
+                      )}
                     {item.threadKey && (
                       <Button
                         size="small"

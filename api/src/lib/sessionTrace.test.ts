@@ -90,6 +90,57 @@ describe('injected user message detection', () => {
       false
     )
   })
+
+  it('detects system-reminder (closed and truncated) and runner meta user messages', () => {
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '<system-reminder>\nInstructions from: ~/.dsh/AGENTS.md\n</system-reminder>'
+      )
+    ).toBe(true)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '<system-reminder>\nThe following workspace instructions may be relevant...'
+      )
+    ).toBe(true)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        'Time sampled while preparing turn 1, step 1: 2026-12-30'
+      )
+    ).toBe(true)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '<environment_context>\ncwd\n</environment_context>'
+      )
+    ).toBe(true)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '<permissions instructions>sandbox</permissions instructions>'
+      )
+    ).toBe(true)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '帮我排查为什么会出现 <system-reminder> 标签'
+      )
+    ).toBe(false)
+    expect(
+      isInjectedUserMessage(
+        'user',
+        '看一下运行记录\n<system-reminder>\nThe following instructions are relevant\n</system-reminder>'
+      )
+    ).toBe(false)
+    expect(
+      isInjectedUserMessage(
+        'assistant',
+        '<system-reminder>\nInstructions\n</system-reminder>'
+      )
+    ).toBe(false)
+  })
 })
 
 describe('system reminder stripping', () => {

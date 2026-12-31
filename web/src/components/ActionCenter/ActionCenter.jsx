@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 
-import { Input, Modal, Segmented, Select } from 'antd'
+import { Dropdown, Input, Modal, Segmented, Select } from 'antd'
 import {
   Activity,
   AlertTriangle,
   Archive,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   DatabaseZap,
   EyeOff,
@@ -27,6 +28,7 @@ import {
   loadDismissedActionKeys,
   saveDismissedActionKeys,
 } from './actionItems'
+import { diagnoseFailure, fallbackToolsFor } from './failureDiagnosis'
 
 const APPROVE_PLAN = gql`
   mutation ActionCenterApprovePlan(
@@ -78,13 +80,22 @@ const ARCHIVE_TASKS = gql`
 `
 
 const RUN_AUTOMATION_NOW = gql`
-  mutation ActionCenterRunAutomation($id: ID!) {
-    runAutomationNow(id: $id) {
+  mutation ActionCenterRunAutomation($id: ID!, $tool: String) {
+    runAutomationNow(id: $id, tool: $tool) {
       taskId
       runId
       threadKey
       title
       tool
+    }
+  }
+`
+
+const DISPATCH_TASK = gql`
+  mutation ActionCenterDispatchTask($id: ID!, $tool: String) {
+    dispatchTask(id: $id, tool: $tool) {
+      id
+      status
     }
   }
 `
@@ -185,6 +196,7 @@ function ActionCenter({
   const [archiveTask] = useMutation(ARCHIVE_TASK)
   const [archiveTasks] = useMutation(ARCHIVE_TASKS)
   const [runAutomationNow] = useMutation(RUN_AUTOMATION_NOW)
+  const [dispatchTask] = useMutation(DISPATCH_TASK)
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
   const [reviewDialog, setReviewDialog] = useState({
@@ -284,12 +296,77 @@ function ActionCenter({
     )
   }
 
-  const handleRunAutomation = (item) => {
+  const handleRunAutomation = (item, overrideTool = null) => {
     if (!item.automationId) return
+    const nextLabel = overrideTool
+      ? TOOL_LABELS[overrideTool] || overrideTool
+      : null
     runAction(
       item,
-      () => runAutomationNow({ variables: { id: item.automationId } }),
-      item.automationEditable ? '已触发立即运行' : '已在 Flock 中发起试跑'
+      () =>
+        runAutomationNow({
+          variables: {
+            id: item.automationId,
+            ...(overrideTool ? { tool: overrideTool } : {}),
+          },
+        }),
+      nextLabel
+        ? `已改用 ${nextLabel} 发起重试`
+        : item.automationEditable
+          ? '已触发立即运行'
+          : '已在 Flock 中发起试跑'
+    )
+  }
+
+  const handleRetryTaskWithTool = (target, overrideTool) => {
+    if (!target?.taskId || !overrideTool) return
+    const nextLabel = TOOL_LABELS[overrideTool] || overrideTool
+    runAction(
+      target,
+      () =>
+        dispatchTask({
+          variables: { id: target.taskId, tool: overrideTool },
+        }),
+      `已改用 ${nextLabel} 重新派发任务`
+    )
+  }
+
+  const renderSwitchEngineRetry = (target, { onSelectTool, busy }) => {
+    const fallbacks = fallbackToolsFor(target?.tool)
+    if (!fallbacks.length) return null
+    const primary = fallbacks[0]
+    return (
+      <span key="switch-retry" className="action-retry-group">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onSelectTool(primary.value)}
+        >
+          {busy ? '派发中…' : `改用 ${primary.label} 重试`}
+        </button>
+        {fallbacks.length > 1 && (
+          <Dropdown
+            trigger={['click']}
+            disabled={busy}
+            menu={{
+              items: fallbacks.map((opt) => ({
+                key: opt.value,
+                label: `改用 ${opt.label} 重试`,
+              })),
+              onClick: ({ key }) => onSelectTool(key),
+            }}
+          >
+            <button
+              type="button"
+              className="action-retry-more"
+              aria-label="选择其他备用引擎重试"
+              disabled={busy}
+            >
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+          </Dropdown>
+        )}
+      </span>
     )
   }
 
@@ -440,6 +517,19 @@ function ActionCenter({
           {busy ? '派发中…' : item.automationEditable ? '立即运行' : '试跑重试'}
         </button>
       )
+      if (item.type === 'failed') {
+        const retryControl = renderSwitchEngineRetry(item, {
+          onSelectTool: (tool) => handleRunAutomation(item, tool),
+          busy,
+        })
+        if (retryControl) buttons.push(retryControl)
+      }
+    } else if (item.type === 'failed' && item.taskId) {
+      const retryControl = renderSwitchEngineRetry(item, {
+        onSelectTool: (tool) => handleRetryTaskWithTool(item, tool),
+        busy,
+      })
+      if (retryControl) buttons.push(retryControl)
     }
 
     return buttons
@@ -743,6 +833,10 @@ function ActionCenter({
           <section className="action-digest-list" aria-label="巡检简报">
             {filteredDigests.map((digest) => {
               const busy = pending === digest.id || pending === 'digests-all'
+              const diagnosis =
+                digest.status === 'FAILED'
+                  ? diagnoseFailure(digest.summary)
+                  : null
               const createdText = digest.createdAt
                 ? new Intl.DateTimeFormat('zh-CN', {
                     month: '2-digit',
@@ -773,12 +867,22 @@ function ActionCenter({
                     <span className="action-project">
                       {DIGEST_STATUS_LABEL[digest.status] || digest.status}
                     </span>
+                    {diagnosis && (
+                      <span
+                        className={`action-diagnosis-tag is-${diagnosis.tone}`}
+                      >
+                        {diagnosis.label}
+                      </span>
+                    )}
                     {createdText && (
                       <time className="action-digest-time">{createdText}</time>
                     )}
                   </div>
                   <h2>{digest.title}</h2>
                   <p>{digest.summary}</p>
+                  {diagnosis && (
+                    <p className="action-diagnosis-hint">{diagnosis.hint}</p>
+                  )}
                   <div className="action-digest-actions">
                     <button
                       type="button"
@@ -787,6 +891,13 @@ function ActionCenter({
                       <MessageSquare size={13} aria-hidden="true" />
                       进入场景追问
                     </button>
+                    {digest.status === 'FAILED' &&
+                      digest.taskId &&
+                      renderSwitchEngineRetry(digest, {
+                        onSelectTool: (tool) =>
+                          handleRetryTaskWithTool(digest, tool),
+                        busy,
+                      })}
                     {digest.latestRunId && (
                       <button
                         type="button"
@@ -838,6 +949,8 @@ function ActionCenter({
           {items.map((item) => {
             const meta = TYPE_META[item.type]
             const Icon = meta.icon
+            const diagnosis =
+              item.type === 'failed' ? diagnoseFailure(item.description) : null
             return (
               <article
                 className={`action-card priority-${item.priority}`}
@@ -851,6 +964,13 @@ function ActionCenter({
                     <span className={`action-type type-${item.type}`}>
                       {meta.label}
                     </span>
+                    {diagnosis && (
+                      <span
+                        className={`action-diagnosis-tag is-${diagnosis.tone}`}
+                      >
+                        {diagnosis.label}
+                      </span>
+                    )}
                     <span className="action-agent">{item.agent}</span>
                     {item.tool && (
                       <span className="action-project">
@@ -863,6 +983,9 @@ function ActionCenter({
                   </div>
                   <h2>{item.title}</h2>
                   <p>{item.description}</p>
+                  {diagnosis && (
+                    <p className="action-diagnosis-hint">{diagnosis.hint}</p>
+                  )}
                 </div>
                 <div className="action-card-side">
                   <span>{item.meta}</span>

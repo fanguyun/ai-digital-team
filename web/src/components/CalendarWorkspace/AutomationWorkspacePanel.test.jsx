@@ -341,4 +341,40 @@ describe('AutomationWorkspacePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看原始线程' }))
     expect(mocks.onOpenRun).toHaveBeenCalledWith('run-codex-1')
   })
+
+  it('shows failure diagnosis tag and allows switching fallback engine for failed automation', async () => {
+    const mocks = setup()
+    const failedAutomation = {
+      ...sampleAutomations[1],
+      id: 'dsh:weather',
+      source: 'deepseek-harness',
+      name: '深圳天气提醒',
+      tool: 'deepseek-harness',
+      lastRunStatus: 'FAILED',
+      alertKind: 'FAILED',
+      alertMessage:
+        'server_error: PackyCodeALL: 该令牌额度已用尽 RemainQuota = -59857 (HTTP 401, packy_api_error)',
+    }
+
+    render(
+      <AutomationWorkspacePanel
+        automations={[failedAutomation]}
+        projects={[{ id: 'proj-1', name: '个人数字团队' }]}
+        agents={[{ slug: 'main-agent', name: '数字总经理' }]}
+        onRefresh={mocks.onRefresh}
+        onOpenRun={mocks.onOpenRun}
+      />
+    )
+
+    expect(screen.getByText('额度已用尽')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '换引擎试跑' }))
+    const option = await screen.findByText('改用 Codex 试跑')
+    fireEvent.click(option)
+
+    await waitFor(() => {
+      expect(mocks.runAutomationNow).toHaveBeenCalledWith({
+        variables: { id: 'dsh:weather', tool: 'codex' },
+      })
+    })
+  })
 })

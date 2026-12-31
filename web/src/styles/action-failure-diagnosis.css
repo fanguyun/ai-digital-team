@@ -1,0 +1,62 @@
+.action-diagnosis-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.action-diagnosis-tag.is-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
+}
+
+.action-diagnosis-tag.is-warning {
+  color: var(--warning-strong);
+  background: var(--warning-soft);
+  border-color: var(--warning-line);
+}
+
+.action-diagnosis-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.action-retry-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.action-retry-group > button {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--foreground);
+}
+
+.action-retry-group > button:hover:not(:disabled) {
+  background: var(--hover-surface);
+  color: var(--foreground);
+}
+
+.action-retry-group > .action-retry-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border-left: 1px solid var(--border);
+}

@@ -60,6 +60,7 @@ import QuickLauncher from 'src/components/QuickLauncher/QuickLauncher'
 import RemoteApps from 'src/components/RemoteApps/RemoteApps'
 import RoleEvaluationHistory from 'src/components/RoleEvaluationHistory/RoleEvaluationHistory'
 import ScenarioWorkspace from 'src/components/ScenarioWorkspace/ScenarioWorkspace'
+import SidebarAgentDock from 'src/components/SidebarAgentDock/SidebarAgentDock'
 import SkillMarket from 'src/components/SkillMarket/SkillMarket'
 import TaskBoard from 'src/components/TaskBoard/TaskBoard'
 import TaskPulse from 'src/components/TaskPulse/TaskPulse'
@@ -702,13 +703,16 @@ function WorkspaceApp() {
     [evaluationToolsData]
   )
 
+  const dockRuns = useMemo(
+    () => actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || [],
+    [actionCenterData?.taskRuns?.edges]
+  )
+
   const liveRuns = useMemo(() => {
-    const nodes =
-      actionCenterData?.taskRuns?.edges?.map((edge) => edge.node) || []
-    return nodes.filter(
+    return dockRuns.filter(
       (run) => run.status === 'RUNNING' || run.status === 'QUEUED'
     )
-  }, [actionCenterData?.taskRuns?.edges])
+  }, [dockRuns])
 
   const [dismissedActionKeys, setDismissedActionKeys] = useState(() =>
     loadDismissedActionKeys()
@@ -1316,11 +1320,11 @@ function WorkspaceApp() {
             type="button"
             className={`nav-item ${workspaceView === 'market' ? 'active' : ''}`}
             aria-current={workspaceView === 'market' ? 'page' : undefined}
-            title="插件与 Skill"
+            title="插件、Skill 与 MCP"
             onClick={() => navigateView('market')}
           >
             <Store size={16} aria-hidden="true" />
-            <span className="nav-label">插件与 Skill</span>
+            <span className="nav-label">插件、Skill 与 MCP</span>
           </button>
           <button
             type="button"
@@ -1344,6 +1348,15 @@ function WorkspaceApp() {
             <span className="nav-label">设置与健康</span>
           </button>
         </nav>
+        <SidebarAgentDock
+          runs={dockRuns}
+          collapsed={sidebarCollapsed}
+          onOpenRun={(runId) => {
+            setRunOpenId(runId)
+            navigateView('runs')
+          }}
+          onOpenRuns={() => navigateView('runs')}
+        />
         <div className="sidebar-footer">
           <div className="profile" title={user?.username || 'Fan'}>
             <div className="avatar" aria-hidden="true">

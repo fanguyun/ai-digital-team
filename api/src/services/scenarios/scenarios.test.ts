@@ -67,48 +67,49 @@ jest.mock('src/lib/workflowRuntime', () => ({
 }))
 
 jest.mock('src/lib/roleEvaluationSessions', () => ({
+  ...jest.requireActual('src/lib/roleEvaluationSessions'),
   readThreadMessages: jest.fn(async () => []),
   sessionIdFromLog: jest.fn(() => null),
 }))
 
-jest.mock('src/lib/sessionTrace', () => ({
-  parseSessionReference: jest.fn((ref: string | null | undefined) => {
-    if (!ref) return { sessionId: '' }
-    const parts = ref.split(':')
-    if (parts[0] === 'codex-task' && parts[1]) {
-      return { sessionId: parts[1], platform: 'codex' }
-    }
-    if (parts[0] === 'dsh-task' && parts[1]) {
-      return { sessionId: parts[1], platform: 'dsh' }
-    }
-    if (parts[0] === 'agy-task' && parts[1]) {
-      return { sessionId: parts[1], platform: 'antigravity' }
-    }
-    if (parts[0] === 'task' && parts.length >= 3) {
-      return { sessionId: parts.slice(2).join(':') }
-    }
-    return { sessionId: '' }
-  }),
-  isInjectedUserMessage: jest.fn(
-    (role: string, content: string) =>
-      role === 'user' && /^#\s*AGENTS\.md instructions/.test(content)
-  ),
-  readSessionTurnTrace: jest.fn(async () => ({
-    source: 'codex',
-    messages: [],
-    tools: [
-      {
-        name: 'read_file',
-        detail: 'api/src/index.ts',
-        result: '',
-        resultTruncated: false,
-        redacted: false,
-        createdAt: new Date(),
-      },
-    ],
-    truncated: false,
-  })),
-}))
+jest.mock('src/lib/sessionTrace', () => {
+  const actual = jest.requireActual('src/lib/sessionTrace')
+  return {
+    ...actual,
+    parseSessionReference: jest.fn((ref: string | null | undefined) => {
+      if (!ref) return { sessionId: '' }
+      const parts = ref.split(':')
+      if (parts[0] === 'codex-task' && parts[1]) {
+        return { sessionId: parts[1], platform: 'codex' }
+      }
+      if (parts[0] === 'dsh-task' && parts[1]) {
+        return { sessionId: parts[1], platform: 'dsh' }
+      }
+      if (parts[0] === 'agy-task' && parts[1]) {
+        return { sessionId: parts[1], platform: 'antigravity' }
+      }
+      if (parts[0] === 'task' && parts.length >= 3) {
+        return { sessionId: parts.slice(2).join(':') }
+      }
+      return { sessionId: '' }
+    }),
+    readSessionTurnTrace: jest.fn(async () => ({
+      source: 'codex',
+      messages: [],
+      tools: [
+        {
+          name: 'read_file',
+          detail: 'api/src/index.ts',
+          result: '',
+          resultTruncated: false,
+          redacted: false,
+          createdAt: new Date(),
+        },
+      ],
+      truncated: false,
+    })),
+  }
+})
 
 import fs from 'node:fs'
 
@@ -557,6 +558,109 @@ describe('scenarios service', () => {
     const second = await scenarioThread({ threadKey: 'scenario:main-chat' })
     expect(db.scenarioMessage.create).toHaveBeenCalledTimes(2)
     expect(second.messages).toHaveLength(first.messages.length)
+  })
+
+  it('skips DSH system-reminder messages on sync and hides legacy synced reminders on read', async () => {
+    const store = [
+      {
+        id: 'm-1',
+        threadKey: 'scenario:main-chat',
+        scenarioId: 'sc-1',
+        role: 'user',
+        content: '测试',
+        taskId: 'task-dsh',
+        runbookRunId: null,
+        metaJson: '{"tool":"deepseek-harness","agentSlug":"main-agent"}',
+        createdAt: new Date('2026-12-30T03:00:00Z'),
+      },
+      {
+        id: 'm-legacy-junk',
+        threadKey: 'scenario:main-chat',
+        scenarioId: 'sc-1',
+        role: 'user',
+        content:
+          '<system-reminder>\nThe following workspace instructions may be relevant...',
+        taskId: 'task-dsh',
+        runbookRunId: null,
+        metaJson:
+          '{"tool":"deepseek-harness","agentSlug":"main-agent","source":"synced:deepseek-harness","syncKey":"legacy-1"}',
+        createdAt: new Date('2026-12-30T03:00:02Z'),
+      },
+      {
+        id: 'm-legacy-valid',
+        threadKey: 'scenario:main-chat',
+        scenarioId: 'sc-1',
+        role: 'assistant',
+        content: '这是一条正常的同步回复',
+        taskId: 'task-dsh',
+        runbookRunId: null,
+        metaJson:
+          '{"tool":"deepseek-harness","agentSlug":"main-agent","source":"synced:deepseek-harness","syncKey":"legacy-2"}',
+        createdAt: new Date('2026-12-30T03:00:03Z'),
+      },
+    ]
+
+    ;(db.scenario.findUnique as jest.Mock).mockResolvedValue(makeScenarioRow())
+    ;(db.scenarioMessage.findMany as jest.Mock).mockImplementation(async () =>
+      [...store].reverse()
+    )
+    ;(db.scenarioMessage.create as jest.Mock).mockClear()
+    ;(db.task.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'task-dsh',
+        title: '测试',
+        status: 'FAILED',
+        agentSlug: 'main-agent',
+        readOnly: true,
+        mode: 'auto',
+        projectId: null,
+        planPath: null,
+        updatedAt: new Date('2026-12-30T03:01:00Z'),
+        project: null,
+        workflow: null,
+        artifacts: [],
+        runs: [
+          {
+            id: 'run-dsh',
+            platform: 'deepseek-harness',
+            status: 'FAILED',
+            summary: '401 quota error',
+            logPath: null,
+            externalReference: 'dsh-task:session-dsh-1:1',
+          },
+        ],
+      },
+    ])
+    ;(readThreadMessages as jest.Mock).mockResolvedValue([
+      {
+        role: 'user',
+        content: 'My request: 测试',
+        createdAt: new Date('2026-12-30T03:00:00Z'),
+      },
+      {
+        role: 'user',
+        content:
+          '<system-reminder>\nInstructions from: ~/.dsh/AGENTS.md\n</system-reminder>',
+        createdAt: new Date('2026-12-30T03:00:01Z'),
+      },
+      {
+        role: 'user',
+        content: '<system-reminder>\nTruncated workspace instructions...',
+        createdAt: new Date('2026-12-30T03:00:02Z'),
+      },
+      {
+        role: 'assistant',
+        content: '不应被误判为外部回合的回复',
+        createdAt: new Date('2026-12-30T03:00:03Z'),
+      },
+    ])
+
+    const thread = await scenarioThread({ threadKey: 'scenario:main-chat' })
+    expect(db.scenarioMessage.create).not.toHaveBeenCalled()
+    expect(thread.messages.map((m) => m.content)).toEqual([
+      '测试',
+      '这是一条正常的同步回复',
+    ])
   })
 
   it('renders template placeholders and appends unreferenced parameter values', () => {

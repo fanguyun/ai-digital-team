@@ -36,13 +36,28 @@ export const dshWorkspaceDir = (projectRoot: string) =>
 const uuidPattern =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-const textOf = (value: unknown): string => {
+const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+
+/** 剥离运行器注入的 <system-reminder>...</system-reminder> 块 */
+export const stripSystemReminders = (text: string) =>
+  text.replace(SYSTEM_REMINDER_RE, '').trim()
+
+const textOf = (
+  value: unknown,
+  options?: { skipReasoning?: boolean }
+): string => {
   if (typeof value === 'string') return value
   if (Array.isArray(value)) {
     return value
       .map((item) => {
         if (typeof item === 'string') return item
         if (item && typeof item === 'object' && 'text' in item) {
+          if (
+            options?.skipReasoning &&
+            (item as { type?: unknown }).type === 'reasoning'
+          ) {
+            return ''
+          }
           const text = (item as { text?: unknown }).text
           return typeof text === 'string' ? text : ''
         }
@@ -261,7 +276,11 @@ const readCodexThread = async (
       if (payload.type !== 'message') continue
       const role = payload.role
       if (role !== 'user' && role !== 'assistant') continue
-      const text = clip(textOf(payload.content).trim(), messageChars)
+      const extracted =
+        role === 'user'
+          ? stripSystemReminders(textOf(payload.content))
+          : textOf(payload.content).trim()
+      const text = clip(extracted, messageChars)
       if (!text) continue
       const timestamp =
         typeof record.timestamp === 'string'
@@ -311,7 +330,11 @@ const readDshThread = async (
         ? ((data.message as { content?: unknown } | undefined)?.content ??
           data.content)
         : data.content
-    const text = clip(textOf(content).trim(), messageChars)
+    const extracted =
+      type === 'assistant/message'
+        ? textOf(content, { skipReasoning: true }).trim()
+        : stripSystemReminders(textOf(content))
+    const text = clip(extracted, messageChars)
     if (!text) continue
     const stamp = recordTime(record)
     messages.push({

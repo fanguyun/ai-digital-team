@@ -433,6 +433,12 @@ export type DelegateCalendarItemInput = {
   tool: Scalars['String']['input'];
 };
 
+export type DeleteLocalMcpServerResult = {
+  __typename?: 'DeleteLocalMcpServerResult';
+  id: Scalars['ID']['output'];
+  message: Scalars['String']['output'];
+};
+
 export type DeliveryDirectoryStat = {
   __typename?: 'DeliveryDirectoryStat';
   added: Scalars['Int']['output'];
@@ -483,6 +489,35 @@ export type GitRepoProbe = {
   error?: Maybe<Scalars['String']['output']>;
   resolvedPath: Scalars['String']['output'];
   valid: Scalars['Boolean']['output'];
+};
+
+export type InstalledMcpKeyValue = {
+  __typename?: 'InstalledMcpKeyValue';
+  key: Scalars['String']['output'];
+  maskedPreview: Scalars['String']['output'];
+  secret: Scalars['Boolean']['output'];
+  value: Scalars['String']['output'];
+};
+
+export type InstalledMcpServer = {
+  __typename?: 'InstalledMcpServer';
+  agent: Scalars['String']['output'];
+  args: Array<Scalars['String']['output']>;
+  command: Scalars['String']['output'];
+  configPath: Scalars['String']['output'];
+  cwd: Scalars['String']['output'];
+  editable: Scalars['Boolean']['output'];
+  enabled: Scalars['Boolean']['output'];
+  entryId: Scalars['String']['output'];
+  env: Array<InstalledMcpKeyValue>;
+  headers: Array<InstalledMcpKeyValue>;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  timeoutMs?: Maybe<Scalars['Int']['output']>;
+  transport: Scalars['String']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+  url: Scalars['String']['output'];
 };
 
 export type InstalledPlugin = {
@@ -603,6 +638,12 @@ export type LocalKnowledgeNote = {
   title: Scalars['String']['output'];
 };
 
+export type McpKeyValueInput = {
+  keepExistingSecret?: InputMaybe<Scalars['Boolean']['input']>;
+  key: Scalars['String']['input'];
+  value?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type Mutation = {
   __typename?: 'Mutation';
   addTaskArtifact: Task;
@@ -635,6 +676,7 @@ export type Mutation = {
   deleteCalendarEvent: Scalars['Boolean']['output'];
   deleteCalendarTodo: Scalars['Boolean']['output'];
   deleteLocalKnowledgeNote: Scalars['Boolean']['output'];
+  deleteLocalMcpServer: DeleteLocalMcpServerResult;
   deleteOpsPreset: Scalars['Boolean']['output'];
   deleteRemoteApp: RemoteApp;
   deleteScenario: Scalars['Boolean']['output'];
@@ -670,6 +712,7 @@ export type Mutation = {
   runWorkbenchCommand: WorkbenchCommandResult;
   saveAutomation: AutomationItem;
   saveLocalKnowledgeNote: LocalKnowledgeNote;
+  saveLocalMcpServer: SaveLocalMcpServerResult;
   saveOpsPreset: OpsPreset;
   saveRagKnowledgeSource: RagKnowledgeSource;
   saveScenario: Scenario;
@@ -681,6 +724,7 @@ export type Mutation = {
   /** ad-hoc 令牌仅用于尚未保存的新令牌；地址固定取已保存配置 */
   testRagKnowledgeSource: RagKnowledgeTest;
   toggleAutomation: AutomationItem;
+  toggleLocalMcpServer: SaveLocalMcpServerResult;
   unarchiveTask: Task;
   updateCalendarEvent: LocalCalendarEvent;
   updateCalendarTodo: CalendarTodoItem;
@@ -851,6 +895,11 @@ export type MutationdeleteCalendarTodoArgs = {
 
 export type MutationdeleteLocalKnowledgeNoteArgs = {
   path: Scalars['String']['input'];
+};
+
+
+export type MutationdeleteLocalMcpServerArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -1027,6 +1076,11 @@ export type MutationsaveLocalKnowledgeNoteArgs = {
 };
 
 
+export type MutationsaveLocalMcpServerArgs = {
+  input: SaveLocalMcpServerInput;
+};
+
+
 export type MutationsaveOpsPresetArgs = {
   input: SaveOpsPresetInput;
 };
@@ -1079,6 +1133,12 @@ export type MutationtestRagKnowledgeSourceArgs = {
 
 
 export type MutationtoggleAutomationArgs = {
+  enabled: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationtoggleLocalMcpServerArgs = {
   enabled: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
 };
@@ -1200,6 +1260,7 @@ export type Query = {
   /** Fetches the Cedar root schema. */
   cedar?: Maybe<Cedar>;
   checkCalendarConflicts: Array<LocalCalendarEvent>;
+  installedMcpServers: Array<InstalledMcpServer>;
   installedPlugins: Array<InstalledPlugin>;
   installedSkills: Array<InstalledSkill>;
   knowledgePublicationTargets: KnowledgePublicationTargets;
@@ -1757,6 +1818,27 @@ export type SaveLocalKnowledgeNoteInput = {
   sourceType?: InputMaybe<Scalars['String']['input']>;
   tags?: InputMaybe<Array<Scalars['String']['input']>>;
   title: Scalars['String']['input'];
+};
+
+export type SaveLocalMcpServerInput = {
+  agent: Scalars['String']['input'];
+  args?: InputMaybe<Array<Scalars['String']['input']>>;
+  command?: InputMaybe<Scalars['String']['input']>;
+  cwd?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  env?: InputMaybe<Array<McpKeyValueInput>>;
+  headers?: InputMaybe<Array<McpKeyValueInput>>;
+  id?: InputMaybe<Scalars['ID']['input']>;
+  name: Scalars['String']['input'];
+  timeoutMs?: InputMaybe<Scalars['Int']['input']>;
+  transport: Scalars['String']['input'];
+  url?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SaveLocalMcpServerResult = {
+  __typename?: 'SaveLocalMcpServerResult';
+  message: Scalars['String']['output'];
+  server: InstalledMcpServer;
 };
 
 export type SaveOpsPresetInput = {
@@ -2839,10 +2921,19 @@ export type ActionCenterArchiveTasks = { __typename?: 'Mutation', archiveTasks: 
 
 export type ActionCenterRunAutomationVariables = Exact<{
   id: Scalars['ID']['input'];
+  tool?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 
 export type ActionCenterRunAutomation = { __typename?: 'Mutation', runAutomationNow: { __typename?: 'RunAutomationResult', taskId?: string | null, runId?: string | null, threadKey: string, title: string, tool: string } };
+
+export type ActionCenterDispatchTaskVariables = Exact<{
+  id: Scalars['ID']['input'];
+  tool?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type ActionCenterDispatchTask = { __typename?: 'Mutation', dispatchTask: { __typename?: 'Task', id: string, status: string } };
 
 export type AutomationOutputsVariables = Exact<{
   id: Scalars['ID']['input'];
@@ -3455,10 +3546,32 @@ export type ComposerInstalledSkillsVariables = Exact<{ [key: string]: never; }>;
 
 export type ComposerInstalledSkills = { __typename?: 'Query', installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, description: string, tags: Array<string>, path: string, codexEnabled: boolean, dshEnabled: boolean, agyEnabled: boolean }> };
 
+export type SaveLocalMcpServerVariables = Exact<{
+  input: SaveLocalMcpServerInput;
+}>;
+
+
+export type SaveLocalMcpServer = { __typename?: 'Mutation', saveLocalMcpServer: { __typename?: 'SaveLocalMcpServerResult', message: string, server: { __typename?: 'InstalledMcpServer', id: string, name: string, entryId: string, agent: string, source: string, editable: boolean, enabled: boolean, transport: string, command: string, args: Array<string>, cwd: string, url: string, timeoutMs?: number | null, configPath: string, updatedAt: string, env: Array<{ __typename?: 'InstalledMcpKeyValue', key: string, value: string, secret: boolean, maskedPreview: string }>, headers: Array<{ __typename?: 'InstalledMcpKeyValue', key: string, value: string, secret: boolean, maskedPreview: string }> } } };
+
+export type ToggleLocalMcpServerVariables = Exact<{
+  id: Scalars['ID']['input'];
+  enabled: Scalars['Boolean']['input'];
+}>;
+
+
+export type ToggleLocalMcpServer = { __typename?: 'Mutation', toggleLocalMcpServer: { __typename?: 'SaveLocalMcpServerResult', message: string, server: { __typename?: 'InstalledMcpServer', id: string, enabled: boolean } } };
+
+export type DeleteLocalMcpServerVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type DeleteLocalMcpServer = { __typename?: 'Mutation', deleteLocalMcpServer: { __typename?: 'DeleteLocalMcpServerResult', id: string, message: string } };
+
 export type InstalledCapabilitiesVariables = Exact<{ [key: string]: never; }>;
 
 
-export type InstalledCapabilities = { __typename?: 'Query', installedPlugins: Array<{ __typename?: 'InstalledPlugin', id: string, name: string, displayName: string, agent: string, enabled: boolean, version: string, source: string, description: string, tags: Array<string>, path: string, capabilities: Array<string>, skillNames: Array<string>, readme: string, updatedAt: string }>, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, description: string, source: string, tags: Array<string>, path: string, updatedAt: string, updatable: boolean, body: string, codexEnabled: boolean, dshEnabled: boolean, agyEnabled: boolean }> };
+export type InstalledCapabilities = { __typename?: 'Query', installedPlugins: Array<{ __typename?: 'InstalledPlugin', id: string, name: string, displayName: string, agent: string, enabled: boolean, version: string, source: string, description: string, tags: Array<string>, path: string, capabilities: Array<string>, skillNames: Array<string>, readme: string, updatedAt: string }>, installedSkills: Array<{ __typename?: 'InstalledSkill', id: string, name: string, description: string, source: string, tags: Array<string>, path: string, updatedAt: string, updatable: boolean, body: string, codexEnabled: boolean, dshEnabled: boolean, agyEnabled: boolean }>, installedMcpServers: Array<{ __typename?: 'InstalledMcpServer', id: string, name: string, entryId: string, agent: string, source: string, editable: boolean, enabled: boolean, transport: string, command: string, args: Array<string>, cwd: string, url: string, timeoutMs?: number | null, configPath: string, updatedAt: string, env: Array<{ __typename?: 'InstalledMcpKeyValue', key: string, value: string, secret: boolean, maskedPreview: string }>, headers: Array<{ __typename?: 'InstalledMcpKeyValue', key: string, value: string, secret: boolean, maskedPreview: string }> }> };
 
 export type UpdateInstalledSkillVariables = Exact<{
   id: Scalars['ID']['input'];

@@ -105,10 +105,19 @@ describe('inline actions', () => {
     const refresh = jest.fn().mockResolvedValue({ data: {} })
     const archive = jest.fn().mockResolvedValue({ data: {} })
     const archiveMany = jest.fn().mockResolvedValue({ data: {} })
-    // 组件按固定顺序调用五次 useMutation：执行方案 / 验收 / 刷新运行 / 归档 / 批量归档；
+    // 组件按固定顺序调用七次 useMutation：执行方案 / 验收 / 刷新运行 / 归档 / 批量归档 / 立即运行自动化 / 重新派发任务；
     // 用取模而不是一次性的队列，避免 StrictMode 二次渲染把顺序打乱
     const runAutomation = jest.fn().mockResolvedValue({ data: {} })
-    const order = [plan, review, refresh, archive, archiveMany, runAutomation]
+    const dispatchTask = jest.fn().mockResolvedValue({ data: {} })
+    const order = [
+      plan,
+      review,
+      refresh,
+      archive,
+      archiveMany,
+      runAutomation,
+      dispatchTask,
+    ]
     let index = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
@@ -116,7 +125,15 @@ describe('inline actions', () => {
       index += 1
       return [mutation, {}]
     })
-    return { plan, review, refresh, archive, archiveMany, runAutomation }
+    return {
+      plan,
+      review,
+      refresh,
+      archive,
+      archiveMany,
+      runAutomation,
+      dispatchTask,
+    }
   }
 
   const task = (overrides) => ({
@@ -382,7 +399,7 @@ describe('inline actions', () => {
     let callIdx = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
-      const idx = callIdx % 6
+      const idx = callIdx % 7
       callIdx += 1
       if (idx === 3) return [archiveFn, {}]
       if (idx === 4) return [archiveManyFn, {}]
@@ -585,7 +602,7 @@ describe('inline actions', () => {
     let callIdx = 0
     useMutation.mockReset()
     useMutation.mockImplementation(() => {
-      const idx = callIdx % 6
+      const idx = callIdx % 7
       callIdx += 1
       if (idx === 5) return [runAutoFn, {}]
       return [jest.fn().mockResolvedValue({ data: {} }), {}]
@@ -637,6 +654,82 @@ describe('inline actions', () => {
     fireEvent.click(viewBtns[0])
     expect(onNavigate).toHaveBeenCalledWith('calendar', {
       automationId: 'codex:daily-brief',
+    })
+  })
+
+  it('为失败的自动化与任务提供智能归因标签和一键切换备用引擎重试', async () => {
+    const { runAutomation, dispatchTask } = mockMutations()
+    const quotaError =
+      'server_error: PackyCodeALL: [sk-1Gmx***cD8q] 该令牌额度已用尽 !token.UnlimitedQuota && token.RemainQuota = -59857 (HTTP 401, packy_api_error)'
+    const model = buildActionCenterModel({
+      now: new Date('2026-12-30T04:00:00Z'),
+      automations: [
+        {
+          id: 'dsh:weather',
+          name: '深圳天气提醒',
+          editable: false,
+          enabled: true,
+          tool: 'deepseek-harness',
+          alertKind: 'FAILED',
+          alertMessage: quotaError,
+          expectedLastRunAt: '2026-12-30T00:30:00Z',
+          schedule: { summary: '每天 07:30' },
+        },
+      ],
+      tasks: [
+        task({
+          id: 'task-dsh-fail',
+          title: 'DSH 失败任务',
+          status: 'FAILED',
+          runs: [{ summary: quotaError, platform: 'deepseek-harness' }],
+        }),
+      ],
+    })
+
+    const digests = [
+      {
+        id: 'digest-fail',
+        taskId: 'task-digest-fail',
+        threadKey: 'thread:dsh-digest',
+        scenarioName: '定时巡检',
+        actionLabel: '定时巡检',
+        title: '晨间巡检简报',
+        summary: quotaError,
+        tool: 'deepseek-harness',
+        status: 'FAILED',
+        createdAt: '2026-12-30T00:30:00Z',
+      },
+    ]
+
+    render(
+      <ActionCenter model={model} digests={digests} onNavigate={() => {}} />
+    )
+
+    expect(screen.getAllByText('额度已用尽')).toHaveLength(2)
+    const retryButtons = screen.getAllByRole('button', {
+      name: '改用 Codex 重试',
+    })
+    fireEvent.click(retryButtons[0])
+    await waitFor(() => {
+      expect(runAutomation).toHaveBeenCalledWith({
+        variables: { id: 'dsh:weather', tool: 'codex' },
+      })
+    })
+
+    fireEvent.click(retryButtons[1])
+    await waitFor(() => {
+      expect(dispatchTask).toHaveBeenCalledWith({
+        variables: { id: 'task-dsh-fail', tool: 'codex' },
+      })
+    })
+
+    fireEvent.click(screen.getByText('巡检简报 (1)'))
+    expect(screen.getByText('额度已用尽')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '改用 Codex 重试' }))
+    await waitFor(() => {
+      expect(dispatchTask).toHaveBeenCalledWith({
+        variables: { id: 'task-digest-fail', tool: 'codex' },
+      })
     })
   })
 })

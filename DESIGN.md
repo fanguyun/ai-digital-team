@@ -116,9 +116,13 @@
   --primary-foreground: #fafafa;
 
   --secondary: #f5f5f5;
+  --hover-surface: #eaeaea;
   --muted: #f5f5f5;
   --muted-foreground: #696969;
-  --accent: #f5f5f5;
+  --accent: #171717;
+  --on-accent: #fafafa;
+  --accent-soft: #f5f5f5;
+  --accent-line: #d4d4d4;
 
   --border: #e5e5e5;
   --focus-ring: #2563eb;
@@ -146,9 +150,13 @@
   --primary-foreground: #171717;
 
   --secondary: #262626;
+  --hover-surface: #333333;
   --muted: #262626;
   --muted-foreground: #acacac;
-  --accent: #404040;
+  --accent: #e5e5e5;
+  --on-accent: #171717;
+  --accent-soft: #262626;
+  --accent-line: #404040;
 
   --border: rgba(255, 255, 255, 0.07);
   --focus-ring: #60a5fa;
@@ -162,6 +170,11 @@
 
 ### 2.4 色彩使用规则
 
+- **语义分层（避免对比度回归）**：
+  - `--accent` / `--on-accent`：主强调色与强调色上的反色文字（实心主按钮、状态指示、聚焦边框）；
+  - `--hover-surface`：所有次按钮、列表、菜单项的统一中性悬浮底色；
+  - `--accent-soft` / `--accent-line`：带主题倾向的浅底选中态与边框；
+  - **严禁**将 `--accent`、`--primary` 或 `--inverse` 单独用作普通按钮/列表/菜单的 `:hover` 背景，统一使用 `--hover-surface` 或 `--accent-soft`。
 - 使用中性色作为界面主体。
 - 同一业务区域原则上只使用一种主要强调色。
 - 使用背景明度差区分区域。

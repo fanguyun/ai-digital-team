@@ -232,6 +232,70 @@ describe('dsh session discovery and thread', () => {
     ])
     expect(messages[1].content).toContain('评估完成')
   })
+
+  it('strips >8000-char system-reminder blocks before clipping and drops reasoning blocks', async () => {
+    const dir = path.join(
+      process.env.DSH_SESSION_ROOT!,
+      dshWorkspaceDir(projectRoot),
+      `session-${sessionId}`
+    )
+    mkdirSync(dir, { recursive: true })
+
+    const hugeReminder = `<system-reminder>\n${'规则内容'.repeat(3_000)}\n</system-reminder>`
+    const records = [
+      {
+        type: 'user/message',
+        timestamp: '2026-11-13T04:00:00.000Z',
+        data: { content: [{ type: 'text', text: hugeReminder }] },
+      },
+      {
+        type: 'user/message',
+        timestamp: '2026-11-13T04:00:01.000Z',
+        data: {
+          content: [
+            {
+              type: 'text',
+              text: `请帮我检查构建\n<system-reminder>\nWorkspace instructions\n</system-reminder>`,
+            },
+          ],
+        },
+      },
+      {
+        type: 'assistant/message',
+        timestamp: '2026-11-13T04:00:05.000Z',
+        data: {
+          message: {
+            content: [
+              { type: 'reasoning', text: '内部推理过程不应暴露' },
+              { type: 'text', text: '构建正常' },
+            ],
+          },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n')
+
+    writeFileSync(
+      path.join(dir, 'session.v4.jsonl.zstd'),
+      zstdCompressSync(Buffer.from(records, 'utf8'))
+    )
+
+    const messages = await readThreadMessages({
+      tool: 'deepseek-harness',
+      sessionId: `session-${sessionId}`,
+      projectRoot,
+    })
+    expect(messages).toHaveLength(2)
+    expect(messages[0]).toMatchObject({
+      role: 'user',
+      content: '请帮我检查构建',
+    })
+    expect(messages[1]).toMatchObject({
+      role: 'assistant',
+      content: '构建正常',
+    })
+  })
 })
 
 describe('session id from --json log', () => {

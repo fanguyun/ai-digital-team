@@ -36,6 +36,7 @@ import {
   isInjectedUserMessage,
   parseSessionReference,
   readSessionTurnTrace,
+  stripSystemReminders,
 } from 'src/lib/sessionTrace'
 import {
   createResearchWorkflow,
@@ -524,7 +525,10 @@ const syncExternalSessionMessages = async ({
 
     for (let idx = 0; idx < threadMsgs.length; idx += 1) {
       const item = threadMsgs[idx]
-      const content = (item.content || '').trim()
+      const rawContent = (item.content || '').trim()
+      if (!rawContent) continue
+      const content =
+        item.role === 'user' ? stripSystemReminders(rawContent) : rawContent
       if (!content) continue
       if (isInjectedUserMessage(item.role, content)) continue
       if (HARNESS_META_MESSAGE_RE.test(content)) continue
@@ -1971,6 +1975,41 @@ export const scenarioThread = async ({
 
   const statsMap = await loadThreadStats([target.threadKey])
 
+  const formattedMessages = messages.flatMap((msg) => {
+    const meta = parseMeta(msg.metaJson)
+    let content = msg.content
+    if (meta.source?.startsWith('synced:')) {
+      const trimmed = msg.content.trim()
+      const cleaned =
+        msg.role === 'user' ? stripSystemReminders(trimmed) : trimmed
+      if (
+        !cleaned ||
+        isInjectedUserMessage(msg.role, cleaned) ||
+        HARNESS_META_MESSAGE_RE.test(cleaned)
+      ) {
+        return []
+      }
+      content = cleaned
+    }
+    return [
+      {
+        id: msg.id,
+        threadKey: msg.threadKey,
+        scenarioId: msg.scenarioId,
+        role: msg.role,
+        content,
+        taskId: msg.taskId,
+        runbookRunId: msg.runbookRunId,
+        tool: meta.tool,
+        agentSlug: meta.agentSlug,
+        actionLabel: meta.actionLabel,
+        source: meta.source,
+        task: msg.taskId ? (taskMap.get(msg.taskId) ?? null) : null,
+        createdAt: msg.createdAt,
+      },
+    ]
+  })
+
   if (target.kind === 'scenario') {
     const scenario = toScenarioDto(
       target.scenario,
@@ -1988,24 +2027,7 @@ export const scenarioThread = async ({
       scenario,
       projectId: scenario.defaultProjectId,
       projectName: null,
-      messages: messages.map((msg) => {
-        const meta = parseMeta(msg.metaJson)
-        return {
-          id: msg.id,
-          threadKey: msg.threadKey,
-          scenarioId: msg.scenarioId,
-          role: msg.role,
-          content: msg.content,
-          taskId: msg.taskId,
-          runbookRunId: msg.runbookRunId,
-          tool: meta.tool,
-          agentSlug: meta.agentSlug,
-          actionLabel: meta.actionLabel,
-          source: meta.source,
-          task: msg.taskId ? (taskMap.get(msg.taskId) ?? null) : null,
-          createdAt: msg.createdAt,
-        }
-      }),
+      messages: formattedMessages,
       tasks: sortedTasks,
     }
   }
@@ -2021,24 +2043,7 @@ export const scenarioThread = async ({
       scenario: null,
       projectId: null,
       projectName: null,
-      messages: messages.map((msg) => {
-        const meta = parseMeta(msg.metaJson)
-        return {
-          id: msg.id,
-          threadKey: msg.threadKey,
-          scenarioId: msg.scenarioId,
-          role: msg.role,
-          content: msg.content,
-          taskId: msg.taskId,
-          runbookRunId: msg.runbookRunId,
-          tool: meta.tool,
-          agentSlug: meta.agentSlug,
-          actionLabel: meta.actionLabel,
-          source: meta.source,
-          task: msg.taskId ? (taskMap.get(msg.taskId) ?? null) : null,
-          createdAt: msg.createdAt,
-        }
-      }),
+      messages: formattedMessages,
       tasks: sortedTasks,
     }
   }
@@ -2057,24 +2062,7 @@ export const scenarioThread = async ({
     scenario: null,
     projectId: project.id,
     projectName: project.name,
-    messages: messages.map((msg) => {
-      const meta = parseMeta(msg.metaJson)
-      return {
-        id: msg.id,
-        threadKey: msg.threadKey,
-        scenarioId: msg.scenarioId,
-        role: msg.role,
-        content: msg.content,
-        taskId: msg.taskId,
-        runbookRunId: msg.runbookRunId,
-        tool: meta.tool,
-        agentSlug: meta.agentSlug,
-        actionLabel: meta.actionLabel,
-        source: meta.source,
-        task: msg.taskId ? (taskMap.get(msg.taskId) ?? null) : null,
-        createdAt: msg.createdAt,
-      }
-    }),
+    messages: formattedMessages,
     tasks: sortedTasks,
   }
 }

@@ -18,6 +18,7 @@ import { useMutation, useQuery } from '@cedarjs/web'
 
 import AgentToolIcon from 'src/components/AgentToolIcon/AgentToolIcon'
 import MarkdownDocument from 'src/components/MarkdownDocument/MarkdownDocument'
+import McpManagerTab from 'src/components/SkillMarket/McpManagerTab'
 import {
   CATEGORY_ALL,
   buildTabs,
@@ -56,6 +57,35 @@ const MARKET_QUERY = gql`
       codexEnabled
       dshEnabled
       agyEnabled
+    }
+    installedMcpServers {
+      id
+      name
+      entryId
+      agent
+      source
+      editable
+      enabled
+      transport
+      command
+      args
+      cwd
+      url
+      timeoutMs
+      env {
+        key
+        value
+        secret
+        maskedPreview
+      }
+      headers {
+        key
+        value
+        secret
+        maskedPreview
+      }
+      configPath
+      updatedAt
     }
   }
 `
@@ -212,7 +242,9 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
   const [notice, setNotice] = useState(null)
 
   const currentTab =
-    activeTab === 'plugins' || activeTab === 'skills' ? activeTab : internalTab
+    activeTab === 'plugins' || activeTab === 'skills' || activeTab === 'mcp'
+      ? activeTab
+      : internalTab
   const handleTabChange = (nextTab) => {
     setInternalTab(nextTab)
     onTabChange?.(nextTab)
@@ -225,6 +257,10 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
   const skills = useMemo(
     () => data?.installedSkills || [],
     [data?.installedSkills]
+  )
+  const mcpServers = useMemo(
+    () => data?.installedMcpServers || [],
+    [data?.installedMcpServers]
   )
 
   const pluginCounts = useMemo(() => {
@@ -362,8 +398,11 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
         </button>
         <div>
           <div className="section-kicker">能力扩展</div>
-          <h1>插件与 Skill</h1>
-          <p>查看各本地 Agent 已安装的插件，并浏览、更新与管理岗位 Skill。</p>
+          <h1>插件、Skill 与 MCP</h1>
+          <p>
+            管理各本地 Agent 的插件、岗位 Skill 与 MCP
+            服务配置（修改前自动备份）。
+          </p>
         </div>
       </div>
 
@@ -373,6 +412,7 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
         items={[
           { key: 'plugins', label: `插件 (${plugins.length})` },
           { key: 'skills', label: `Skill (${skills.length})` },
+          { key: 'mcp', label: `MCP (${mcpServers.length})` },
         ]}
         onChange={handleTabChange}
       />
@@ -484,6 +524,15 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
             </Typography.Text>
           )}
         </>
+      ) : currentTab === 'mcp' ? (
+        <McpManagerTab
+          servers={mcpServers}
+          loading={loading}
+          error={error}
+          refreshing={refreshing}
+          onRefresh={runRefresh}
+          onNotice={setNotice}
+        />
       ) : (
         <>
           <Tabs
@@ -657,6 +706,15 @@ const SkillMarket = ({ activeTab, onTabChange, onOpenSidebar }) => {
                 <MarkdownDocument
                   key={selectedPlugin.id}
                   content={selectedPlugin.readme}
+                />
+              ) : currentTab === 'mcp' ? (
+                <McpManagerTab
+                  servers={mcpServers}
+                  loading={loading}
+                  error={error}
+                  refreshing={refreshing}
+                  onRefresh={runRefresh}
+                  onNotice={setNotice}
                 />
               ) : (
                 <Typography.Text type="secondary">
